@@ -161,7 +161,7 @@ struct DashboardView: View {
             HealthAccessHelpSheet()
         }
         .task(id: LoadTrigger(activityModeRaw: activityModeRaw)) {
-            await trackingService.refreshTodayData()
+            await trackingService.refreshForDashboardAppearance()
         }
         .task(id: InsightTrigger(
             activityModeRaw: activityModeRaw,

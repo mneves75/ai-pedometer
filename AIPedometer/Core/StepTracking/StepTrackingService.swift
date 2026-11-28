@@ -127,6 +127,11 @@ final class StepTrackingService: StepTrackingServiceProtocol {
         await refreshStreak()
     }
 
+    /// Refresh requested by the Dashboard when it appears or its activity mode changes.
+    func refreshForDashboardAppearance() async {
+        await refreshTodayData()
+    }
+
     func refreshTodayData() async {
         // Serialize overlapping refreshes. This method is `async` with many `await`
         // suspension points, and several independent callers (app foreground, background

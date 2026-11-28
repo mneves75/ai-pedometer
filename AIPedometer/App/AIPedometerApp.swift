@@ -204,50 +204,23 @@ struct AIPedometerApp: App {
         backgroundTaskService.registerTasks()
         backgroundService = backgroundTaskService
 
-        let startupCoordinator = AppStartupCoordinator(
-            isTesting: { LaunchConfiguration.isTesting() },
-            refreshHealthAuthorization: { await healthAuth.refreshStatus() },
-            refreshMotionAuthorization: { motionAuth.refreshStatus() },
-            scheduleAppRefresh: { backgroundTaskService.scheduleAppRefresh() },
-            startWatchSync: { WatchSyncService.shared.start() },
-            startStepTracking: { await trackingService.start() },
-            performInitialSync: { [syncService] in
-                do {
-                    try await syncService.performAutomaticSync()
-                } catch {
-                    Loggers.sync.error("sync.initial_sync_failed", metadata: ["error": error.localizedDescription])
-                }
-            }
-        )
-        _startupCoordinator = State(initialValue: startupCoordinator)
-
-        _lifecycleCoordinator = State(initialValue: AppLifecycleCoordinator(
+        let coordinators = AppLaunchWiring.makeCoordinators(
+            trackingService: trackingService,
             isTesting: { LaunchConfiguration.isTesting() },
             isOnboardingCompleted: {
                 UserDefaults.standard.bool(forKey: AppConstants.UserDefaultsKeys.onboardingCompleted)
             },
-            isStartupComplete: { startupCoordinator.hasCompletedStartup },
             refreshHealthAuthorization: { await healthAuth.refreshStatus() },
             refreshMotionAuthorization: { motionAuth.refreshStatus() },
+            scheduleAppRefresh: { backgroundTaskService.scheduleAppRefresh() },
+            startWatchSync: { WatchSyncService.shared.start() },
+            performAutomaticSync: { [syncService] in try await syncService.performAutomaticSync() },
             refreshAIAvailability: { fmService.refreshAvailability() },
             refreshCoachSession: { coachService.refreshSession() },
-            clearInsightCacheIfNeeded: { insightService.checkDayRolloverAndClearCache() },
-            refreshTodayData: { await trackingService.refreshTodayData() },
-            refreshStreak: { await trackingService.refreshStreak() },
-            performForegroundRefresh: { [syncService, trackingService] in
-                do {
-                    let performedFullSync = try await syncService.performAutomaticSync()
-                    guard performedFullSync else { return }
-                } catch {
-                    Loggers.sync.error("sync.foreground_refresh_failed", metadata: [
-                        "error": error.localizedDescription
-                    ])
-                    return
-                }
-                _ = await trackingService.refreshWeeklySummaries()
-            },
-            flushSharedData: { trackingService.flushSharedData() }
-        ))
+            clearInsightCacheIfNeeded: { insightService.checkDayRolloverAndClearCache() }
+        )
+        _startupCoordinator = State(initialValue: coordinators.startup)
+        _lifecycleCoordinator = State(initialValue: coordinators.lifecycle)
     }
 
     private func resumeSuspendedSmartReminderIfNeeded() async {
