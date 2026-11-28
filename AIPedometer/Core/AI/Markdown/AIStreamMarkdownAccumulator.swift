@@ -19,19 +19,21 @@ struct AIStreamMarkdownAccumulator {
     /// The stream sometimes re-sends the full prefix (common with streaming LLM APIs).
     /// If the content isn't a strict append of the previous value, we reset and re-parse to recover.
     mutating func ingest(fullContent: String) -> MarkdownDocument? {
-        if fullContent == lastContent {
-            return nil
-        }
-
         let fullContentUTF8 = fullContent.utf8
-        let prefixMatches = fullContentUTF8.withContiguousStorageIfAvailable { fullBuffer in
-            lastContent.utf8.withContiguousStorageIfAvailable { lastBuffer in
-                fullBuffer.starts(with: lastBuffer)
-            } ?? false
-        } ?? false
         let isStrictUTF8Append = !lastContent.isEmpty
             && fullContentUTF8.count > lastContentUTF8Count
-            && prefixMatches
+            && fullContentUTF8.withContiguousStorageIfAvailable { fullBuffer in
+                lastContent.utf8.withContiguousStorageIfAvailable { lastBuffer in
+                    fullBuffer.starts(with: lastBuffer)
+                } ?? false
+            } ?? false
+
+        // Appending bytes appends scalars, and canonical decomposition never removes one, so a
+        // strict UTF-8 append is never canonically equal to the previous content. Only the other
+        // cases need the O(n) equivalence check.
+        if !isStrictUTF8Append, fullContent == lastContent {
+            return nil
+        }
 
         let document: MarkdownDocument
         if isStrictUTF8Append {

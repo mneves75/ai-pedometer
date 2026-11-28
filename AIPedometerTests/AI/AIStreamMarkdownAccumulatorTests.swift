@@ -33,6 +33,22 @@ struct AIStreamMarkdownAccumulatorTests {
         #expect(duplicateDocument == nil)
     }
 
+    @Test(
+        "Canonical duplicates stay ignored while strict UTF-8 appends always update",
+        arguments: [
+            ("\u{212A}", "K", false),
+            ("\u{E9}", "e\u{301}", false),
+            ("e", "e\u{301}", true),
+            ("Hello", "Hello world", true)
+        ]
+    )
+    func canonicalDuplicatesAndStrictAppends(previous: String, next: String, expectsDocument: Bool) {
+        var accumulator = AIStreamMarkdownAccumulator()
+        _ = accumulator.ingest(fullContent: previous)
+
+        #expect((accumulator.ingest(fullContent: next) != nil) == expectsDocument)
+    }
+
     @Test("Resets parser when stream content diverges from previous prefix")
     func resetsWhenContentDiverges() throws {
         var accumulator = AIStreamMarkdownAccumulator()
