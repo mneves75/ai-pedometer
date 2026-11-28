@@ -4,6 +4,24 @@ import Testing
 
 @Suite("AIStreamMarkdownAccumulator Tests")
 struct AIStreamMarkdownAccumulatorTests {
+    @Test(
+        "Live Markdown limit counts characters, not UTF-8 bytes",
+        arguments: [
+            String(repeating: "a", count: 8),
+            String(repeating: "a", count: 9),
+            String(repeating: "é", count: 8),
+            String(repeating: "é", count: 9),
+            String(repeating: "e\u{301}", count: 8),
+            String(repeating: "\r\n", count: 8),
+            String(repeating: "🏃‍♀️", count: 8),
+            String(repeating: "🏃‍♀️", count: 9),
+            "",
+        ]
+    )
+    func liveMarkdownLimitMatchesCharacterCount(content: String) {
+        #expect(AIStreamMarkdownAccumulator.fitsLiveMarkdownLimit(content, limit: 8) == (content.count <= 8))
+    }
+
     @Test("Ignores duplicate content updates")
     func ignoresDuplicateUpdates() {
         var accumulator = AIStreamMarkdownAccumulator()

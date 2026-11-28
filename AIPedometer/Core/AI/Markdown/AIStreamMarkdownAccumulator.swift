@@ -53,7 +53,10 @@ struct AIStreamMarkdownAccumulator {
     }
 
     /// Whether a streamed snapshot is short enough, in characters, to keep rendering live.
+    ///
+    /// A character holds at least one UTF-8 byte, so a byte count within the limit (O(1) for
+    /// native strings) settles the check before the O(n) grapheme count runs.
     static func fitsLiveMarkdownLimit(_ content: String, limit: Int) -> Bool {
-        content.count <= limit
+        content.utf8.count <= limit || content.count <= limit
     }
 }

@@ -256,7 +256,10 @@ struct AICoachView: View {
                             .font(DesignTokens.Typography.subheadline)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                     }
-                } else if coachService.currentStreamedContent.count <= CoachService.maxLiveMarkdownChars {
+                } else if AIStreamMarkdownAccumulator.fitsLiveMarkdownLimit(
+                    coachService.currentStreamedContent,
+                    limit: CoachService.maxLiveMarkdownChars
+                ) {
                     Text(coachService.currentStreamedRenderedContent)
                 } else {
                     Text(coachService.currentStreamedContent)
