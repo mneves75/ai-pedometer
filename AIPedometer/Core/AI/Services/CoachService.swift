@@ -302,7 +302,7 @@ final class CoachService {
                     continue
                 }
 
-                guard newContent.count <= Self.maxLiveMarkdownChars else {
+                guard AIStreamMarkdownAccumulator.fitsLiveMarkdownLimit(newContent, limit: Self.maxLiveMarkdownChars) else {
                     // Stop burning CPU during stream; show plain text.
                     // We'll parse+render once at the end to keep final output correct.
                     exceededLiveMarkdownLimit = true

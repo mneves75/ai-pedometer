@@ -51,4 +51,9 @@ struct AIStreamMarkdownAccumulator {
     mutating func finalize() -> MarkdownDocument {
         parser.finalize()
     }
+
+    /// Whether a streamed snapshot is short enough, in characters, to keep rendering live.
+    static func fitsLiveMarkdownLimit(_ content: String, limit: Int) -> Bool {
+        content.count <= limit
+    }
 }

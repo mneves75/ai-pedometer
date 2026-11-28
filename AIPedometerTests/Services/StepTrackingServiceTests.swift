@@ -8,6 +8,7 @@ import Foundation
 @MainActor
 final class MockHealthKitService: HealthKitServiceProtocol, Sendable {
     var authorizationRequested = false
+    var requestAuthorizationCallCount = 0
     var fetchStepsCallCount = 0
     /// Opt-in cooperative yields inside `fetchSteps` so a test can widen the interleaving
     /// window when probing for concurrent execution. Defaults to 0, leaving existing tests'
@@ -61,6 +62,7 @@ final class MockHealthKitService: HealthKitServiceProtocol, Sendable {
     private var workoutIDsByExternalIdentifier: [UUID: UUID] = [:]
 
     func requestAuthorization() async throws {
+        requestAuthorizationCallCount += 1
         if let error = errorToThrow {
             throw error
         }
