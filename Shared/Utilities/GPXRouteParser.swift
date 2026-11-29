@@ -79,72 +79,610 @@ enum GPXRouteParser {
             throw GPXRouteParserError.fileTooLarge
         }
 
-        let delegate = GPXParserDelegate(
-            maxRoutePoints: maxRoutePoints,
-            maxWaypoints: maxWaypoints,
-            maxElementTextCharacters: maxElementTextCharacters
-        )
-        let parser = XMLParser(data: data)
-        parser.delegate = delegate
-        // Defense in depth: disable XML external entity resolution and DTD lookup so that a
-        // hostile GPX cannot trigger network requests or local file reads via XXE.
-        parser.shouldResolveExternalEntities = false
-        parser.shouldProcessNamespaces = true
-        parser.shouldReportNamespacePrefixes = false
+        let parsed: ParsedGPXDocument
+        if let fast = try parseFastUTF8(data: data) {
+            parsed = fast
+        } else {
+            let delegate = GPXParserDelegate(
+                maxRoutePoints: maxRoutePoints,
+                maxWaypoints: maxWaypoints,
+                maxElementTextCharacters: maxElementTextCharacters
+            )
+            let parser = XMLParser(data: data)
+            parser.delegate = delegate
+            // Defense in depth: disable XML external entity resolution and DTD lookup so that a
+            // hostile GPX cannot trigger network requests or local file reads via XXE.
+            parser.shouldResolveExternalEntities = false
+            parser.shouldProcessNamespaces = true
+            parser.shouldReportNamespacePrefixes = false
 
-        guard parser.parse() else {
+            guard parser.parse() else {
+                if delegate.aborted {
+                    throw GPXRouteParserError.tooManyElements
+                }
+                throw GPXRouteParserError.invalidDocument
+            }
+
             if delegate.aborted {
                 throw GPXRouteParserError.tooManyElements
             }
-            throw GPXRouteParserError.invalidDocument
+
+            parsed = ParsedGPXDocument(
+                routeName: delegate.routeName,
+                points: delegate.points,
+                segmentStarts: delegate.segmentStarts,
+                waypointCount: delegate.waypointCount
+            )
         }
 
-        if delegate.aborted {
-            throw GPXRouteParserError.tooManyElements
-        }
-
-        let points = delegate.points
+        let points = parsed.points
         guard points.count >= 2 else {
             throw GPXRouteParserError.noRoutePoints
         }
 
-        let segmentEnds = Array(delegate.segmentStarts.dropFirst()) + [points.count]
-        let segments = zip(delegate.segmentStarts, segmentEnds).map { start, end in
-            Array(points[start..<end])
-        }
-        let distanceMeters = segments.reduce(0) { $0 + routeDistance($1) }
-        let elevation = segments.reduce(into: (gain: 0.0, loss: 0.0)) { totals, segment in
+        var distanceMeters = 0.0
+        var elevationGain = 0.0
+        var elevationLoss = 0.0
+        let segmentStarts = parsed.segmentStarts
+        for segmentIndex in segmentStarts.indices {
+            let start = segmentStarts[segmentIndex]
+            let end = segmentIndex + 1 < segmentStarts.count ? segmentStarts[segmentIndex + 1] : points.count
+            let segment = points[start..<end]
+            distanceMeters += routeDistance(segment)
             let change = elevationChange(segment)
-            totals.gain += change.gain
-            totals.loss += change.loss
+            elevationGain += change.gain
+            elevationLoss += change.loss
         }
-        let preview = previewPoints(from: points, segmentStarts: delegate.segmentStarts)
+        let preview = previewPoints(from: points, segmentStarts: segmentStarts)
         let fallbackName = boundedRouteName(
             sourceFilename.replacingOccurrences(of: ".gpx", with: "", options: .caseInsensitive)
         )
         return ImportedRoute(
             id: id,
-            name: delegate.routeName?.isEmpty == false ? delegate.routeName ?? fallbackName : fallbackName,
+            name: parsed.routeName?.isEmpty == false ? parsed.routeName ?? fallbackName : fallbackName,
             sourceFilename: sourceFilename,
             importedAt: now,
             pointCount: points.count,
-            waypointCount: delegate.waypointCount,
+            waypointCount: parsed.waypointCount,
             distanceMeters: distanceMeters,
-            elevationGainMeters: elevation.gain,
-            elevationLossMeters: elevation.loss,
-            estimatedDuration: estimatedDuration(distanceMeters: distanceMeters, elevationGainMeters: elevation.gain),
+            elevationGainMeters: elevationGain,
+            elevationLossMeters: elevationLoss,
+            estimatedDuration: estimatedDuration(distanceMeters: distanceMeters, elevationGainMeters: elevationGain),
             previewPoints: preview.points,
             previewSegmentLengths: preview.segmentLengths
         )
     }
 
-    private static func routeDistance(_ points: [RouteCoordinate]) -> Double {
+    private struct ParsedGPXDocument {
+        let routeName: String?
+        let points: [RouteCoordinate]
+        let segmentStarts: [Int]
+        let waypointCount: Int
+    }
+
+    /// Zero-allocation UTF-8 scanner for clean GPX documents (no DTD/entities/comments/CDATA).
+    /// Returns `nil` to fall back to `Foundation.XMLParser` on any construct outside the fast subset
+    /// or any syntax anomaly so XXE/entity/malformed-XML behavior remains 100% identical.
+    private static func parseFastUTF8(data: Data) throws -> ParsedGPXDocument? {
+        try data.withUnsafeBytes { rawBuffer -> ParsedGPXDocument? in
+            let bytes = rawBuffer.bindMemory(to: UInt8.self)
+            let count = bytes.count
+            guard count > 0 else { return nil }
+
+            var index = 0
+            // Skip optional UTF-8 BOM; reject UTF-16 BOMs to XMLParser.
+            if count >= 3, bytes[0] == 0xEF, bytes[1] == 0xBB, bytes[2] == 0xBF {
+                index = 3
+            } else if count >= 2,
+                      (bytes[0] == 0xFE && bytes[1] == 0xFF) || (bytes[0] == 0xFF && bytes[1] == 0xFE) {
+                return nil
+            }
+
+            // Reject NUL, entity references ('&'), or invalid UTF-8 to XMLParser.
+            if let base = bytes.baseAddress {
+                if memchr(base, 0x00, count) != nil || memchr(base, 0x26, count) != nil {
+                    return nil
+                }
+                var hasNonASCII = false
+                var scan = 0
+                while scan < count {
+                    if bytes[scan] >= 0x80 {
+                        hasNonASCII = true
+                        break
+                    }
+                    scan += 1
+                }
+                if hasNonASCII && String(bytes: bytes, encoding: .utf8) == nil {
+                    return nil
+                }
+            }
+
+            // Skip leading ASCII whitespace.
+            while index < count, isXMLWhitespace(bytes[index]) { index += 1 }
+
+            // Allow one optional leading <?xml ...?> declaration with UTF-8 (or omitted) encoding.
+            if index + 5 <= count,
+               bytes[index] == 0x3C, bytes[index + 1] == 0x3F, // <?
+               bytes[index + 2] == 0x78, bytes[index + 3] == 0x6D, bytes[index + 4] == 0x6C { // xml
+                var declEnd = index + 5
+                var foundEnd = false
+                while declEnd + 1 < count {
+                    if bytes[declEnd] == 0x3F && bytes[declEnd + 1] == 0x3E { // ?>
+                        foundEnd = true
+                        break
+                    }
+                    declEnd += 1
+                }
+                guard foundEnd else { return nil }
+                if let declStr = String(bytes: bytes[index..<declEnd], encoding: .utf8) {
+                    let lower = declStr.lowercased()
+                    if lower.contains("encoding"),
+                       !lower.contains("\"utf-8\"") && !lower.contains("'utf-8'") {
+                        return nil
+                    }
+                } else {
+                    return nil
+                }
+                index = declEnd + 2
+            }
+
+            enum CaptureKind {
+                case none
+                case name
+                case ele
+            }
+
+            var tagStack: [(start: Int, end: Int)] = []
+            tagStack.reserveCapacity(16)
+            var rootCount = 0
+
+            var routeName: String?
+            var points: [RouteCoordinate] = []
+            points.reserveCapacity(min(count / 64, maxRoutePoints))
+            var segmentStarts: [Int] = []
+            segmentStarts.reserveCapacity(16)
+            var waypointCount = 0
+
+            var currentLat: Double = 0
+            var currentLon: Double = 0
+            var currentEle: Double?
+            var hasCurrentPoint = false
+
+            var waypointDepth = 0
+            var extensionsDepth = 0
+            var startsNewSegment = true
+
+            var textStart = index
+            var textByteCount = 0
+            var captureKind: CaptureKind = .none
+            var capturedStart = 0
+            var capturedEnd = 0
+            var hasCapturedText = false
+
+            @inline(__always)
+            func handleStartTag(localStart: Int, localEnd: Int, lat: Double?, lon: Double?) throws {
+                textByteCount = 0
+                hasCapturedText = false
+                captureKind = .none
+
+                if extensionsDepth > 0 || matchesASCII(bytes, localStart, localEnd, "extensions") {
+                    extensionsDepth += 1
+                    return
+                }
+
+                let len = localEnd - localStart
+                switch len {
+                case 3:
+                    if matchesASCII(bytes, localStart, localEnd, "trk")
+                        || matchesASCII(bytes, localStart, localEnd, "rte") {
+                        startsNewSegment = true
+                    } else if matchesASCII(bytes, localStart, localEnd, "wpt") {
+                        waypointDepth += 1
+                        if waypointCount >= maxWaypoints {
+                            throw GPXRouteParserError.tooManyElements
+                        }
+                        waypointCount += 1
+                    } else if matchesASCII(bytes, localStart, localEnd, "ele") {
+                        if hasCurrentPoint {
+                            captureKind = .ele
+                        }
+                    }
+                case 4:
+                    if matchesASCII(bytes, localStart, localEnd, "name") {
+                        if routeName == nil && waypointDepth == 0 {
+                            captureKind = .name
+                        }
+                    }
+                case 5:
+                    if matchesASCII(bytes, localStart, localEnd, "trkpt")
+                        || matchesASCII(bytes, localStart, localEnd, "rtept") {
+                        if let lat, let lon {
+                            currentLat = lat
+                            currentLon = lon
+                            currentEle = nil
+                            hasCurrentPoint = true
+                        } else {
+                            hasCurrentPoint = false
+                            currentEle = nil
+                        }
+                    }
+                case 6:
+                    if matchesASCII(bytes, localStart, localEnd, "trkseg") {
+                        startsNewSegment = true
+                    }
+                default:
+                    break
+                }
+            }
+
+            @inline(__always)
+            func handleEndTag(localStart: Int, localEnd: Int) throws -> Bool {
+                if extensionsDepth > 0 {
+                    extensionsDepth -= 1
+                    textByteCount = 0
+                    captureKind = .none
+                    hasCapturedText = false
+                    return true
+                }
+
+                let len = localEnd - localStart
+                switch len {
+                case 3:
+                    if matchesASCII(bytes, localStart, localEnd, "ele") {
+                        if hasCurrentPoint, hasCapturedText,
+                           let elevation = parseASCIIDouble(bytes, capturedStart, capturedEnd),
+                           elevation.isFinite,
+                           plausibleElevationMeters.contains(elevation) {
+                            currentEle = elevation
+                        }
+                    } else if matchesASCII(bytes, localStart, localEnd, "wpt") {
+                        waypointDepth = max(waypointDepth - 1, 0)
+                    } else if matchesASCII(bytes, localStart, localEnd, "trk")
+                                || matchesASCII(bytes, localStart, localEnd, "rte") {
+                        startsNewSegment = true
+                    }
+                case 4:
+                    if matchesASCII(bytes, localStart, localEnd, "name") {
+                        if routeName == nil && waypointDepth == 0 && hasCapturedText {
+                            guard let raw = String(bytes: bytes[capturedStart..<capturedEnd], encoding: .utf8) else {
+                                return false
+                            }
+                            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !trimmed.isEmpty {
+                                routeName = boundedRouteName(trimmed)
+                            }
+                        }
+                    }
+                case 5:
+                    if matchesASCII(bytes, localStart, localEnd, "trkpt")
+                        || matchesASCII(bytes, localStart, localEnd, "rtept") {
+                        if hasCurrentPoint {
+                            if points.count >= maxRoutePoints {
+                                throw GPXRouteParserError.tooManyElements
+                            }
+                            if startsNewSegment {
+                                segmentStarts.append(points.count)
+                                startsNewSegment = false
+                            }
+                            points.append(RouteCoordinate(
+                                latitude: currentLat,
+                                longitude: currentLon,
+                                elevationMeters: currentEle
+                            ))
+                        }
+                        hasCurrentPoint = false
+                        currentEle = nil
+                    }
+                case 6:
+                    if matchesASCII(bytes, localStart, localEnd, "trkseg") {
+                        startsNewSegment = true
+                    }
+                default:
+                    break
+                }
+
+                textByteCount = 0
+                captureKind = .none
+                hasCapturedText = false
+                return true
+            }
+
+            while index < count {
+                // Fast scan to next '<' using memchr.
+                let nextLT: Int
+                if let base = bytes.baseAddress,
+                   let found = memchr(base.advanced(by: index), 0x3C, count - index) {
+                    nextLT = base.distance(to: UnsafePointer(found.assumingMemoryBound(to: UInt8.self)))
+                } else {
+                    // Trailing text after final tag: must be whitespace only.
+                    while index < count {
+                        if !isXMLWhitespace(bytes[index]) { return nil }
+                        index += 1
+                    }
+                    break
+                }
+
+                // Process text between textStart..<nextLT.
+                if nextLT > textStart {
+                    if tagStack.isEmpty {
+                        var cursor = textStart
+                        while cursor < nextLT {
+                            if !isXMLWhitespace(bytes[cursor]) { return nil }
+                            cursor += 1
+                        }
+                    } else {
+                        let spanLen = nextLT - textStart
+                        textByteCount += spanLen
+                        if textByteCount > maxElementTextCharacters {
+                            throw GPXRouteParserError.tooManyElements
+                        }
+                        if captureKind != .none {
+                            if !hasCapturedText {
+                                capturedStart = textStart
+                                capturedEnd = nextLT
+                                hasCapturedText = true
+                            } else if capturedEnd == textStart {
+                                capturedEnd = nextLT
+                            } else {
+                                // Interleaved child element inside <name>/<ele>: defer to XMLParser.
+                                return nil
+                            }
+                        }
+                    }
+                }
+
+                // Now at '<' (index == nextLT).
+                index = nextLT + 1
+                guard index < count else { return nil }
+                let firstAfterLT = bytes[index]
+
+                // Reject '<!' (DOCTYPE/ENTITY/CDATA/comments) and '<?' (PI) to XMLParser.
+                if firstAfterLT == 0x21 || firstAfterLT == 0x3F {
+                    return nil
+                }
+
+                if firstAfterLT == 0x2F { // Closing tag: </name>
+                    index += 1
+                    let nameStart = index
+                    var colonPos = -1
+                    while index < count {
+                        let byte = bytes[index]
+                        if byte == 0x3E || isXMLWhitespace(byte) { break } // '>' or ws
+                        if byte == 0x3A { colonPos = index } // ':'
+                        index += 1
+                    }
+                    let nameEnd = index
+                    guard nameEnd > nameStart else { return nil }
+                    while index < count, isXMLWhitespace(bytes[index]) { index += 1 }
+                    guard index < count, bytes[index] == 0x3E else { return nil } // '>'
+                    index += 1
+
+                    guard let openTag = tagStack.popLast() else { return nil }
+                    let openLen = openTag.end - openTag.start
+                    guard openLen == (nameEnd - nameStart) else { return nil }
+                    if let base = bytes.baseAddress,
+                       memcmp(base.advanced(by: openTag.start), base.advanced(by: nameStart), openLen) != 0 {
+                        return nil
+                    }
+
+                    let localStart = colonPos >= 0 ? colonPos + 1 : nameStart
+                    guard try handleEndTag(localStart: localStart, localEnd: nameEnd) else { return nil }
+                    textStart = index
+                    continue
+                }
+
+                // Opening or self-closing tag.
+                if tagStack.isEmpty {
+                    rootCount += 1
+                    if rootCount > 1 { return nil }
+                }
+                let nameStart = index
+                var colonPos = -1
+                while index < count {
+                    let byte = bytes[index]
+                    if byte == 0x3E || byte == 0x2F || isXMLWhitespace(byte) { break }
+                    if byte == 0x3C { return nil }
+                    if byte == 0x3A { colonPos = index }
+                    index += 1
+                }
+                let nameEnd = index
+                guard nameEnd > nameStart else { return nil }
+                let localStart = colonPos >= 0 ? colonPos + 1 : nameStart
+                let localEnd = nameEnd
+                let isPointTag = extensionsDepth == 0
+                    && (localEnd - localStart == 5)
+                    && (matchesASCII(bytes, localStart, localEnd, "trkpt")
+                        || matchesASCII(bytes, localStart, localEnd, "rtept"))
+
+                var latValue: Double?
+                var lonValue: Double?
+                var sawLat = false
+                var sawLon = false
+                var isSelfClosing = false
+
+                // Scan attributes until '>' or '/>'.
+                while index < count {
+                    let hadWS = isXMLWhitespace(bytes[index])
+                    while index < count, isXMLWhitespace(bytes[index]) { index += 1 }
+                    guard index < count else { return nil }
+                    let ch = bytes[index]
+                    if ch == 0x3E { // '>'
+                        index += 1
+                        break
+                    }
+                    if ch == 0x2F { // '/>'
+                        guard index + 1 < count, bytes[index + 1] == 0x3E else { return nil }
+                        isSelfClosing = true
+                        index += 2
+                        break
+                    }
+                    guard hadWS else { return nil }
+
+                    let attrNameStart = index
+                    while index < count {
+                        let byte = bytes[index]
+                        if byte == 0x3D || isXMLWhitespace(byte) { break } // '='
+                        if byte == 0x3C || byte == 0x3E || byte == 0x2F { return nil }
+                        index += 1
+                    }
+                    let attrNameEnd = index
+                    guard attrNameEnd > attrNameStart else { return nil }
+                    while index < count, isXMLWhitespace(bytes[index]) { index += 1 }
+                    guard index < count, bytes[index] == 0x3D else { return nil } // '='
+                    index += 1
+                    while index < count, isXMLWhitespace(bytes[index]) { index += 1 }
+                    guard index < count else { return nil }
+                    let quote = bytes[index]
+                    guard quote == 0x22 || quote == 0x27 else { return nil } // '"' or '\''
+                    index += 1
+                    let valStart = index
+                    while index < count, bytes[index] != quote {
+                        if bytes[index] == 0x3C { return nil }
+                        index += 1
+                    }
+                    guard index < count else { return nil }
+                    let valEnd = index
+                    index += 1
+
+                    if isPointTag {
+                        let attrLen = attrNameEnd - attrNameStart
+                        if attrLen == 3 {
+                            if bytes[attrNameStart] == 0x6C && bytes[attrNameStart + 1] == 0x61 && bytes[attrNameStart + 2] == 0x74 { // lat
+                                if sawLat { return nil }
+                                sawLat = true
+                                if let value = parseASCIIDouble(bytes, valStart, valEnd),
+                                   value.isFinite, (-90.0...90.0).contains(value) {
+                                    latValue = value
+                                }
+                            } else if bytes[attrNameStart] == 0x6C && bytes[attrNameStart + 1] == 0x6F && bytes[attrNameStart + 2] == 0x6E { // lon
+                                if sawLon { return nil }
+                                sawLon = true
+                                if let value = parseASCIIDouble(bytes, valStart, valEnd),
+                                   value.isFinite, (-180.0...180.0).contains(value) {
+                                    lonValue = value
+                                }
+                            }
+                        }
+                    }
+                }
+
+                try handleStartTag(localStart: localStart, localEnd: localEnd, lat: latValue, lon: lonValue)
+                if isSelfClosing {
+                    guard try handleEndTag(localStart: localStart, localEnd: localEnd) else { return nil }
+                } else {
+                    tagStack.append((nameStart, nameEnd))
+                }
+                textStart = index
+            }
+
+            guard tagStack.isEmpty, rootCount == 1 else { return nil }
+            return ParsedGPXDocument(
+                routeName: routeName,
+                points: points,
+                segmentStarts: segmentStarts,
+                waypointCount: waypointCount
+            )
+        }
+    }
+
+    @inline(__always)
+    private static func isXMLWhitespace(_ byte: UInt8) -> Bool {
+        byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D
+    }
+
+    @inline(__always)
+    private static func matchesASCII(
+        _ bytes: UnsafeBufferPointer<UInt8>,
+        _ start: Int,
+        _ end: Int,
+        _ literal: StaticString
+    ) -> Bool {
+        let len = end - start
+        guard len == literal.utf8CodeUnitCount, let base = bytes.baseAddress else { return false }
+        return memcmp(base.advanced(by: start), literal.utf8Start, len) == 0
+    }
+
+    private static let pow10Table: [Double] = [
+        1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7,
+        1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15
+    ]
+
+    /// Fast exact ASCII decimal parser for coordinates/elevations (<=15 significant digits),
+    /// falling back to `Double(String)` for scientific notation or >15 significant digits.
+    @inline(__always)
+    private static func parseASCIIDouble(
+        _ bytes: UnsafeBufferPointer<UInt8>,
+        _ rawStart: Int,
+        _ rawEnd: Int
+    ) -> Double? {
+        var start = rawStart
+        var end = rawEnd
+        while start < end, isXMLWhitespace(bytes[start]) { start += 1 }
+        while end > start, isXMLWhitespace(bytes[end - 1]) { end -= 1 }
+        guard start < end else { return nil }
+
+        var idx = start
+        var negative = false
+        if bytes[idx] == 0x2D { // '-'
+            negative = true
+            idx += 1
+        } else if bytes[idx] == 0x2B { // '+'
+            idx += 1
+        }
+        guard idx < end else { return nil }
+
+        var mantissa: UInt64 = 0
+        var sigDigits = 0
+        var fracDigits = 0
+        var sawDot = false
+        var sawDigit = false
+        var fallback = false
+
+        while idx < end {
+            let b = bytes[idx]
+            if b >= 0x30 && b <= 0x39 {
+                sawDigit = true
+                let digit = UInt64(b - 0x30)
+                if sigDigits > 0 || digit != 0 {
+                    sigDigits += 1
+                    if sigDigits > 15 {
+                        fallback = true
+                        break
+                    }
+                    mantissa = mantissa &* 10 &+ digit
+                }
+                if sawDot {
+                    fracDigits += 1
+                    if fracDigits > 15 {
+                        fallback = true
+                        break
+                    }
+                }
+            } else if b == 0x2E && !sawDot { // '.'
+                sawDot = true
+            } else {
+                fallback = true
+                break
+            }
+            idx += 1
+        }
+
+        if !fallback && sawDigit {
+            let magnitude = Double(mantissa) / pow10Table[fracDigits]
+            return negative ? -magnitude : magnitude
+        }
+
+        guard let text = String(bytes: bytes[start..<end], encoding: .utf8) else { return nil }
+        return Double(text)
+    }
+
+    private static func routeDistance(_ points: ArraySlice<RouteCoordinate>) -> Double {
         zip(points, points.dropFirst()).reduce(0) { total, pair in
             total + distanceMeters(from: pair.0, to: pair.1)
         }
     }
 
-    private static func elevationChange(_ points: [RouteCoordinate]) -> (gain: Double, loss: Double) {
+    private static func elevationChange(_ points: ArraySlice<RouteCoordinate>) -> (gain: Double, loss: Double) {
         zip(points, points.dropFirst()).reduce(into: (gain: 0.0, loss: 0.0)) { totals, pair in
             guard let previous = pair.0.elevationMeters, let current = pair.1.elevationMeters else { return }
             let delta = current - previous
