@@ -173,6 +173,7 @@ aipedometer_install_ci_tools() {
 
     curl \
       --proto '=https' \
+      --proto-redir '=https' \
       --tlsv1.2 \
       --fail \
       --location \

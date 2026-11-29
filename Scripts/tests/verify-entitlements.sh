@@ -43,10 +43,27 @@ if /bin/bash "${TMP_DIR}/Scripts/verify-entitlements.sh" >/dev/null 2>&1; then
   echo "Expected ungated hardened-process entitlements to fail validation." >&2
   exit 1
 fi
+if ENHANCED_SECURITY_ENTITLEMENTS=1 /bin/bash "${TMP_DIR}/Scripts/verify-entitlements.sh" >/dev/null 2>&1; then
+  echo "Expected partial hardened-process entitlements to fail validation." >&2
+  exit 1
+fi
+/usr/libexec/PlistBuddy -c "Add :com.apple.security.hardened-process.hardened-heap bool true" "${APP_FILE}"
+/usr/libexec/PlistBuddy -c "Add :com.apple.security.hardened-process.dyld-ro bool true" "${APP_FILE}"
+/usr/libexec/PlistBuddy -c "Add :com.apple.security.hardened-process.platform-restrictions-string string 2" "${APP_FILE}"
+/usr/libexec/PlistBuddy -c "Add :com.apple.security.hardened-process.enhanced-security-version-string string 2" "${APP_FILE}"
 ENHANCED_SECURITY_ENTITLEMENTS=1 /bin/bash "${TMP_DIR}/Scripts/verify-entitlements.sh" >/dev/null \
-  || { echo "Expected the explicit opt-in to accept hardened-process entitlements." >&2; exit 1; }
+  || { echo "Expected the explicit opt-in to accept complete hardened-process entitlements." >&2; exit 1; }
 cp "${TMP_DIR}/app.backup" "${APP_FILE}"
 /bin/bash "${TMP_DIR}/Scripts/verify-entitlements.sh" >/dev/null
+
+WATCH_FILE="${TMP_DIR}/AIPedometerWatch/Resources/AIPedometerWatch.entitlements"
+cp "${WATCH_FILE}" "${TMP_DIR}/watch.backup"
+/usr/libexec/PlistBuddy -c "Add :keychain-access-groups array" "${WATCH_FILE}"
+if /bin/bash "${TMP_DIR}/Scripts/verify-entitlements.sh" >/dev/null 2>&1; then
+  echo "Expected unexpected watch capability to fail validation." >&2
+  exit 1
+fi
+cp "${TMP_DIR}/watch.backup" "${WATCH_FILE}"
 
 printf '%s\n' 'not a plist' \
   > "${TMP_DIR}/AIPedometerWatch/Resources/AIPedometerWatch.entitlements"

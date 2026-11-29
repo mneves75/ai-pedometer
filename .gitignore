@@ -90,6 +90,13 @@ AuthKey_*.p8
 *.mobileprovision
 *.provisionprofile
 *.p12
+*.pem
+*.key
+*.cer
+*.der
+.netrc
+.npmrc
+.argent/secrets.env
 
 # Archives
 *.ipa

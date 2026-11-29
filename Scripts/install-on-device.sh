@@ -192,6 +192,11 @@ verify_app_installed() {
   local device_name="$1"
   local bundle_id="$2"
 
+  if [[ -z "${bundle_id}" ]]; then
+    echo "ERRO: bundle_id vazio ao verificar instalacao." >&2
+    return 1
+  fi
+
   run_xcrun devicectl device info apps --device "${device_name}" --bundle-id "${bundle_id}" \
     | grep -Fq "${bundle_id}"
 }

@@ -1,11 +1,26 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".json": "application/json", ".woff2": "font/woff2", ".ttf": "font/ttf" };
+const TYPES = {
+  ".html": "text/html",
+  ".js": "text/javascript",
+  ".json": "application/json",
+  ".png": "image/png",
+  ".woff2": "font/woff2",
+  ".ttf": "font/ttf",
+};
+
+const ALLOWED_HOST = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i;
 
 export function createStaticHandler(root) {
   const canonicalRoot = fs.realpathSync(root);
   return (req, res) => {
+    const host = req.headers?.host;
+    if (typeof host === "string" && !ALLOWED_HOST.test(host)) {
+      res.writeHead(403).end();
+      return;
+    }
+
     let pathname;
     try {
       pathname = decodeURIComponent(new URL(req.url, "http://localhost").pathname);

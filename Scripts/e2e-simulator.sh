@@ -411,9 +411,13 @@ def safe_filename(name: str) -> str:
     # Keep mostly-human names, but make them shell/FS-safe and consistent.
     name = name.strip()
     name = re.sub(r"[\r\n\t]", " ", name)
-    name = name.replace("/", "_")
+    name = name.replace("/", "_").replace("\\", "_")
     name = re.sub(r"\s+", " ", name)
-    return name
+    name = name.lstrip(".-")
+    return name or "attachment"
+
+ui_root = ui_dir.resolve()
+named_root = named_dir.resolve()
 
 for entry in manifest:
     attachments = entry.get("attachments") or []
@@ -422,10 +426,18 @@ for entry in manifest:
         suggested = a.get("suggestedHumanReadableName")
         if not exported or not suggested:
             continue
-        src = ui_dir / exported
-        if not src.exists():
+        src = (ui_dir / exported).resolve()
+        try:
+            src.relative_to(ui_root)
+        except ValueError:
             continue
-        dst = named_dir / safe_filename(suggested)
+        if not src.exists() or not src.is_file():
+            continue
+        dst = (named_dir / safe_filename(suggested)).resolve()
+        try:
+            dst.relative_to(named_root)
+        except ValueError:
+            continue
         # Copy (not symlink) so archives are portable.
         shutil.copyfile(src, dst)
 PY

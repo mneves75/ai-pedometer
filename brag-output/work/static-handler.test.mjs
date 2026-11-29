@@ -13,6 +13,7 @@ fs.mkdirSync(root);
 fs.mkdirSync(sibling);
 fs.writeFileSync(path.join(root, "index.html"), "synthetic page");
 fs.writeFileSync(path.join(root, "with space.html"), "encoded page");
+fs.writeFileSync(path.join(root, "icon.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
 fs.writeFileSync(path.join(sibling, "sentinel.txt"), "outside root");
 fs.symlinkSync(path.join(sibling, "sentinel.txt"), path.join(root, "link.txt"));
 fs.symlinkSync(path.join(root, "index.html"), path.join(root, "inside.html"));
@@ -51,4 +52,18 @@ test("serves a valid encoded file with its content type", async () => {
 });
 test("permits a symlink whose target stays inside root", async () => {
   assert.equal((await request("/inside.html")).body, "synthetic page");
+});
+test("serves .png with image/png content type", async () => {
+  const res = await request("/icon.png");
+  assert.equal(res.code, 200);
+  assert.equal(res.type, "image/png");
+});
+test("rejects non-loopback Host header (DNS-rebinding defense)", async () => {
+  const code = await new Promise((resolve, reject) => {
+    http.get(
+      { hostname: "127.0.0.1", port: server.address().port, path: "/index.html", headers: { host: "evil.example:8080" } },
+      (res) => { res.resume(); res.on("end", () => resolve(res.statusCode)); }
+    ).on("error", reject);
+  });
+  assert.equal(code, 403);
 });

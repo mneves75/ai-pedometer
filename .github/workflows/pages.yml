@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -42,9 +42,9 @@ jobs:
           test -s docs/assets/product/onboarding.webp
           cp -R docs/assets "${STAGE}/assets"
 
-          # Ensure internal docs (agents, appstore, refactor, handoffs) are never published.
-          if find "${STAGE}" -name '*.md' -print -quit | grep -q .; then
-            echo "ERROR: Markdown files must not be staged in GitHub Pages output." >&2
+          # Ensure internal docs (agents, appstore, refactor, handoffs) and symlinks are never published.
+          if find "${STAGE}" \( -type l -o -iname '*.md' -o -iname '*.markdown' \) -print -quit | grep -q .; then
+            echo "ERROR: Markdown files or symlinks must not be staged in GitHub Pages output." >&2
             exit 1
           fi
 

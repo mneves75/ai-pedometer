@@ -87,10 +87,43 @@ require_plist_key_absent "$WIDGETS_ENTITLEMENTS" "com.apple.developer.healthkit"
 
 # Hardened-process keys stay staged behind the explicit opt-in until the team provisioning profile
 # carries the Enhanced Security capability; signing with them otherwise fails.
-if [[ "${ENHANCED_SECURITY_ENTITLEMENTS:-0}" != "1" ]]; then
+if [[ "${ENHANCED_SECURITY_ENTITLEMENTS:-0}" == "1" ]]; then
+  require_plist_key_true "$IOS_ENTITLEMENTS" "com.apple.security.hardened-process"
+  require_plist_key_true "$IOS_ENTITLEMENTS" "com.apple.security.hardened-process.hardened-heap"
+  require_plist_key_true "$IOS_ENTITLEMENTS" "com.apple.security.hardened-process.dyld-ro"
+  require_plist_key_exists "$IOS_ENTITLEMENTS" "com.apple.security.hardened-process.platform-restrictions-string"
+  require_plist_key_exists "$IOS_ENTITLEMENTS" "com.apple.security.hardened-process.enhanced-security-version-string"
+else
   require_plist_key_absent "$IOS_ENTITLEMENTS" "com.apple.security.hardened-process"
 fi
 require_plist_key_absent "$WIDGETS_ENTITLEMENTS" "com.apple.security.hardened-process"
 require_plist_key_absent "$WATCH_ENTITLEMENTS" "com.apple.security.hardened-process"
+
+# Enforce exact top-level key sets so unexpected capabilities fail closed on every target.
+python3 - "$IOS_ENTITLEMENTS" "$WIDGETS_ENTITLEMENTS" "$WATCH_ENTITLEMENTS" "${ENHANCED_SECURITY_ENTITLEMENTS:-0}" <<'PY'
+import plistlib, sys
+ios_path, wid_path, watch_path, enhanced = sys.argv[1:5]
+with open(watch_path, "rb") as f:
+    watch_keys = set(plistlib.load(f).keys())
+if watch_keys:
+    sys.exit(f"Entitlements check failed: {watch_path} must be empty (got: {sorted(watch_keys)})")
+with open(wid_path, "rb") as f:
+    wid_keys = set(plistlib.load(f).keys())
+if wid_keys != {"com.apple.security.application-groups"}:
+    sys.exit(f"Entitlements check failed: {wid_path} unexpected keys {sorted(wid_keys)}")
+expected_ios = {"com.apple.developer.healthkit", "com.apple.security.application-groups"}
+if enhanced == "1":
+    expected_ios |= {
+        "com.apple.security.hardened-process",
+        "com.apple.security.hardened-process.hardened-heap",
+        "com.apple.security.hardened-process.dyld-ro",
+        "com.apple.security.hardened-process.platform-restrictions-string",
+        "com.apple.security.hardened-process.enhanced-security-version-string",
+    }
+with open(ios_path, "rb") as f:
+    ios_keys = set(plistlib.load(f).keys())
+if ios_keys != expected_ios:
+    sys.exit(f"Entitlements check failed: {ios_path} unexpected keys {sorted(ios_keys)} (expected {sorted(expected_ios)})")
+PY
 
 echo "OK: entitlements are valid"
