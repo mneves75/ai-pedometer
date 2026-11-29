@@ -276,6 +276,46 @@ struct WatchPayloadTests {
         #expect(decoded.todaySteps == 1_200)
     }
 
+    @Test("Compact WatchPayload wire encoding shrinks payload while decoding legacy keys")
+    func compactWireEncodingAndLegacyDecoding() throws {
+        let sender = UUID(uuid: (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16))
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let original = WatchPayload(
+            senderID: sender,
+            revision: 42,
+            todaySteps: 8_765,
+            goalSteps: 10_000,
+            goalProgress: 0.8765,
+            currentStreak: 12,
+            lastUpdated: now,
+            weeklySteps: [7_000, 9_100, 10_250, 6_400, 11_200, 8_000, 8_765],
+            sentAt: now,
+            activityMode: .steps
+        )
+        let compactData = try JSONEncoder().encode(original)
+        #expect(compactData.count <= 170)
+        let roundTrip = try #require(WatchPayload.decode(from: compactData))
+        #expect(roundTrip.senderID == sender)
+        #expect(roundTrip.revision == 42)
+        #expect(roundTrip.todaySteps == original.todaySteps)
+        #expect(roundTrip.goalSteps == original.goalSteps)
+        #expect(roundTrip.goalProgress == original.goalProgress)
+        #expect(roundTrip.currentStreak == original.currentStreak)
+        #expect(roundTrip.lastUpdated == original.lastUpdated)
+        #expect(roundTrip.weeklySteps == original.weeklySteps)
+        #expect(roundTrip.sentAt == original.sentAt)
+        #expect(roundTrip.activityMode == .steps)
+
+        let legacyJSON = """
+        {"senderID":"\(sender.uuidString)","revision":7,"todaySteps":3210,"goalSteps":8000,"goalProgress":0.40125,"currentStreak":4,"lastUpdated":\(now.timeIntervalSinceReferenceDate),"weeklySteps":[1000,3210],"sentAt":\(now.timeIntervalSinceReferenceDate),"activityMode":"wheelchairPushes"}
+        """
+        let legacyDecoded = try #require(WatchPayload.decode(from: Data(legacyJSON.utf8)))
+        #expect(legacyDecoded.senderID == sender)
+        #expect(legacyDecoded.revision == 7)
+        #expect(legacyDecoded.todaySteps == 3_210)
+        #expect(legacyDecoded.activityMode == .wheelchairPushes)
+    }
+
     @Test("A retired phone installation cannot overwrite its replacement")
     func retiredSenderCannotReturn() {
         let oldSenderID = UUID()

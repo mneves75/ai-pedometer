@@ -382,4 +382,38 @@ struct SharedStepDataRenderNormalizationTests {
             previous: previous, next: previous, lastPersistedAt: now, now: now, maximumStaleness: 5
         ))
     }
+
+    @Test("Compact SharedStepData wire encoding shrinks payload while decoding legacy keys")
+    func compactWireEncodingAndLegacyDecoding() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let original = SharedStepData(
+            todaySteps: 8_765,
+            goalSteps: 10_000,
+            goalProgress: 0.8765,
+            currentStreak: 12,
+            lastUpdated: now,
+            weeklySteps: [7_000, 9_100, 10_250, 6_400, 11_200, 8_000, 8_765]
+        )
+        let compactData = try JSONEncoder().encode(original)
+        #expect(compactData.count <= 120)
+        let roundTrip = try JSONDecoder().decode(SharedStepData.self, from: compactData)
+        #expect(roundTrip.schemaVersion == SharedStepData.currentSchemaVersion)
+        #expect(roundTrip.todaySteps == original.todaySteps)
+        #expect(roundTrip.goalSteps == original.goalSteps)
+        #expect(roundTrip.goalProgress == original.goalProgress)
+        #expect(roundTrip.currentStreak == original.currentStreak)
+        #expect(roundTrip.lastUpdated == original.lastUpdated)
+        #expect(roundTrip.weeklySteps == original.weeklySteps)
+        #expect(roundTrip.activityMode == .steps)
+
+        let legacyJSON = """
+        {"schemaVersion":1,"todaySteps":4321,"goalSteps":9000,"goalProgress":0.48,"currentStreak":5,"lastUpdated":\(now.timeIntervalSinceReferenceDate),"weeklySteps":[1000,4321],"activityMode":"wheelchairPushes"}
+        """
+        let legacyDecoded = try JSONDecoder().decode(SharedStepData.self, from: Data(legacyJSON.utf8))
+        #expect(legacyDecoded.todaySteps == 4_321)
+        #expect(legacyDecoded.goalSteps == 9_000)
+        #expect(legacyDecoded.currentStreak == 5)
+        #expect(legacyDecoded.weeklySteps == [1_000, 4_321])
+        #expect(legacyDecoded.activityMode == .wheelchairPushes)
+    }
 }
