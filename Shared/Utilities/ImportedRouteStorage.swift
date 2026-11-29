@@ -7,13 +7,20 @@ enum ImportedRouteStorage {
     ) -> ImportedRoute? {
         guard let data = defaults.data(forKey: key),
               let route = try? JSONDecoder().decode(ImportedRoute.self, from: data) else { return nil }
-        // Builds before the name bound stored `<name>` at full length; apply it on the way out too.
+        guard Self.isValid(route) else {
+            clear(defaults: defaults, key: key)
+            return nil
+        }
+        // Builds before the name/filename bounds stored them at full length; apply on the way out too.
         let boundedName = GPXRouteParser.boundedRouteName(route.name)
-        guard boundedName.count != route.name.count else { return route }
+        let boundedFilename = GPXRouteParser.boundedRouteName(route.sourceFilename)
+        guard boundedName.count != route.name.count || boundedFilename.count != route.sourceFilename.count else {
+            return route
+        }
         return ImportedRoute(
             id: route.id,
             name: boundedName,
-            sourceFilename: route.sourceFilename,
+            sourceFilename: boundedFilename,
             importedAt: route.importedAt,
             pointCount: route.pointCount,
             waypointCount: route.waypointCount,
@@ -24,6 +31,25 @@ enum ImportedRouteStorage {
             previewPoints: route.previewPoints,
             previewSegmentLengths: route.previewSegmentLengths
         )
+    }
+
+    private static func isValid(_ route: ImportedRoute) -> Bool {
+        guard route.distanceMeters.isFinite, route.distanceMeters >= 0,
+              route.elevationGainMeters.isFinite, route.elevationGainMeters >= 0,
+              route.elevationLossMeters.isFinite, route.elevationLossMeters >= 0,
+              route.estimatedDuration.isFinite, route.estimatedDuration >= 0 else {
+            return false
+        }
+        for point in route.previewPoints {
+            guard point.latitude.isFinite, (-90.0...90.0).contains(point.latitude),
+                  point.longitude.isFinite, (-180.0...180.0).contains(point.longitude) else {
+                return false
+            }
+            if let ele = point.elevationMeters, !ele.isFinite {
+                return false
+            }
+        }
+        return true
     }
 
     static func save(

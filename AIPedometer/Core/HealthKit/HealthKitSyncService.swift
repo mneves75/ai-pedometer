@@ -430,6 +430,9 @@ final class HealthKitSyncService {
         for session in pending {
             try Task.checkCancellation()
             guard isSyncEnabled else { return }
+            if session.healthKitWorkoutID != nil {
+                continue
+            }
             session.healthKitExportState = HealthKitWorkoutExportState.pending
             _ = session.stableHealthKitExportIdentifier
             try modelContext.save()

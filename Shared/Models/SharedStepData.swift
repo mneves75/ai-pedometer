@@ -55,16 +55,26 @@ struct SharedStepData: Codable, Sendable {
         case activityMode
     }
 
+    private static let maxDecodedCount = Int.max / 1_000
+
+    private static func clampDecodedCount(_ value: Int) -> Int {
+        min(max(value, 0), maxDecodedCount)
+    }
+
+    private static func clampDecodedProgress(_ value: Double) -> Double {
+        value.isFinite && value >= 0 ? value : 0
+    }
+
     init(from decoder: any Decoder) throws {
         let compact = try decoder.container(keyedBy: CompactCodingKeys.self)
         if compact.contains(.todaySteps) {
             schemaVersion = try compact.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? Self.currentSchemaVersion
-            todaySteps = try compact.decode(Int.self, forKey: .todaySteps)
-            goalSteps = try compact.decode(Int.self, forKey: .goalSteps)
-            goalProgress = try compact.decode(Double.self, forKey: .goalProgress)
-            currentStreak = try compact.decode(Int.self, forKey: .currentStreak)
+            todaySteps = Self.clampDecodedCount(try compact.decode(Int.self, forKey: .todaySteps))
+            goalSteps = Self.clampDecodedCount(try compact.decode(Int.self, forKey: .goalSteps))
+            goalProgress = Self.clampDecodedProgress(try compact.decode(Double.self, forKey: .goalProgress))
+            currentStreak = Self.clampDecodedCount(try compact.decode(Int.self, forKey: .currentStreak))
             lastUpdated = try compact.decode(Date.self, forKey: .lastUpdated)
-            weeklySteps = try compact.decode([Int].self, forKey: .weeklySteps)
+            weeklySteps = try compact.decode([Int].self, forKey: .weeklySteps).map(Self.clampDecodedCount)
             // `try?`: a mode this build does not know (written by a newer phone) must not discard the whole snapshot.
             activityMode = (try? compact.decodeIfPresent(ActivityTrackingMode.self, forKey: .activityMode)) ?? .steps
             return
@@ -72,12 +82,12 @@ struct SharedStepData: Codable, Sendable {
 
         let container = try decoder.container(keyedBy: CodingKeys.self)
         schemaVersion = try container.decodeIfPresent(Int.self, forKey: .schemaVersion) ?? Self.currentSchemaVersion
-        todaySteps = try container.decode(Int.self, forKey: .todaySteps)
-        goalSteps = try container.decode(Int.self, forKey: .goalSteps)
-        goalProgress = try container.decode(Double.self, forKey: .goalProgress)
-        currentStreak = try container.decode(Int.self, forKey: .currentStreak)
+        todaySteps = Self.clampDecodedCount(try container.decode(Int.self, forKey: .todaySteps))
+        goalSteps = Self.clampDecodedCount(try container.decode(Int.self, forKey: .goalSteps))
+        goalProgress = Self.clampDecodedProgress(try container.decode(Double.self, forKey: .goalProgress))
+        currentStreak = Self.clampDecodedCount(try container.decode(Int.self, forKey: .currentStreak))
         lastUpdated = try container.decode(Date.self, forKey: .lastUpdated)
-        weeklySteps = try container.decode([Int].self, forKey: .weeklySteps)
+        weeklySteps = try container.decode([Int].self, forKey: .weeklySteps).map(Self.clampDecodedCount)
         // `try?`: a mode this build does not know (written by a newer phone) must not discard the whole snapshot.
         activityMode = (try? container.decodeIfPresent(ActivityTrackingMode.self, forKey: .activityMode)) ?? .steps
     }

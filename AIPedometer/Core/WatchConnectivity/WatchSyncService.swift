@@ -12,7 +12,7 @@ final class WatchSyncService: NSObject, WCSessionDelegate {
     }
 
     private let userDefaults: UserDefaults
-    private let senderID: UUID
+    private var senderID: UUID
     private var lastQueuedTransferAt: Date?
     private var lastReachableSendAt: Date?
     private var lastReachableSentData: SharedStepData?
@@ -144,10 +144,29 @@ final class WatchSyncService: NSObject, WCSessionDelegate {
     }
 
     private func nextRevision() -> UInt64 {
-        let current = UInt64(userDefaults.string(forKey: RevisionStorageKey.revision) ?? "0") ?? 0
-        let next = current + 1
-        userDefaults.set(String(next), forKey: RevisionStorageKey.revision)
-        return next
+        Self.advanceRevision(userDefaults: userDefaults, currentSenderID: &senderID)
+    }
+
+    /// Advances the persisted watch payload revision without trapping on `UInt64.max` or corrupted
+    /// storage: on overflow or an unparsable value, rotates `senderID` and restarts at revision `1`.
+    static func advanceRevision(userDefaults: UserDefaults, currentSenderID: inout UUID) -> UInt64 {
+        let raw = userDefaults.string(forKey: RevisionStorageKey.revision)
+        if let raw {
+            if let current = UInt64(raw) {
+                let (next, overflow) = current.addingReportingOverflow(1)
+                if !overflow {
+                    userDefaults.set(String(next), forKey: RevisionStorageKey.revision)
+                    return next
+                }
+            }
+            let rotated = UUID()
+            currentSenderID = rotated
+            userDefaults.set(rotated.uuidString, forKey: RevisionStorageKey.senderID)
+            userDefaults.set("1", forKey: RevisionStorageKey.revision)
+            return 1
+        }
+        userDefaults.set("1", forKey: RevisionStorageKey.revision)
+        return 1
     }
 
     /// Metadata and day changes must reach a stationary user's watch without a later pedometer tick.

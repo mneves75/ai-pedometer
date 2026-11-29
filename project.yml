@@ -39,6 +39,9 @@ settings:
     CLANG_TREAT_WARNINGS_AS_ERRORS: YES
     SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
     ENABLE_ENHANCED_SECURITY: YES
+  configs:
+    Release:
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: ""
 schemes:
   AIPedometer:
     shared: true

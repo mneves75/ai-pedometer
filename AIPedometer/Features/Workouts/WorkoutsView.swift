@@ -774,12 +774,17 @@ private struct ImportedRouteSummary: View {
 }
 
 struct RoutePreview: View {
+    static let mercatorLatitudeLimit = 85.05112878
+
     let segments: [[RouteCoordinate]]
 
     private var coordinateSegments: [[CLLocationCoordinate2D]] {
         segments.map { segment in
-            segment.map { point in
-                CLLocationCoordinate2D(latitude: point.latitude, longitude: point.longitude)
+            segment.compactMap { point in
+                guard point.latitude.isFinite, point.longitude.isFinite else { return nil }
+                let clampedLat = min(max(point.latitude, -Self.mercatorLatitudeLimit), Self.mercatorLatitudeLimit)
+                let clampedLon = min(max(point.longitude, -180.0), 180.0)
+                return CLLocationCoordinate2D(latitude: clampedLat, longitude: clampedLon)
             }
         }
     }
@@ -796,21 +801,39 @@ struct RoutePreview: View {
         coordinates.last
     }
 
-    private var cameraPosition: MapCameraPosition {
+    static func cameraRect(for coordinates: [CLLocationCoordinate2D]) -> MKMapRect? {
         var rect = MKMapRect.null
         for coordinate in coordinates {
-            let point = MKMapPoint(coordinate)
+            guard coordinate.latitude.isFinite, coordinate.longitude.isFinite else { continue }
+            let clamped = CLLocationCoordinate2D(
+                latitude: min(max(coordinate.latitude, -mercatorLatitudeLimit), mercatorLatitudeLimit),
+                longitude: min(max(coordinate.longitude, -180.0), 180.0)
+            )
+            let point = MKMapPoint(clamped)
+            guard point.x.isFinite, point.y.isFinite else { continue }
             let pointRect = MKMapRect(x: point.x, y: point.y, width: 1, height: 1)
             rect = rect.union(pointRect)
         }
 
-        guard !rect.isNull else {
-            return .automatic
+        guard !rect.isNull,
+              rect.origin.x.isFinite, rect.origin.y.isFinite,
+              rect.size.width.isFinite, rect.size.height.isFinite else {
+            return nil
         }
 
         let horizontalPadding = max(rect.width * 0.2, 1_000)
         let verticalPadding = max(rect.height * 0.2, 1_000)
-        return .rect(rect.insetBy(dx: -horizontalPadding, dy: -verticalPadding))
+        let padded = rect.insetBy(dx: -horizontalPadding, dy: -verticalPadding)
+        guard !padded.isNull,
+              padded.origin.x.isFinite, padded.origin.y.isFinite,
+              padded.size.width.isFinite, padded.size.height.isFinite else {
+            return nil
+        }
+        return padded
+    }
+
+    private var cameraPosition: MapCameraPosition {
+        Self.cameraRect(for: coordinates).map { .rect($0) } ?? .automatic
     }
 
     var body: some View {

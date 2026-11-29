@@ -168,12 +168,16 @@ final class HealthKitService: HealthKitServiceProtocol, Sendable {
         HealthCount.clamped(try await fetchSum(type: .pushCount, unit: .count(), from: startDate, to: endDate))
     }
 
+    private static func clampedDistance(_ value: Double) -> Double {
+        value.isFinite && value >= 0 ? value : 0
+    }
+
     func fetchDistance(from startDate: Date, to endDate: Date) async throws -> Double {
-        try await fetchSum(type: .distanceWalkingRunning, unit: .meter(), from: startDate, to: endDate)
+        Self.clampedDistance(try await fetchSum(type: .distanceWalkingRunning, unit: .meter(), from: startDate, to: endDate))
     }
 
     func fetchWheelchairDistance(from startDate: Date, to endDate: Date) async throws -> Double {
-        try await fetchSum(type: .distanceWheelchair, unit: .meter(), from: startDate, to: endDate)
+        Self.clampedDistance(try await fetchSum(type: .distanceWheelchair, unit: .meter(), from: startDate, to: endDate))
     }
 
     func fetchFloors(from startDate: Date, to endDate: Date) async throws -> Int {
@@ -295,7 +299,7 @@ final class HealthKitService: HealthKitServiceProtocol, Sendable {
                 dayDistance = Double(activityCount) * manualStepLength
             case .automatic:
                 if let distance {
-                    dayDistance = distance[current] ?? 0
+                    dayDistance = Self.clampedDistance(distance[current] ?? 0)
                 } else {
                     // The distance query failed entirely. For walking modes fall back to the
                     // manual step-length estimate; for wheelchair mode there is no analogous
@@ -386,10 +390,15 @@ final class HealthKitService: HealthKitServiceProtocol, Sendable {
     }
 
     private func existingWorkoutID(externalIdentifier: String) async throws -> UUID? {
-        let predicate = HKQuery.predicateForObjects(
+        let externalUUIDPredicate = HKQuery.predicateForObjects(
             withMetadataKey: HKMetadataKeyExternalUUID,
             allowedValues: [externalIdentifier]
         )
+        let ownSourcePredicate = HKQuery.predicateForObjects(from: HKSource.default())
+        let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
+            externalUUIDPredicate,
+            ownSourcePredicate
+        ])
         return try await withCheckedThrowingContinuation { continuation in
             let query = HKSampleQuery(
                 sampleType: .workoutType(),
@@ -453,10 +462,12 @@ final class HealthKitService: HealthKitServiceProtocol, Sendable {
             builder.beginCollection(withStart: start) { success, error in
                 if let error {
                     Loggers.health.error("healthkit.workout_begin_failed", metadata: ["error": String(describing: error)])
+                    builder.discardWorkout()
                     continuation.resume(throwing: error)
                     return
                 }
                 if !success {
+                    builder.discardWorkout()
                     continuation.resume(throwing: HealthKitError.queryFailed)
                     return
                 }

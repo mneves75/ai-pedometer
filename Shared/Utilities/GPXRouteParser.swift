@@ -821,9 +821,9 @@ private final class GPXParserDelegate: NSObject, XMLParserDelegate {
 
     func parser(_ parser: XMLParser, foundCharacters string: String) {
         if aborted { return }
-        // Bound text accumulation so internal-entity expansion cannot balloon a single element in
-        // memory. Tripping the cap is treated like the element caps: abort and surface `.tooManyElements`.
-        let chunkCount = string.count
+        // Bound text accumulation in UTF-8 bytes so combining scalars or internal-entity expansion
+        // cannot balloon a single element in memory. Tripping the cap aborts with `.tooManyElements`.
+        let chunkCount = string.utf8.count
         guard textBufferCount + chunkCount <= maxElementTextCharacters else {
             aborted = true
             parser.abortParsing()

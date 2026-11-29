@@ -1,6 +1,8 @@
 import Foundation
 
 struct ActivitySettings: Sendable, Equatable {
+    static let validManualStepLengthRange: ClosedRange<Double> = 0.4...1.2
+
     let activityMode: ActivityTrackingMode
     let distanceMode: DistanceEstimationMode
     let manualStepLength: Double
@@ -11,7 +13,10 @@ struct ActivitySettings: Sendable, Equatable {
         let distanceModeRaw = userDefaults.string(forKey: AppConstants.UserDefaultsKeys.distanceEstimationMode)
             ?? DistanceEstimationMode.automatic.rawValue
         let storedStepLength = userDefaults.double(forKey: AppConstants.UserDefaultsKeys.manualStepLengthMeters)
-        let resolvedStepLength = storedStepLength > 0 ? storedStepLength : AppConstants.Defaults.manualStepLengthMeters
+        let resolvedStepLength = storedStepLength.isFinite
+            && Self.validManualStepLengthRange.contains(storedStepLength)
+            ? storedStepLength
+            : AppConstants.Defaults.manualStepLengthMeters
 
         return ActivitySettings(
             activityMode: ActivityTrackingMode(rawValue: activityModeRaw) ?? .steps,
