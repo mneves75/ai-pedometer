@@ -214,10 +214,20 @@ struct HillclimbPerformanceTests {
     func dashboardReappear() async {
         let rig = HillclimbLaunchRig()
         _ = await rig.coldStart()
+        let metrics = await rig.dashboardReappear()
+        HillclimbMetricSink.emit("W03_dashboard_reappear", metrics.fields)
+        #expect(metrics.errorCount == 0)
+        #expect(metrics.fetchSteps >= 1)
+        #expect(rig.service.todaySteps == HillclimbLaunchRig.expectedSteps)
+    }
+
+    @Test("Dashboard re-appearance refreshes changed HealthKit step count")
+    func dashboardReappearAppliesUpdatedSteps() async {
+        let rig = HillclimbLaunchRig()
+        _ = await rig.coldStart()
         let updatedSteps = HillclimbLaunchRig.expectedSteps + 250
         rig.healthKit.stepsToReturn = updatedSteps
         let metrics = await rig.dashboardReappear()
-        HillclimbMetricSink.emit("W03_dashboard_reappear", metrics.fields)
         #expect(metrics.fetchSteps >= 1)
         #expect(rig.service.todaySteps == updatedSteps)
     }

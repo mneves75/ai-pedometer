@@ -9,11 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.1.1] - 2026-11-28
 
-Build 73. AI Coach streaming performance hillclimb and full six-phase security hardening with zero visual changes.
+Build 73. AI Coach streaming performance hillclimb and full six-phase security hardening preserving existing app layout, colors, and copy (polar-latitude GPX previews clamp to Web Mercator bounds for map safety).
 
 ### Performance
 
-- Cut AI Coach live Markdown streaming accumulator CPU time by up to ~97% on ASCII, ~88% on pt-BR, and ~89% on emoji workloads (`AIStreamMarkdownAccumulator`: O(1) UTF-8 byte-length and Unicode-scalar fast paths before grapheme counting, `memcmp` strict-append UTF-8 prefix verification, and skipping redundant O(n) canonical equality on strict appends while preserving Kelvin `\u{212A}` safety).
+- Cut AI Coach live Markdown streaming accumulator CPU time by 96.7% on ASCII, 86.7% on pt-BR, and 88.6% on emoji workloads (`AIStreamMarkdownAccumulator`: O(1) UTF-8 byte-length and Unicode-scalar fast paths before grapheme counting, `memcmp` strict-append UTF-8 prefix verification, and skipping redundant O(n) canonical equality on strict appends while preserving Kelvin `\u{212A}` safety).
 - Eliminated unnecessary segment array copies in `GPXRouteParser` distance/elevation calculations via `ArraySlice` while keeping `Foundation.XMLParser` as the single authoritative XML validator.
 - Added deterministic launch/resume/reappearance performance budgets (`HillclimbPerformanceTests` and `HillclimbBudgetTests`).
 

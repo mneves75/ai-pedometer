@@ -86,20 +86,12 @@ final class WatchSyncService: NSObject, WCSessionDelegate {
             // Nothing due on any channel: skip the encode entirely (hot pedometer tick path).
             guard shouldUpdateContext || shouldSendMessage || shouldQueueTransfer else { return }
 
-            let (activeSenderID, revision) = nextDeliveryIdentity()
-            let payload = WatchPayload(
-                senderID: activeSenderID,
-                revision: revision,
-                todaySteps: stepData.todaySteps,
-                goalSteps: stepData.goalSteps,
-                goalProgress: stepData.goalProgress,
-                currentStreak: stepData.currentStreak,
-                lastUpdated: stepData.lastUpdated,
-                weeklySteps: stepData.weeklySteps,
-                sentAt: now,
-                activityMode: stepData.activityMode
+            let encoded = try Self.makeEncodedPayload(
+                stepData: stepData,
+                now: now,
+                userDefaults: userDefaults,
+                currentSenderID: &senderID
             )
-            let encoded = try JSONEncoder().encode(payload)
             Signposts.sync.event("WatchPayloadEncoded")
             if shouldUpdateContext {
                 do {
@@ -144,9 +136,29 @@ final class WatchSyncService: NSObject, WCSessionDelegate {
         }
     }
 
-    private func nextDeliveryIdentity() -> (senderID: UUID, revision: UInt64) {
-        let revision = Self.advanceRevision(userDefaults: userDefaults, currentSenderID: &senderID)
-        return (senderID, revision)
+    /// Builds and encodes the next `WatchPayload`, advancing the persisted revision and rotating
+    /// `currentSenderID` *before* constructing the payload so recovery revision `1` always carries
+    /// the newly rotated sender identity.
+    static func makeEncodedPayload(
+        stepData: SharedStepData,
+        now: Date,
+        userDefaults: UserDefaults,
+        currentSenderID: inout UUID
+    ) throws -> Data {
+        let revision = advanceRevision(userDefaults: userDefaults, currentSenderID: &currentSenderID)
+        let payload = WatchPayload(
+            senderID: currentSenderID,
+            revision: revision,
+            todaySteps: stepData.todaySteps,
+            goalSteps: stepData.goalSteps,
+            goalProgress: stepData.goalProgress,
+            currentStreak: stepData.currentStreak,
+            lastUpdated: stepData.lastUpdated,
+            weeklySteps: stepData.weeklySteps,
+            sentAt: now,
+            activityMode: stepData.activityMode
+        )
+        return try JSONEncoder().encode(payload)
     }
 
     /// Advances the persisted watch payload revision without trapping on `UInt64.max` or corrupted

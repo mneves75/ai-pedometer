@@ -33,9 +33,9 @@ struct SecurityHardeningTests {
         #expect(RoutePreview.cameraRect(for: bad) == nil)
     }
 
-    @Test("H1: WatchSyncService.advanceRevision rotates senderID and WatchPayloadAcceptanceState accepts the recovery pair")
+    @Test("H1: WatchSyncService.makeEncodedPayload rotates senderID before encoding and WatchPayloadAcceptanceState accepts recovery")
     @MainActor
-    func watchRevisionOverflowRotatesSenderID() {
+    func watchRevisionOverflowRotatesSenderID() throws {
         let testDefaults = TestUserDefaults()
         defer { testDefaults.reset() }
 
@@ -59,33 +59,43 @@ struct SecurityHardeningTests {
         let acceptedInitial = watchState.accept(beforeOverflow)
         #expect(acceptedInitial)
 
-        let next = WatchSyncService.advanceRevision(userDefaults: testDefaults.defaults, currentSenderID: &currentSender)
-        #expect(next == 1)
-        #expect(currentSender != initialSender)
-        #expect(testDefaults.defaults.string(forKey: "watchPayload.revision") == "1")
-        #expect(testDefaults.defaults.string(forKey: "watchPayload.senderID") == currentSender.uuidString)
-
-        // Delivery identity pairs the rotated senderID with revision 1 so the watch accepts it immediately.
-        let recoveryPayload = WatchPayload(
-            senderID: currentSender,
-            revision: next,
+        // Exercise the exact production payload construction & encoding path.
+        let stepData = SharedStepData(
             todaySteps: 5_100,
             goalSteps: 10_000,
             goalProgress: 0.51,
             currentStreak: 3,
             lastUpdated: Date(timeIntervalSince1970: 1_800_000_010),
-            weeklySteps: [5_100],
-            sentAt: Date(timeIntervalSince1970: 1_800_000_010)
+            weeklySteps: [5_100]
         )
+        let encodedRecovery = try WatchSyncService.makeEncodedPayload(
+            stepData: stepData,
+            now: Date(timeIntervalSince1970: 1_800_000_010),
+            userDefaults: testDefaults.defaults,
+            currentSenderID: &currentSender
+        )
+        let recoveryPayload = try #require(WatchPayload.decode(from: encodedRecovery))
+        #expect(recoveryPayload.revision == 1)
+        #expect(recoveryPayload.senderID == currentSender)
+        #expect(recoveryPayload.senderID != initialSender)
+        #expect(testDefaults.defaults.string(forKey: "watchPayload.revision") == "1")
+        #expect(testDefaults.defaults.string(forKey: "watchPayload.senderID") == currentSender.uuidString)
+
         let acceptedRecovery = watchState.accept(recoveryPayload)
         #expect(acceptedRecovery)
 
-        // Unparsable stored value also rotates cleanly.
+        // Unparsable stored value also rotates cleanly through the production path.
         let beforeCorrupt = currentSender
         testDefaults.defaults.set("not-a-number", forKey: "watchPayload.revision")
-        let afterCorrupt = WatchSyncService.advanceRevision(userDefaults: testDefaults.defaults, currentSenderID: &currentSender)
-        #expect(afterCorrupt == 1)
-        #expect(currentSender != beforeCorrupt)
+        let encodedCorruptRecovery = try WatchSyncService.makeEncodedPayload(
+            stepData: stepData,
+            now: Date(timeIntervalSince1970: 1_800_000_020),
+            userDefaults: testDefaults.defaults,
+            currentSenderID: &currentSender
+        )
+        let corruptRecovery = try #require(WatchPayload.decode(from: encodedCorruptRecovery))
+        #expect(corruptRecovery.revision == 1)
+        #expect(corruptRecovery.senderID != beforeCorrupt)
     }
 
     @Test("H3: ActivitySettings rejects out-of-range and non-finite manual step lengths", arguments: [
