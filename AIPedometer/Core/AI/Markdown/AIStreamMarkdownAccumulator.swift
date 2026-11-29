@@ -1,3 +1,5 @@
+import Foundation
+
 /// Applies full streaming snapshots to the local incremental Markdown parser.
 struct AIStreamMarkdownAccumulator {
     private var parser: IncrementalMarkdownParser
@@ -24,7 +26,10 @@ struct AIStreamMarkdownAccumulator {
             && fullContentUTF8.count > lastContentUTF8Count
             && fullContentUTF8.withContiguousStorageIfAvailable { fullBuffer in
                 lastContent.utf8.withContiguousStorageIfAvailable { lastBuffer in
-                    fullBuffer.starts(with: lastBuffer)
+                    guard let fullBase = fullBuffer.baseAddress, let lastBase = lastBuffer.baseAddress else {
+                        return false
+                    }
+                    return memcmp(fullBase, lastBase, lastBuffer.count) == 0
                 } ?? false
             } ?? false
 
