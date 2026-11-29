@@ -7,6 +7,7 @@ import Testing
 @Suite("Security Hardening Regression Tests")
 struct SecurityHardeningTests {
     @Test("NV1: GPX route at polar latitudes (+/-90) produces a finite MapKit camera rect", arguments: [90.0, -90.0])
+    @MainActor
     func polarGPXYieldsFiniteCameraRect(latitude: Double) throws {
         let near = latitude > 0 ? 89.9 : -89.9
         let gpx = """
@@ -28,6 +29,7 @@ struct SecurityHardeningTests {
     }
 
     @Test("NV1: Non-finite coordinates fall back safely to nil camera rect")
+    @MainActor
     func nonFiniteCoordinatesReturnNilCameraRect() {
         let bad = [CLLocationCoordinate2D(latitude: .nan, longitude: .infinity)]
         #expect(RoutePreview.cameraRect(for: bad) == nil)
