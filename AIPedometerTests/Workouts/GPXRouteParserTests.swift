@@ -501,31 +501,10 @@ struct GPXRouteParserTests {
         #expect(route.name == "Sunset Ridge")
     }
 
-    @Test("fast UTF-8 GPX parser matches XMLParser fallback on Unicode, namespaces, self-closing, and malformed inputs")
-    func fastUTF8MatchesXMLParserFallback() throws {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let id = UUID(uuidString: "00000000-0000-0000-0000-0000000000AA")!
-        let cleanXML = """
-        <?xml version="1.0" encoding="UTF-8"?>
-        <gpx xmlns="http://www.topografix.com/GPX/1/1" version="1.1">
-          <metadata><name>  Trilha São Paulo 🏃  </name></metadata>
-          <wpt lat="37.0" lon="-122.0"/>
-          <trk><trkseg>
-            <trkpt lat="37.33182" lon="-122.03118"><ele>10.5</ele></trkpt>
-            <trkpt lat="37.33282" lon="-122.03218"><ele>25.25</ele></trkpt>
-            <trkpt lat="37.33382" lon="-122.03318"/>
-          </trkseg></trk>
-        </gpx>
-        """
-        // Adding a harmless XML comment forces the XMLParser fallback path so we compare both paths directly.
-        let fallbackXML = cleanXML.replacingOccurrences(of: "<metadata>", with: "<!-- force fallback --><metadata>")
-
-        let fastRoute = try GPXRouteParser.parse(data: Data(cleanXML.utf8), sourceFilename: "t.gpx", now: now, id: id)
-        let fallbackRoute = try GPXRouteParser.parse(data: Data(fallbackXML.utf8), sourceFilename: "t.gpx", now: now, id: id)
-        #expect(fastRoute == fallbackRoute)
-
-        // Malformed XML (mismatched tag, unclosed tag, invalid UTF-8) must still throw .invalidDocument.
+    @Test("rejects malformed XML including duplicate attributes, mismatched tags, and invalid UTF-8")
+    func rejectsMalformedXML() {
         let malformedSamples: [Data] = [
+            Data("<gpx version=\"1.1\" version=\"1.1\"><trk><trkseg><trkpt lat=\"0\" lon=\"0\"/><trkpt lat=\"0\" lon=\"0.001\"/></trkseg></trk></gpx>".utf8),
             Data("<gpx><trk><trkseg><trkpt lat=\"0\" lon=\"0\"/></trk></trkseg></gpx>".utf8),
             Data("<gpx><trk><trkseg><trkpt lat=\"0\" lon=\"0\"".utf8),
             Data([0x3C, 0x67, 0x70, 0x78, 0x3E, 0xFF, 0xFE, 0x3C, 0x2F, 0x67, 0x70, 0x78, 0x3E])

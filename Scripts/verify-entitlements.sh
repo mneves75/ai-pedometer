@@ -99,31 +99,38 @@ fi
 require_plist_key_absent "$WIDGETS_ENTITLEMENTS" "com.apple.security.hardened-process"
 require_plist_key_absent "$WATCH_ENTITLEMENTS" "com.apple.security.hardened-process"
 
-# Enforce exact top-level key sets so unexpected capabilities fail closed on every target.
-python3 - "$IOS_ENTITLEMENTS" "$WIDGETS_ENTITLEMENTS" "$WATCH_ENTITLEMENTS" "${ENHANCED_SECURITY_ENTITLEMENTS:-0}" <<'PY'
+# Enforce exact typed entitlement dictionaries so unexpected capabilities or altered values fail closed.
+python3 - "$IOS_ENTITLEMENTS" "$WIDGETS_ENTITLEMENTS" "$WATCH_ENTITLEMENTS" "$APP_GROUP" "${ENHANCED_SECURITY_ENTITLEMENTS:-0}" <<'PY'
 import plistlib, sys
-ios_path, wid_path, watch_path, enhanced = sys.argv[1:5]
-with open(watch_path, "rb") as f:
-    watch_keys = set(plistlib.load(f).keys())
-if watch_keys:
-    sys.exit(f"Entitlements check failed: {watch_path} must be empty (got: {sorted(watch_keys)})")
-with open(wid_path, "rb") as f:
-    wid_keys = set(plistlib.load(f).keys())
-if wid_keys != {"com.apple.security.application-groups"}:
-    sys.exit(f"Entitlements check failed: {wid_path} unexpected keys {sorted(wid_keys)}")
-expected_ios = {"com.apple.developer.healthkit", "com.apple.security.application-groups"}
+ios_path, wid_path, watch_path, app_group, enhanced = sys.argv[1:6]
+
+def assert_exact_dict(path, expected):
+    with open(path, "rb") as f:
+        actual = plistlib.load(f)
+    if not isinstance(actual, dict):
+        sys.exit(f"Entitlements check failed: {path} root is not a dict")
+    if set(actual.keys()) != set(expected.keys()):
+        sys.exit(f"Entitlements check failed: {path} unexpected keys {sorted(actual.keys())} (expected {sorted(expected.keys())})")
+    for k, exp_v in expected.items():
+        act_v = actual[k]
+        if type(act_v) is not type(exp_v) or act_v != exp_v:
+            sys.exit(f"Entitlements check failed: {path} key '{k}' expected {exp_v!r} ({type(exp_v).__name__}), got {act_v!r} ({type(act_v).__name__})")
+
+assert_exact_dict(watch_path, {})
+assert_exact_dict(wid_path, {"com.apple.security.application-groups": [app_group]})
+expected_ios = {
+    "com.apple.developer.healthkit": True,
+    "com.apple.security.application-groups": [app_group],
+}
 if enhanced == "1":
-    expected_ios |= {
-        "com.apple.security.hardened-process",
-        "com.apple.security.hardened-process.hardened-heap",
-        "com.apple.security.hardened-process.dyld-ro",
-        "com.apple.security.hardened-process.platform-restrictions-string",
-        "com.apple.security.hardened-process.enhanced-security-version-string",
-    }
-with open(ios_path, "rb") as f:
-    ios_keys = set(plistlib.load(f).keys())
-if ios_keys != expected_ios:
-    sys.exit(f"Entitlements check failed: {ios_path} unexpected keys {sorted(ios_keys)} (expected {sorted(expected_ios)})")
+    expected_ios.update({
+        "com.apple.security.hardened-process": True,
+        "com.apple.security.hardened-process.hardened-heap": True,
+        "com.apple.security.hardened-process.dyld-ro": True,
+        "com.apple.security.hardened-process.platform-restrictions-string": "2",
+        "com.apple.security.hardened-process.enhanced-security-version-string": "2",
+    })
+assert_exact_dict(ios_path, expected_ios)
 PY
 
 echo "OK: entitlements are valid"

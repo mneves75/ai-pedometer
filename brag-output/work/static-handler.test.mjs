@@ -67,3 +67,12 @@ test("rejects non-loopback Host header (DNS-rebinding defense)", async () => {
   });
   assert.equal(code, 403);
 });
+test("rejects missing Host header", () => {
+  let status = null;
+  const res = {
+    writeHead(code) { status = code; return this; },
+    end() {},
+  };
+  handler({ url: "/index.html", headers: {} }, res);
+  assert.equal(status, 403);
+});

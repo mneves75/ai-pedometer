@@ -86,9 +86,10 @@ final class WatchSyncService: NSObject, WCSessionDelegate {
             // Nothing due on any channel: skip the encode entirely (hot pedometer tick path).
             guard shouldUpdateContext || shouldSendMessage || shouldQueueTransfer else { return }
 
+            let (activeSenderID, revision) = nextDeliveryIdentity()
             let payload = WatchPayload(
-                senderID: senderID,
-                revision: nextRevision(),
+                senderID: activeSenderID,
+                revision: revision,
                 todaySteps: stepData.todaySteps,
                 goalSteps: stepData.goalSteps,
                 goalProgress: stepData.goalProgress,
@@ -143,8 +144,9 @@ final class WatchSyncService: NSObject, WCSessionDelegate {
         }
     }
 
-    private func nextRevision() -> UInt64 {
-        Self.advanceRevision(userDefaults: userDefaults, currentSenderID: &senderID)
+    private func nextDeliveryIdentity() -> (senderID: UUID, revision: UInt64) {
+        let revision = Self.advanceRevision(userDefaults: userDefaults, currentSenderID: &senderID)
+        return (senderID, revision)
     }
 
     /// Advances the persisted watch payload revision without trapping on `UInt64.max` or corrupted

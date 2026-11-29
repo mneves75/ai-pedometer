@@ -61,37 +61,22 @@ struct AIChatMarkdownTests {
         #expect(linkCount(fullAttr) >= 1)
     }
 
-    @Test("Incremental prefix-cached streaming renderer produces exact AttributedString equality across paragraphs, lists, and fallback constructs")
-    func incrementalPrefixCacheMatchesFullRenderExactly() throws {
-        let paragraphAndList = String(
-            repeating: "Caminhe **10 minutos** após o almoço — ótimo ritmo, coração saudável.\n- Hidratação é essencial.\n",
-            count: 8
-        )
-        let paragraphsWithBlankLines = """
-        First **paragraph** with `inline code` and a [link](https://example.com).
-
-        Second paragraph with *emphasis* and pt-BR accents: coração, saúde, caminhada.
-
-        - Bullet one with **bold**
-        - Bullet two with `code`
-        - Bullet three
-
-        Final paragraph after the list with extra text to cross the incremental threshold cleanly.
-        """
-        let withCodeFenceFallback = paragraphsWithBlankLines + "\n\n```swift\nlet steps = 10_000\n```\n\nDone."
-
-        for corpus in [paragraphAndList, paragraphsWithBlankLines, withCodeFenceFallback] {
-            let chars = Array(corpus)
-            let steps = 20
-            for step in 1...steps {
-                let end = chars.count * step / steps
-                let prefix = String(chars[0..<end])
-                let doc = try AIChatMarkdown.parseDocument(from: prefix)
-                let rendered = AIChatMarkdown.renderAttributedString(from: doc)
-                let expected = AttributedStringRenderer().renderUncached(doc, style: AIChatMarkdown.style)
-                #expect(rendered == expected)
-            }
+    @Test("Preserves loose-list ordinals and processing-instruction hyphen semantics under full Markdown parsing")
+    func preservesLooseListAndProcessingInstructionSemantics() throws {
+        let looseList = "- " + String(repeating: "walk ", count: 30) + "\n\n- second"
+        let looseDoc = try AIChatMarkdown.parseDocument(from: looseList)
+        let looseRendered = AIChatMarkdown.renderAttributedString(from: looseDoc)
+        let lastRunIntent = try #require(looseRendered.runs.last?.presentationIntent)
+        let listItemOrdinals = lastRunIntent.components.compactMap { component -> Int? in
+            if case .listItem(let ordinal) = component.kind { return ordinal }
+            return nil
         }
+        #expect(listItemOrdinals == [2])
+
+        let xmlPrefix = "<?xml " + String(repeating: "walk ", count: 30) + "\n\n- second"
+        let xmlDoc = try AIChatMarkdown.parseDocument(from: xmlPrefix)
+        let xmlRendered = String(AIChatMarkdown.renderAttributedString(from: xmlDoc).characters)
+        #expect(xmlRendered.contains("- second"))
     }
 
     private func linkCount(_ attributed: AttributedString) -> Int {

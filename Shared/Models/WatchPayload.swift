@@ -37,19 +37,6 @@ struct WatchPayload: Codable, Sendable {
         self.activityMode = activityMode
     }
 
-    private enum CompactCodingKeys: String, CodingKey {
-        case senderID = "s"
-        case revision = "r"
-        case todaySteps = "t"
-        case goalSteps = "g"
-        case goalProgress = "p"
-        case currentStreak = "k"
-        case lastUpdated = "u"
-        case weeklySteps = "w"
-        case sentAt = "a"
-        case activityMode
-    }
-
     private enum CodingKeys: String, CodingKey {
         case senderID
         case revision
@@ -64,22 +51,6 @@ struct WatchPayload: Codable, Sendable {
     }
 
     init(from decoder: any Decoder) throws {
-        let compact = try decoder.container(keyedBy: CompactCodingKeys.self)
-        if compact.contains(.todaySteps) {
-            senderID = try compact.decodeIfPresent(UUID.self, forKey: .senderID)
-            revision = try compact.decodeIfPresent(UInt64.self, forKey: .revision)
-            todaySteps = try compact.decode(Int.self, forKey: .todaySteps)
-            goalSteps = try compact.decode(Int.self, forKey: .goalSteps)
-            goalProgress = try compact.decode(Double.self, forKey: .goalProgress)
-            currentStreak = try compact.decode(Int.self, forKey: .currentStreak)
-            lastUpdated = try compact.decode(Date.self, forKey: .lastUpdated)
-            weeklySteps = try compact.decode([Int].self, forKey: .weeklySteps)
-            sentAt = try compact.decodeIfPresent(Date.self, forKey: .sentAt)
-            // `try?`: a mode this build does not know (written by a newer phone) must not discard the whole snapshot.
-            activityMode = (try? compact.decodeIfPresent(ActivityTrackingMode.self, forKey: .activityMode)) ?? .steps
-            return
-        }
-
         let container = try decoder.container(keyedBy: CodingKeys.self)
         senderID = try container.decodeIfPresent(UUID.self, forKey: .senderID)
         revision = try container.decodeIfPresent(UInt64.self, forKey: .revision)
@@ -92,22 +63,6 @@ struct WatchPayload: Codable, Sendable {
         sentAt = try container.decodeIfPresent(Date.self, forKey: .sentAt)
         // `try?`: a mode this build does not know (written by a newer phone) must not discard the whole snapshot.
         activityMode = (try? container.decodeIfPresent(ActivityTrackingMode.self, forKey: .activityMode)) ?? .steps
-    }
-
-    func encode(to encoder: any Encoder) throws {
-        var container = encoder.container(keyedBy: CompactCodingKeys.self)
-        try container.encodeIfPresent(senderID, forKey: .senderID)
-        try container.encodeIfPresent(revision, forKey: .revision)
-        try container.encode(todaySteps, forKey: .todaySteps)
-        try container.encode(goalSteps, forKey: .goalSteps)
-        try container.encode(goalProgress, forKey: .goalProgress)
-        try container.encode(currentStreak, forKey: .currentStreak)
-        try container.encode(lastUpdated, forKey: .lastUpdated)
-        try container.encode(weeklySteps, forKey: .weeklySteps)
-        try container.encodeIfPresent(sentAt, forKey: .sentAt)
-        if activityMode != .steps {
-            try container.encode(activityMode, forKey: .activityMode)
-        }
     }
 
     var deliveryOrder: Date {

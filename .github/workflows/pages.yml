@@ -33,11 +33,18 @@ jobs:
           mkdir -p "${STAGE}"
 
           for file in index.html privacy.html styles.css app.js favicon.png site.webmanifest robots.txt sitemap.xml; do
+            test ! -L "docs/${file}"
+            test -f "docs/${file}"
             test -s "docs/${file}"
             cp "docs/${file}" "${STAGE}/${file}"
           done
+          test ! -L docs/.nojekyll
           test -f docs/.nojekyll
           cp docs/.nojekyll "${STAGE}/.nojekyll"
+          if find docs/assets -type l -print -quit | grep -q .; then
+            echo "ERROR: Symlinks are not permitted under docs/assets." >&2
+            exit 1
+          fi
           test -s docs/assets/product/app-icon.png
           test -s docs/assets/product/onboarding.webp
           cp -R docs/assets "${STAGE}/assets"

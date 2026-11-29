@@ -190,9 +190,9 @@ done
   echo "- ipad_13: pronto para upload (2064x2752)"
   echo ""
   echo "## Arquivos"
-  while IFS= read -r screenshot_path; do
+  find "${OUT_DIR}/screenshots" -type f -name '*.png' | sort | while IFS= read -r screenshot_path; do
     printf '%s\n' "${screenshot_path#"${OUT_DIR}/"}"
-  done < <(find "${OUT_DIR}/screenshots" -type f -name '*.png' | sort)
+  done
 } > "${OUT_DIR}/README.md"
 
 echo "Pacote preparado em: ${OUT_DIR}"

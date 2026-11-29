@@ -33,7 +33,7 @@ struct SecurityHardeningTests {
         #expect(RoutePreview.cameraRect(for: bad) == nil)
     }
 
-    @Test("H1: WatchSyncService.advanceRevision rotates senderID instead of trapping at UInt64.max")
+    @Test("H1: WatchSyncService.advanceRevision rotates senderID and WatchPayloadAcceptanceState accepts the recovery pair")
     @MainActor
     func watchRevisionOverflowRotatesSenderID() {
         let testDefaults = TestUserDefaults()
@@ -43,11 +43,42 @@ struct SecurityHardeningTests {
         var currentSender = initialSender
         testDefaults.defaults.set(String(UInt64.max), forKey: "watchPayload.revision")
 
+        // Watch already accepted UInt64.max from the initial sender.
+        var watchState = WatchPayloadAcceptanceState()
+        let beforeOverflow = WatchPayload(
+            senderID: initialSender,
+            revision: UInt64.max,
+            todaySteps: 5_000,
+            goalSteps: 10_000,
+            goalProgress: 0.5,
+            currentStreak: 3,
+            lastUpdated: Date(timeIntervalSince1970: 1_800_000_000),
+            weeklySteps: [5_000],
+            sentAt: Date(timeIntervalSince1970: 1_800_000_000)
+        )
+        let acceptedInitial = watchState.accept(beforeOverflow)
+        #expect(acceptedInitial)
+
         let next = WatchSyncService.advanceRevision(userDefaults: testDefaults.defaults, currentSenderID: &currentSender)
         #expect(next == 1)
         #expect(currentSender != initialSender)
         #expect(testDefaults.defaults.string(forKey: "watchPayload.revision") == "1")
         #expect(testDefaults.defaults.string(forKey: "watchPayload.senderID") == currentSender.uuidString)
+
+        // Delivery identity pairs the rotated senderID with revision 1 so the watch accepts it immediately.
+        let recoveryPayload = WatchPayload(
+            senderID: currentSender,
+            revision: next,
+            todaySteps: 5_100,
+            goalSteps: 10_000,
+            goalProgress: 0.51,
+            currentStreak: 3,
+            lastUpdated: Date(timeIntervalSince1970: 1_800_000_010),
+            weeklySteps: [5_100],
+            sentAt: Date(timeIntervalSince1970: 1_800_000_010)
+        )
+        let acceptedRecovery = watchState.accept(recoveryPayload)
+        #expect(acceptedRecovery)
 
         // Unparsable stored value also rotates cleanly.
         let beforeCorrupt = currentSender
@@ -125,21 +156,25 @@ struct SecurityHardeningTests {
         #expect(loaded.sourceFilename.count == 200)
     }
 
-    @Test("SharedStepData clamps extreme decoded counts so percentage multiplication cannot overflow")
+    @Test("SharedStepData clamps extreme decoded counts and bounds weeklySteps to 7 days so sums cannot overflow")
     func sharedStepDataClampsExtremeDecodedCounts() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let hugeWeekly = Array(repeating: String(Int.max), count: 1_001).joined(separator: ",")
         let json = """
-        {"t":\(Int.max),"g":-50,"p":-1.0,"k":\(Int.max),"u":\(now.timeIntervalSinceReferenceDate),"w":[\(Int.max),-10]}
+        {"schemaVersion":1,"todaySteps":\(Int.max),"goalSteps":-50,"goalProgress":-1.0,"currentStreak":\(Int.max),"lastUpdated":\(now.timeIntervalSinceReferenceDate),"weeklySteps":[\(hugeWeekly)]}
         """
         let decoded = try JSONDecoder().decode(SharedStepData.self, from: Data(json.utf8))
         #expect(decoded.todaySteps <= Int.max / 1_000)
         #expect(decoded.todaySteps >= 0)
         #expect(decoded.goalSteps == 0)
         #expect(decoded.goalProgress == 0)
+        #expect(decoded.weeklySteps.count == 7)
         #expect(decoded.weeklySteps.allSatisfy { $0 >= 0 && $0 <= Int.max / 1_000 })
-        // Multiplying by 100 (InsightService / SmartNotificationService) must never overflow.
-        let (_, overflow) = decoded.todaySteps.multipliedReportingOverflow(by: 100)
-        #expect(!overflow)
+        // Multiplying by 100 and summing weeklySteps must never overflow on 32- or 64-bit Int.
+        let (_, mulOverflow) = decoded.todaySteps.multipliedReportingOverflow(by: 100)
+        #expect(!mulOverflow)
+        let weeklySum = decoded.weeklySteps.reduce(0, +)
+        #expect(weeklySum >= 0)
     }
 
     @Test("GPXRouteParser rejects combining-scalar UTF-8 text expansion exceeding maxElementTextCharacters")

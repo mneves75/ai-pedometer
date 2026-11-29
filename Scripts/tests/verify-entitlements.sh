@@ -53,6 +53,24 @@ fi
 /usr/libexec/PlistBuddy -c "Add :com.apple.security.hardened-process.enhanced-security-version-string string 2" "${APP_FILE}"
 ENHANCED_SECURITY_ENTITLEMENTS=1 /bin/bash "${TMP_DIR}/Scripts/verify-entitlements.sh" >/dev/null \
   || { echo "Expected the explicit opt-in to accept complete hardened-process entitlements." >&2; exit 1; }
+/usr/libexec/PlistBuddy -c "Set :com.apple.security.hardened-process.enhanced-security-version-string 1" "${APP_FILE}"
+if ENHANCED_SECURITY_ENTITLEMENTS=1 /bin/bash "${TMP_DIR}/Scripts/verify-entitlements.sh" >/dev/null 2>&1; then
+  echo "Expected altered hardened-process version string to fail validation." >&2
+  exit 1
+fi
+cp "${TMP_DIR}/app.backup" "${APP_FILE}"
+/usr/libexec/PlistBuddy -c "Add :com.apple.security.application-groups:1 string group.com.example.extra" "${APP_FILE}"
+if /bin/bash "${TMP_DIR}/Scripts/verify-entitlements.sh" >/dev/null 2>&1; then
+  echo "Expected extra App Group entry to fail validation." >&2
+  exit 1
+fi
+cp "${TMP_DIR}/app.backup" "${APP_FILE}"
+/usr/libexec/PlistBuddy -c "Delete :com.apple.developer.healthkit" "${APP_FILE}"
+/usr/libexec/PlistBuddy -c "Add :com.apple.developer.healthkit string true" "${APP_FILE}"
+if /bin/bash "${TMP_DIR}/Scripts/verify-entitlements.sh" >/dev/null 2>&1; then
+  echo "Expected non-boolean HealthKit value to fail validation." >&2
+  exit 1
+fi
 cp "${TMP_DIR}/app.backup" "${APP_FILE}"
 /bin/bash "${TMP_DIR}/Scripts/verify-entitlements.sh" >/dev/null
 

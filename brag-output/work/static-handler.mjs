@@ -16,7 +16,7 @@ export function createStaticHandler(root) {
   const canonicalRoot = fs.realpathSync(root);
   return (req, res) => {
     const host = req.headers?.host;
-    if (typeof host === "string" && !ALLOWED_HOST.test(host)) {
+    if (typeof host !== "string" || !ALLOWED_HOST.test(host)) {
       res.writeHead(403).end();
       return;
     }

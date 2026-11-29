@@ -276,8 +276,21 @@ struct WatchPayloadTests {
         #expect(decoded.todaySteps == 1_200)
     }
 
-    @Test("Compact WatchPayload wire encoding shrinks payload while decoding legacy keys")
-    func compactWireEncodingAndLegacyDecoding() throws {
+    @Test("WatchPayload wire encoding stays readable by older watch builds expecting long keys")
+    func encodedPayloadRemainsCompatibleWithOlderWatchReceivers() throws {
+        struct PreviousWatchReceiverPayload: Decodable {
+            let senderID: UUID?
+            let revision: UInt64?
+            let todaySteps: Int
+            let goalSteps: Int
+            let goalProgress: Double
+            let currentStreak: Int
+            let lastUpdated: Date
+            let weeklySteps: [Int]
+            let sentAt: Date?
+            let activityMode: ActivityTrackingMode?
+        }
+
         let sender = UUID(uuid: (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16))
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let original = WatchPayload(
@@ -292,28 +305,13 @@ struct WatchPayloadTests {
             sentAt: now,
             activityMode: .steps
         )
-        let compactData = try JSONEncoder().encode(original)
-        #expect(compactData.count <= 170)
-        let roundTrip = try #require(WatchPayload.decode(from: compactData))
-        #expect(roundTrip.senderID == sender)
-        #expect(roundTrip.revision == 42)
-        #expect(roundTrip.todaySteps == original.todaySteps)
-        #expect(roundTrip.goalSteps == original.goalSteps)
-        #expect(roundTrip.goalProgress == original.goalProgress)
-        #expect(roundTrip.currentStreak == original.currentStreak)
-        #expect(roundTrip.lastUpdated == original.lastUpdated)
-        #expect(roundTrip.weeklySteps == original.weeklySteps)
-        #expect(roundTrip.sentAt == original.sentAt)
-        #expect(roundTrip.activityMode == .steps)
-
-        let legacyJSON = """
-        {"senderID":"\(sender.uuidString)","revision":7,"todaySteps":3210,"goalSteps":8000,"goalProgress":0.40125,"currentStreak":4,"lastUpdated":\(now.timeIntervalSinceReferenceDate),"weeklySteps":[1000,3210],"sentAt":\(now.timeIntervalSinceReferenceDate),"activityMode":"wheelchairPushes"}
-        """
-        let legacyDecoded = try #require(WatchPayload.decode(from: Data(legacyJSON.utf8)))
-        #expect(legacyDecoded.senderID == sender)
-        #expect(legacyDecoded.revision == 7)
-        #expect(legacyDecoded.todaySteps == 3_210)
-        #expect(legacyDecoded.activityMode == .wheelchairPushes)
+        let encoded = try JSONEncoder().encode(original)
+        let decodedByPreviousWatch = try JSONDecoder().decode(PreviousWatchReceiverPayload.self, from: encoded)
+        #expect(decodedByPreviousWatch.senderID == sender)
+        #expect(decodedByPreviousWatch.revision == 42)
+        #expect(decodedByPreviousWatch.todaySteps == 8_765)
+        #expect(decodedByPreviousWatch.goalSteps == 10_000)
+        #expect(decodedByPreviousWatch.weeklySteps == original.weeklySteps)
     }
 
     @Test("A retired phone installation cannot overwrite its replacement")
