@@ -24,6 +24,9 @@ encoded there, never in the `.entitlements` files directly.
 - `CLANG_ANALYZER_LOCALIZABILITY_NONLOCALIZED` (pre-existing).
 - `GCC_TREAT_WARNINGS_AS_ERRORS` / `CLANG_TREAT_WARNINGS_AS_ERRORS` /
   `SWIFT_TREAT_WARNINGS_AS_ERRORS` (pre-existing).
+- `SWIFT_ACTIVE_COMPILATION_CONDITIONS: ""` for Release (2026-11-28): explicitly pinned in
+  `project.yml` under `settings.configs.Release` so an untracked `Config/Local.xcconfig` cannot
+  accidentally compile `#if DEBUG` launch-argument overrides into a Release archive.
 
 ## Disabled settings
 
@@ -49,6 +52,9 @@ Settings considered but not yet enabled. Revisit them later.
   MTE family): default-OFF sub-option; needs M5-class/A-series MTE hardware and a
   soft-mode rollout decision. Not auto-enabled by audit policy; revisit when the user
   wants an MTE rollout.
+- `ENABLE_HARDWARE_CHECKED_POINTER_ARITHMETIC_SLICE` (checked pointer arithmetic slice +
+  entitlement on `AIPedometer`): eligible once the hardened-process provisioning profile
+  refresh is completed; default-OFF until evaluated alongside that rollout.
 - Basic Clang safety warnings catalog (`GCC_WARN_ABOUT_RETURN_TYPE`, etc.): not applied —
   codebase is pure Swift (no C/C++/ObjC sources); these settings are scoped to C-family
   languages. Re-run the audit if C-family code is ever added.

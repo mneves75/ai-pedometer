@@ -5,7 +5,12 @@ open gaps only. Procedures live in [docs/agents/](docs/agents/), engineering fai
 modes in [FOR_YOU_KNOW.md](FOR_YOU_KNOW.md), and release history in
 [CHANGELOG.md](CHANGELOG.md). Delete entries here when the source contradicts them.
 
-## Current state (2026-11-24)
+## Current state (2026-11-28)
+
+- **1.1.0 (72) is `READY_FOR_DISTRIBUTION` in the App Store** (confirmed 2026-11-28 via `asc status --app 6778799265`): version `c1800743-fe0c-4a11-b343-b5cb34098a55`, build `822e9be9-5ca9-4f7f-8d96-76d7136f4f1b`, `inFlight: false`.
+- **1.1.1 (73) candidate** (2026-11-28, branch `perf/hillclimb-security-audit`): AI Coach streaming accumulator hillclimb (`H12`–`H12d`: -96.9% ASCII, -87.5% pt-BR, -89.3% emoji CPU on frozen Tier B ABBA harness), full 6-phase coverage-led security audit (49 coverage units, 0 confirmed source-only vulnerabilities, 1 `needs_validation` `NV1` closed via Web Mercator clamping + finite rect guard, 8 priority hardening items + hunter hardening implemented), and independent cross-model adversarial review (GPT-6.2 Sol high: caught and led to reverting wire-breaking compact Watch/Widget keys, split Markdown cache, and custom GPX XML scanner, plus fixing `WatchSyncService` rotation order and `weeklySteps` 7-day cap). See [journal](memory/2026-11-28.md).
+
+## Previous state (2026-11-24)
 
 - **1.1.0 (72) is in TestFlight** (2026-11-24): ASC build `822e9be9-5ca9-4f7f-8d96-76d7136f4f1b` `VALID`,
   export compliance `exempt`, `READY_FOR_BETA_TESTING`, added to existing `Internal Testers` group

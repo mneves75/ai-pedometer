@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-11-28
+
+Build 73. AI Coach streaming performance hillclimb and full six-phase security hardening with zero visual changes.
+
+### Performance
+
+- Cut AI Coach live Markdown streaming accumulator CPU time by up to ~97% on ASCII, ~88% on pt-BR, and ~89% on emoji workloads (`AIStreamMarkdownAccumulator`: O(1) UTF-8 byte-length and Unicode-scalar fast paths before grapheme counting, `memcmp` strict-append UTF-8 prefix verification, and skipping redundant O(n) canonical equality on strict appends while preserving Kelvin `\u{212A}` safety).
+- Eliminated unnecessary segment array copies in `GPXRouteParser` distance/elevation calculations via `ArraySlice` while keeping `Foundation.XMLParser` as the single authoritative XML validator.
+- Added deterministic launch/resume/reappearance performance budgets (`HillclimbPerformanceTests` and `HillclimbBudgetTests`).
+
+### Security & Hardening
+
+- Clamped GPX route preview coordinates to Web Mercator bounds (`±85.05112878°`) and added finite `MKMapRect` guards with `.automatic` fallback in `RoutePreview` so polar-latitude GPX files remain safe while retaining `-90...90` import support.
+- Prevented `UInt64.max` overflow trapping in `WatchSyncService` by rotating `senderID` before emitting recovery revision `1` (`nextDeliveryIdentity()`), verified end-to-end through `WatchPayloadAcceptanceState`.
+- Pinned `SWIFT_ACTIVE_COMPILATION_CONDITIONS: ""` for Release in `project.yml` so local configuration cannot leak `DEBUG` launch overrides into Release archives.
+- Clamped `ActivitySettings.manualStepLength` to the UI slider range (`0.4...1.2 m`), revalidated `ImportedRouteStorage.load` coordinates/metrics and bounded `sourceFilename`, bounded `GPXRouteParser` text accumulation by UTF-8 bytes, and clamped `SharedStepData` decoded counts and 7-day `weeklySteps` length against integer overflow.
+- Scoped `HealthKitService.existingWorkoutID` to `HKSource.default()`, clamped HealthKit distance sums to finite non-negative values, discarded failed `HKWorkoutBuilder` collections on `beginCollection` errors, and skipped already-exported sessions in `HealthKitSyncService.syncWorkouts`.
+- Hardened repository tooling, CI, and local server boundaries: exact typed entitlement validation in `Scripts/verify-entitlements.sh`, empty bundle-ID guard in `Scripts/install-on-device.sh`, safe path stripping in `Scripts/appstore-materials-prepare.sh`, manifest containment checks in `Scripts/e2e-simulator.sh`, `--proto-redir '=https'` in `Scripts/install-ci-tools.sh`, loopback `Host` header validation and `.png` MIME type in `brag-output/work/static-handler.mjs`, job-scoped permissions in `codeql.yml`, symlink/Markdown guards and `cancel-in-progress: false` in `pages.yml`, Dependabot 7-day cooldown, `.gitignore` secret patterns (`.argent/secrets.env`, `*.pem`, `*.key`, etc.), and redaction of non-secret ASC identifiers from `memory/2026-07-27.md`.
+
+### Store
+
+- Listing folder renamed to `store/app-store/version/1.1.1/` with updated What's New text in en-US and pt-BR.
+
 ## [1.1.0] - 2026-11-24
 
 Build 72. Complete iOS 26+ Liquid Glass UI/UX redesign across all screens alongside repository-wide reliability, AI safety, HealthKit, watch/widget state, and supply-chain hardening.
