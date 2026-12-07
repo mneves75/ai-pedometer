@@ -458,10 +458,7 @@ struct HistoryView: View {
                 )
                 .opacity(!hasSelection || isSelected ? 1.0 : 0.45)
                 .cornerRadius(DesignTokens.CornerRadius.xs)
-                .accessibilityLabel(summary.dayName)
-                .accessibilityValue(
-                    "\(summary.steps.formattedSteps) \(activityMode.unitName), \(summary.goalMet ? L10n.localized("goal met") : L10n.localized("goal not met"))"
-                )
+                .accessibilityHidden(true)
             }
 
             if goalReference > 0 {
@@ -481,23 +478,32 @@ struct HistoryView: View {
         }
         .chartOverlay { proxy in
             GeometryReader { geometry in
-                Rectangle()
-                    .fill(.clear)
-                    .contentShape(Rectangle())
-                    .onTapGesture { location in
-                        guard let plotFrame = proxy.plotFrame else { return }
-                        let origin = geometry[plotFrame].origin
-                        let plotX = location.x - origin.x
-                        if let tappedDate: Date = proxy.value(atX: plotX),
-                           let nearest = summaries.min(by: {
-                               abs($0.date.timeIntervalSince(tappedDate)) < abs($1.date.timeIntervalSince(tappedDate))
-                           }) {
-                            HapticService.shared.selection()
-                            withAnimation(reduceMotion ? nil : DesignTokens.Animation.snappy) {
-                                selectedSummaryID = selectedSummaryID == nearest.date ? nil : nearest.date
+                if let plotFrame = proxy.plotFrame, !summaries.isEmpty {
+                    let plotRect = geometry[plotFrame]
+                    HStack(spacing: 0) {
+                        ForEach(summaries) { summary in
+                            let isSelected = selectedSummaryID == summary.date
+                            Button {
+                                HapticService.shared.selection()
+                                withAnimation(reduceMotion ? nil : DesignTokens.Animation.snappy) {
+                                    selectedSummaryID = isSelected ? nil : summary.date
+                                }
+                            } label: {
+                                Color.clear
+                                    .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .accessibilityLabel(summary.dayName)
+                            .accessibilityValue(
+                                "\(summary.steps.formattedSteps) \(activityMode.unitName), \(summary.goalMet ? L10n.localized("goal met") : L10n.localized("goal not met"))"
+                            )
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
                     }
+                    .frame(width: plotRect.width, height: plotRect.height)
+                    .position(x: plotRect.midX, y: plotRect.midY)
+                }
             }
         }
         .frame(height: DesignTokens.Sizing.chartHeight)

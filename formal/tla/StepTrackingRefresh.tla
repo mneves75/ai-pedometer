@@ -9,13 +9,14 @@ VARIABLES
     displayedSteps,
     refreshInFlight,
     capturedDay,
+    capturedMode,
     concurrentFetches,
     mode,
     hasLiveBaseline
 
 vars == <<
     day, displayedDay, displayedSteps, refreshInFlight,
-    capturedDay, concurrentFetches, mode, hasLiveBaseline
+    capturedDay, capturedMode, concurrentFetches, mode, hasLiveBaseline
 >>
 
 TypeOK ==
@@ -24,6 +25,7 @@ TypeOK ==
     /\ displayedSteps \in {0, 100, 200}
     /\ refreshInFlight \in BOOLEAN
     /\ capturedDay \in {1, 2}
+    /\ capturedMode \in {"steps", "wheelchair"}
     /\ concurrentFetches \in 0..2
     /\ mode \in {"steps", "wheelchair"}
     /\ hasLiveBaseline \in BOOLEAN
@@ -34,6 +36,7 @@ Init ==
     /\ displayedSteps = 100
     /\ refreshInFlight = FALSE
     /\ capturedDay = 1
+    /\ capturedMode = "steps"
     /\ concurrentFetches = 0
     /\ mode = "steps"
     /\ hasLiveBaseline = TRUE
@@ -43,6 +46,7 @@ BeginRefresh ==
     /\ ~refreshInFlight
     /\ refreshInFlight' = TRUE
     /\ capturedDay' = day
+    /\ capturedMode' = mode
     /\ concurrentFetches' = concurrentFetches + 1
     /\ UNCHANGED <<day, displayedDay, displayedSteps, mode, hasLiveBaseline>>
 
@@ -51,13 +55,13 @@ CommitRefresh ==
     /\ refreshInFlight
     /\ refreshInFlight' = FALSE
     /\ concurrentFetches' = concurrentFetches - 1
-    /\ IF FIX_DAY_GUARD /\ capturedDay /= day THEN
-           UNCHANGED <<day, displayedDay, displayedSteps, capturedDay, mode, hasLiveBaseline>>
+    /\ IF FIX_DAY_GUARD /\ (capturedDay /= day \/ capturedMode /= mode) THEN
+           UNCHANGED <<day, displayedDay, displayedSteps, capturedDay, capturedMode, mode, hasLiveBaseline>>
        ELSE
            /\ displayedDay' = capturedDay
            /\ displayedSteps' = IF capturedDay = 1 THEN 100 ELSE 200
-           /\ hasLiveBaseline' = (mode = "steps")
-           /\ UNCHANGED <<day, capturedDay, mode>>
+           /\ hasLiveBaseline' = (capturedMode = "steps")
+           /\ UNCHANGED <<day, capturedDay, capturedMode, mode>>
 
 \* updateLiveData observes midnight rollover outside refreshChain
 MidnightRollover ==
@@ -66,15 +70,14 @@ MidnightRollover ==
     /\ displayedDay' = 2
     /\ displayedSteps' = 0
     /\ hasLiveBaseline' = FALSE
-    /\ UNCHANGED <<refreshInFlight, capturedDay, concurrentFetches, mode>>
+    /\ UNCHANGED <<refreshInFlight, capturedDay, capturedMode, concurrentFetches, mode>>
 
-\* Switch to wheelchair mode (clears liveBaseline when fixed)
+\* Switch to wheelchair mode even while a steps refresh is in flight
 SwitchToWheelchair ==
     /\ mode = "steps"
-    /\ ~refreshInFlight
     /\ mode' = "wheelchair"
     /\ hasLiveBaseline' = IF FIX_WHEELCHAIR_RESET THEN FALSE ELSE hasLiveBaseline
-    /\ UNCHANGED <<day, displayedDay, displayedSteps, refreshInFlight, capturedDay, concurrentFetches>>
+    /\ UNCHANGED <<day, displayedDay, displayedSteps, refreshInFlight, capturedDay, capturedMode, concurrentFetches>>
 
 Next ==
     \/ BeginRefresh

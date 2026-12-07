@@ -41,7 +41,8 @@ enum AIChatLinkPolicy {
         }
         if hasRawUnsafe { return true }
 
-        guard let decoded = raw.removingPercentEncoding else { return false }
+        // Fail closed when percent-decoding fails so undecodable sequences never bypass control/BiDi checks.
+        guard let decoded = raw.removingPercentEncoding else { return true }
         return decoded.unicodeScalars.contains(where: isControlOrBiDi)
     }
 

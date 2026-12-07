@@ -76,7 +76,7 @@ struct StateMachineRaceReproducerTests {
     }
 
     @Test("Midnight rollover during StepTrackingService HealthKit await prevents yesterday's steps overwriting today")
-    func midnightRolloverDuringRefreshDoesNotOverwriteNewDay() async {
+    func midnightRolloverDuringRefreshDoesNotOverwriteNewDay() async throws {
         let testDefaults = TestUserDefaults()
         defer { testDefaults.reset() }
         let calendar = Calendar(identifier: .gregorian)
@@ -85,12 +85,6 @@ struct StateMachineRaceReproducerTests {
         let motion = MockMotionService()
         let fetchEntered = ReproLatch()
         let releaseFetch = ReproLatch()
-
-        healthKit.fetchStepsHandler = { _, _ in
-            fetchEntered.signal()
-            await releaseFetch.wait()
-            return 8_765
-        }
 
         let service = StepTrackingService(
             healthKitService: healthKit,
@@ -105,6 +99,14 @@ struct StateMachineRaceReproducerTests {
             now: { now },
             sendToWatch: { _ in }
         )
+        await service.start()
+        let day1LiveHandler = try #require(motion.liveUpdateHandlers.first)
+
+        healthKit.fetchStepsHandler = { _, _ in
+            fetchEntered.signal()
+            await releaseFetch.wait()
+            return 8_765
+        }
 
         let refreshTask = Task { await service.refreshTodayData() }
         await fetchEntered.wait()
@@ -115,6 +117,62 @@ struct StateMachineRaceReproducerTests {
         await refreshTask.value
 
         #expect(service.todaySteps == 0)
+
+        // A late callback arriving on Day 1's invalidated pedometer stream must NOT resurrect yesterday's steps.
+        day1LiveHandler(PedometerSnapshot(steps: 9_999, distance: 7_500, floorsAscended: 2))
+        #expect(service.todaySteps == 0)
+
+        // A callback on Day 2's fresh stream still updates normally.
+        let day2LiveHandler = try #require(motion.liveUpdateHandlers.last)
+        day2LiveHandler(PedometerSnapshot(steps: 42, distance: 32, floorsAscended: 0))
+        #expect(service.todaySteps == 42)
+    }
+
+    @Test("Switching to wheelchair mode while a steps refresh is suspended aborts the steps commit")
+    func modeSwitchToWheelchairDuringRefreshAbortsStepsCommit() async {
+        let testDefaults = TestUserDefaults()
+        defer { testDefaults.reset() }
+        let healthKit = MockHealthKitService()
+        let motion = MockMotionService()
+        let fetchEntered = ReproLatch()
+        let releaseFetch = ReproLatch()
+
+        healthKit.fetchStepsHandler = { _, _ in
+            fetchEntered.signal()
+            await releaseFetch.wait()
+            return 5_000
+        }
+
+        let service = StepTrackingService(
+            healthKitService: healthKit,
+            motionService: motion,
+            healthAuthorization: HealthKitAuthorization(),
+            goalService: GoalService(persistence: PersistenceController(inMemory: true)),
+            badgeService: BadgeService(persistence: PersistenceController(inMemory: true)),
+            dataStore: SharedDataStore(userDefaults: testDefaults.defaults),
+            streakCalculator: MockStreakCalculator(result: StreakResult(count: 0, todayIncluded: false, streakStartDate: nil)),
+            userDefaults: testDefaults.defaults,
+            now: { Date(timeIntervalSince1970: 1_800_000_000) },
+            sendToWatch: { _ in }
+        )
+
+        let staleStepsRefresh = Task { await service.refreshTodayData() }
+        await fetchEntered.wait()
+
+        testDefaults.defaults.set(
+            ActivityTrackingMode.wheelchairPushes.rawValue,
+            forKey: AppConstants.UserDefaultsKeys.activityTrackingMode
+        )
+        let settingsRefresh = Task { await service.applySettingsChange() }
+        await Task.yield()
+
+        releaseFetch.signal()
+        await staleStepsRefresh.value
+        await settingsRefresh.value
+
+        #expect(service.todaySteps == 0)
+        #expect(testDefaults.defaults.sharedStepData?.activityMode == .wheelchairPushes)
+        #expect(testDefaults.defaults.sharedStepData?.todaySteps == 0)
     }
 
     @Test("TipJar reconcilePurchaseAttempt never clobbers a verified transaction settled mid-await")

@@ -101,6 +101,7 @@ struct AIChatLinkPolicyTests {
         #expect(!AIChatLinkPolicy.isAllowed(URL(string: "https://localhost%2e/")!))
         #expect(!AIChatLinkPolicy.isAllowed(URL(string: "https://%6c%6f%63%61%6c%68%6f%73%74/")!))
         #expect(!AIChatLinkPolicy.isAllowed(URL(string: "https://example.com/%E2%80%AEgp.exe")!))
+        #expect(!AIChatLinkPolicy.isAllowed(URL(string: "https://example.com/%FF%E2%80%AE")!))
         if let bidiURL = URL(string: "https://example.com/\u{202E}evil") {
             #expect(!AIChatLinkPolicy.isAllowed(bidiURL))
         }

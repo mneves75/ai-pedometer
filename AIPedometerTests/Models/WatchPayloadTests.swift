@@ -548,5 +548,27 @@ struct WatchSyncServiceThrottleTests {
             sentReachableMessage: false
         ))
     }
+
+    @Test("sendMessage error handler runs off main actor and notifies fallback callback")
+    func sendMessageErrorHandlerInvokesFallbackOffMainActor() async {
+        actor Flag {
+            var called = false
+            func mark() { called = true }
+        }
+        let flag = Flag()
+        let handler = WatchSyncService.makeSendMessageErrorHandler {
+            Task { await flag.mark() }
+        }
+
+        await Task.detached {
+            handler(NSError(domain: "WCErrorDomain", code: 7007))
+        }.value
+
+        let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+        while !(await flag.called), ContinuousClock.now < deadline {
+            await Task.yield()
+        }
+        #expect(await flag.called)
+    }
 }
 #endif

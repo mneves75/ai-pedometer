@@ -110,6 +110,18 @@ final class WatchSyncService: NSObject, WCSessionDelegate {
             }
 
             if shouldSendMessage {
+                let mode = stepData.activityMode
+                let fallbackHandler: (@Sendable () -> Void)? = !contextUpdateSucceeded
+                    ? { @Sendable [weak self] in
+                        _ = Task { @MainActor [weak self] in
+                            self?.enqueueDurableFallbackTransfer(
+                                encoded: encoded,
+                                activityMode: mode
+                            )
+                        }
+                    }
+                    : nil
+
                 // The errorHandler MUST come from the `nonisolated` helper below. `send` runs on
                 // `@MainActor`, and `WCSession`'s errorHandler block is NOT `@Sendable`
                 // (WCSession.h), so an inline closure would inherit MainActor isolation — and the
@@ -119,7 +131,7 @@ final class WatchSyncService: NSObject, WCSessionDelegate {
                 session.sendMessage(
                     [WatchPayload.transferKey: encoded],
                     replyHandler: nil,
-                    errorHandler: Self.makeSendMessageErrorHandler()
+                    errorHandler: Self.makeSendMessageErrorHandler(onFailure: fallbackHandler)
                 )
                 lastReachableSendAt = now
                 lastReachableSentData = stepData
@@ -226,12 +238,29 @@ final class WatchSyncService: NSObject, WCSessionDelegate {
     /// WatchConnectivity invokes it on a background queue and the SDK block is not `@Sendable`,
     /// so it must not inherit this class's `@MainActor` isolation. `AppLogger` is `Sendable` with
     /// `nonisolated` methods, so logging from the background queue is safe.
-    nonisolated static func makeSendMessageErrorHandler() -> @Sendable (any Error) -> Void {
+    nonisolated static func makeSendMessageErrorHandler(
+        onFailure: (@Sendable () -> Void)? = nil
+    ) -> @Sendable (any Error) -> Void {
         { error in
             Loggers.sync.warning("watch.send_message_failed", metadata: [
                 "error": error.localizedDescription
             ])
+            onFailure?()
         }
+    }
+
+    private func enqueueDurableFallbackTransfer(encoded: Data, activityMode: ActivityTrackingMode) {
+        guard WCSession.isSupported() else { return }
+        let session = WCSession.default
+        guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else {
+            return
+        }
+        session.transferUserInfo([WatchPayload.transferKey: encoded])
+        lastQueuedTransferAt = Date.now
+        lastQueuedTransferMode = activityMode
+        lastReachableSendAt = nil
+        lastReachableSentData = nil
+        Signposts.sync.event("WatchTransferQueued")
     }
 
     private func resetReachableThrottle() {
