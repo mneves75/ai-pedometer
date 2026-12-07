@@ -610,8 +610,6 @@ final class StepTrackingService: StepTrackingServiceProtocol {
     }
 
     private func resetTodayForRollover(at date: Date) {
-        weeklyRefreshGeneration += 1
-        streakRefreshGeneration += 1
         todaySteps = 0
         todayDistance = 0
         todayFloors = 0
