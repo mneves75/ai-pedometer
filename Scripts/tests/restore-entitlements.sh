@@ -59,7 +59,7 @@ if /usr/libexec/PlistBuddy -c 'Print :com.apple.security.hardened-process' "$APP
   exit 1
 fi
 
-if find "$TMP_ROOT" -name '*.tmp.*' -print -quit | grep -q .; then
+if [[ -n "$(find "$TMP_ROOT" -name '*.tmp.*' -print -quit)" ]]; then
   echo "restore left temporary entitlement files behind" >&2
   exit 1
 fi

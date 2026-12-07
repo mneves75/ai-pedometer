@@ -16,10 +16,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build-and-test:
-    name: Build & Test
+  lint-and-scripts:
+    name: Lint, Guardrails & Script Tests
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 15
     permissions:
       contents: read
 
@@ -31,14 +31,9 @@ jobs:
 
       - name: Select a supported Xcode (26.x or 27.x)
         run: |
-          # Must track Scripts/lib/xcode-toolchain.sh. A hard 26-only pin silently diverged from
-          # local hosts once they moved to 27, and the runner image rotating off 26 would have
-          # killed CI outright. Newest supported wins; the resolved build is recorded as evidence.
           XCODE_PATH=""
           for candidate in $(printf '%s\n' /Applications/Xcode_27*.app /Applications/Xcode_26*.app | sort -rV); do
             [[ -d "${candidate}" ]] || continue
-            # A runner image can ship a beta or release candidate beside the stable build, and
-            # `sort -rV` ranks it first. Release evidence must come from a released toolchain.
             case "${candidate}" in *[Bb]eta*|*_RC*|*Release_Candidate*) continue ;; esac
             XCODE_PATH="${candidate}"
             break
@@ -51,30 +46,123 @@ jobs:
           sudo xcode-select -s "${XCODE_PATH}"
           xcodebuild -version | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Install build tools
-        run: bash Scripts/install-ci-tools.sh ast-grep xcodegen ripgrep actionlint shellcheck
+      - name: Cache CI tools
+        id: cache-ci-tools
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/aipedometer-ci-tools
+          key: ci-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Scripts/install-ci-tools.sh') }}
 
-      - name: Preflight (host can actually build)
-        # Enforced, not documented. Guidance-as-prose is followed inconsistently; a gate is not.
-        # This also catches runner drift — if the image stops shipping a supported Xcode, this
-        # fails in seconds with a named reason instead of minutes into a build.
+      - name: Install build tools
+        if: steps.cache-ci-tools.outputs.cache-hit != 'true'
+        run: AIPEDOMETER_CI_TOOLS_DIR="${RUNNER_TEMP}/aipedometer-ci-tools" bash Scripts/install-ci-tools.sh ast-grep xcodegen ripgrep actionlint shellcheck
+
+      - name: Add cached CI tools to PATH
+        if: steps.cache-ci-tools.outputs.cache-hit == 'true'
+        run: echo "${RUNNER_TEMP}/aipedometer-ci-tools/bin" >> "$GITHUB_PATH"
+
+      - name: Preflight and fast gates
         run: bash Scripts/preflight.sh
 
-      - name: Lint workflows and shell scripts
+      - name: Lint workflows, rules, shell scripts, and staged guardrail
         run: |
-          actionlint
           ast-grep test --config sgconfig.yml --skip-snapshot-tests
           shellcheck Scripts/*.sh Scripts/lib/*.sh Scripts/tests/*.sh Scripts/tests/fixtures/*.sh .githooks/pre-commit
+          bash .githooks/pre-commit
+          node --test brag-output/work/static-handler.test.mjs
 
-      - name: Run exact staged-source guardrail
-        run: bash .githooks/pre-commit
-
-      - name: Run script tests
+      - name: Run script tests (parallel)
         run: |
-          for test_script in Scripts/tests/*.sh; do
-            echo "==> ${test_script}"
-            /bin/bash "${test_script}"
+          /bin/bash -c '
+            set -euo pipefail
+            log_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/script-tests.XXXXXX")"
+            trap "rm -rf \"${log_dir}\"" EXIT
+            max_jobs=4
+            pids=()
+            names=()
+            logs=()
+
+            wait_batch() {
+              local idx=0
+              local rc=0
+              for pid in "${pids[@]}"; do
+                local name="${names[$idx]}"
+                local log_file="${logs[$idx]}"
+                if wait "${pid}"; then
+                  echo "==> PASS ${name}"
+                else
+                  echo "==> FAIL ${name}"
+                  cat "${log_file}"
+                  rc=1
+                fi
+                idx=$((idx + 1))
+              done
+              pids=()
+              names=()
+              logs=()
+              return "${rc}"
+            }
+
+            overall=0
+            for test_script in Scripts/tests/*.sh; do
+              name="$(basename "${test_script}")"
+              log_file="${log_dir}/${name}.log"
+              /bin/bash "${test_script}" >"${log_file}" 2>&1 &
+              pids+=("$!")
+              names+=("${name}")
+              logs+=("${log_file}")
+              if [[ "${#pids[@]}" -ge "${max_jobs}" ]]; then
+                wait_batch || overall=1
+              fi
+            done
+            if [[ "${#pids[@]}" -gt 0 ]]; then
+              wait_batch || overall=1
+            fi
+            exit "${overall}"
+          '
+
+  watch-arm64_32:
+    name: Build watchOS (arm64_32)
+    runs-on: macos-15
+    timeout-minutes: 20
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select a supported Xcode (26.x or 27.x)
+        run: |
+          XCODE_PATH=""
+          for candidate in $(printf '%s\n' /Applications/Xcode_27*.app /Applications/Xcode_26*.app | sort -rV); do
+            [[ -d "${candidate}" ]] || continue
+            case "${candidate}" in *[Bb]eta*|*_RC*|*Release_Candidate*) continue ;; esac
+            XCODE_PATH="${candidate}"
+            break
           done
+          if [[ -z "${XCODE_PATH}" ]]; then
+            echo "No supported Xcode (26.x or 27.x) found under /Applications" >&2
+            exit 1
+          fi
+          sudo xcode-select -s "${XCODE_PATH}"
+
+      - name: Cache CI tools (xcodegen)
+        id: cache-ci-tools
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/aipedometer-ci-tools
+          key: ci-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Scripts/install-ci-tools.sh') }}
+
+      - name: Install build tools
+        if: steps.cache-ci-tools.outputs.cache-hit != 'true'
+        run: AIPEDOMETER_CI_TOOLS_DIR="${RUNNER_TEMP}/aipedometer-ci-tools" bash Scripts/install-ci-tools.sh ast-grep xcodegen ripgrep actionlint shellcheck
+
+      - name: Add cached CI tools to PATH
+        if: steps.cache-ci-tools.outputs.cache-hit == 'true'
+        run: echo "${RUNNER_TEMP}/aipedometer-ci-tools/bin" >> "$GITHUB_PATH"
 
       - name: Generate Xcode project
         run: |
@@ -97,6 +185,53 @@ jobs:
             OBJROOT="${RUNNER_TEMP}/aipedometer-watch-arm64_32/Intermediates" \
             SHARED_PRECOMPS_DIR="${RUNNER_TEMP}/aipedometer-watch-arm64_32/PrecompiledHeaders" \
             build
+
+  ios-e2e:
+    name: Build & Test (iOS Simulator)
+    runs-on: macos-15
+    timeout-minutes: 45
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select a supported Xcode (26.x or 27.x)
+        run: |
+          XCODE_PATH=""
+          for candidate in $(printf '%s\n' /Applications/Xcode_27*.app /Applications/Xcode_26*.app | sort -rV); do
+            [[ -d "${candidate}" ]] || continue
+            case "${candidate}" in *[Bb]eta*|*_RC*|*Release_Candidate*) continue ;; esac
+            XCODE_PATH="${candidate}"
+            break
+          done
+          if [[ -z "${XCODE_PATH}" ]]; then
+            echo "No supported Xcode (26.x or 27.x) found under /Applications" >&2
+            exit 1
+          fi
+          sudo xcode-select -s "${XCODE_PATH}"
+          xcodebuild -version | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Cache CI tools
+        id: cache-ci-tools
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ${{ runner.temp }}/aipedometer-ci-tools
+          key: ci-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Scripts/install-ci-tools.sh') }}
+
+      - name: Install build tools
+        if: steps.cache-ci-tools.outputs.cache-hit != 'true'
+        run: AIPEDOMETER_CI_TOOLS_DIR="${RUNNER_TEMP}/aipedometer-ci-tools" bash Scripts/install-ci-tools.sh ast-grep xcodegen ripgrep actionlint shellcheck
+
+      - name: Add cached CI tools to PATH
+        if: steps.cache-ci-tools.outputs.cache-hit == 'true'
+        run: echo "${RUNNER_TEMP}/aipedometer-ci-tools/bin" >> "$GITHUB_PATH"
+
+      - name: Generate Xcode project
+        run: xcodegen generate
 
       - name: Run E2E (iOS Simulator)
         run: |

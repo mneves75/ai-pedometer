@@ -41,7 +41,7 @@ jobs:
           test ! -L docs/.nojekyll
           test -f docs/.nojekyll
           cp docs/.nojekyll "${STAGE}/.nojekyll"
-          if find docs/assets -type l -print -quit | grep -q .; then
+          if [[ -n "$(find docs/assets -type l -print -quit)" ]]; then
             echo "ERROR: Symlinks are not permitted under docs/assets." >&2
             exit 1
           fi
@@ -50,7 +50,7 @@ jobs:
           cp -R docs/assets "${STAGE}/assets"
 
           # Ensure internal docs (agents, appstore, refactor, handoffs) and symlinks are never published.
-          if find "${STAGE}" \( -type l -o -iname '*.md' -o -iname '*.markdown' \) -print -quit | grep -q .; then
+          if [[ -n "$(find "${STAGE}" \( -type l -o -iname '*.md' -o -iname '*.markdown' \) -print -quit)" ]]; then
             echo "ERROR: Markdown files or symlinks must not be staged in GitHub Pages output." >&2
             exit 1
           fi

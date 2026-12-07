@@ -197,8 +197,9 @@ verify_app_installed() {
     return 1
   fi
 
-  run_xcrun devicectl device info apps --device "${device_name}" --bundle-id "${bundle_id}" \
-    | grep -Fq "${bundle_id}"
+  local apps_output
+  apps_output="$(run_xcrun devicectl device info apps --device "${device_name}" --bundle-id "${bundle_id}")"
+  grep -Fq "${bundle_id}" <<<"${apps_output}"
 }
 
 extract_target_setting() {

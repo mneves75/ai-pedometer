@@ -205,12 +205,19 @@ if [[ "${ENABLE_WATCH}" == "1" && "${ERASE_WATCH_SIM}" == "1" ]]; then
   echo "Limpando simulador watchOS antes do boot final..."
 fi
 
+open_simulator_if_needed() {
+  if [[ "${GITHUB_ACTIONS:-}" == "true" && "${ENABLE_SCREENSHOTS}" != "1" ]]; then
+    return 0
+  fi
+  open -a Simulator >/dev/null 2>&1 || true
+  sleep 2
+}
+
 aipedometer_prepare_simulator "${IOS_UDID}" "${ERASE_IOS_SIM}"
 if [[ "${ENABLE_WATCH}" == "1" ]]; then
   aipedometer_prepare_simulator "${WATCH_UDID}" "${ERASE_WATCH_SIM}"
 fi
-open -a Simulator >/dev/null 2>&1 || true
-sleep 2
+open_simulator_if_needed
 
 echo "Build-for-testing (iOS)..."
 aipedometer_run_logged "${OUT_DIR}/xcodebuild-build-for-testing.log" xcodebuild \
@@ -279,9 +286,8 @@ for attempt in $(seq 1 "${UNIT_RESTART_MAX}"); do
     xcrun simctl shutdown "${IOS_UDID}" >/dev/null 2>&1 || true
     sleep 2
     xcrun simctl boot "${IOS_UDID}" >/dev/null 2>&1 || true
-    xcrun simctl bootstatus "${IOS_UDID}" -b >/dev/null 2>&1 || true
-    open -a Simulator >/dev/null 2>&1 || true
-    sleep 3
+    xcrun simctl bootstatus "${IOS_UDID}" -b >/dev/null
+    open_simulator_if_needed
     continue
   fi
 
@@ -365,9 +371,8 @@ for attempt in $(seq 1 "${UI_RESTART_MAX}"); do
     xcrun simctl shutdown "${IOS_UDID}" >/dev/null 2>&1 || true
     sleep 2
     xcrun simctl boot "${IOS_UDID}" >/dev/null 2>&1 || true
-    xcrun simctl bootstatus "${IOS_UDID}" -b >/dev/null 2>&1 || true
-    open -a Simulator >/dev/null 2>&1 || true
-    sleep 3
+    xcrun simctl bootstatus "${IOS_UDID}" -b >/dev/null
+    open_simulator_if_needed
     continue
   fi
 

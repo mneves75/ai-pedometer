@@ -150,7 +150,12 @@ aipedometer_install_ci_tools() {
 
   local temp_parent="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
   local install_root
-  install_root="$(mktemp -d "${temp_parent%/}/aipedometer-ci-tools.XXXXXX")"
+  if [[ -n "${AIPEDOMETER_CI_TOOLS_DIR:-}" ]]; then
+    install_root="${AIPEDOMETER_CI_TOOLS_DIR%/}"
+    mkdir -p "${install_root}"
+  else
+    install_root="$(mktemp -d "${temp_parent%/}/aipedometer-ci-tools.XXXXXX")"
+  fi
   local bin_dir="${install_root}/bin"
   mkdir -p "${bin_dir}"
 

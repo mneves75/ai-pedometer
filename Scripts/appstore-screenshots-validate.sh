@@ -42,7 +42,7 @@ assert_dir_has_pngs() {
     echo "Diretório não encontrado: ${dir}" >&2
     return 1
   fi
-  if ! find "${dir}" -maxdepth 1 -type f -name '*.png' | grep -q .; then
+  if [[ -z "$(find "${dir}" -maxdepth 1 -type f -name '*.png' -print -quit)" ]]; then
     echo "Nenhum PNG encontrado em: ${dir}" >&2
     return 1
   fi
@@ -89,7 +89,7 @@ check_dimensions "${SCREENSHOTS_ROOT}/iphone_65" "1284" "2778" "iPhone 6.5"
 check_dimensions "${SCREENSHOTS_ROOT}/ipad_13" "2064" "2752" "iPad Pro 12.9"
 
 # Conjunto opcional (fonte capturada) para auditoria interna
-if [[ -d "${SCREENSHOTS_ROOT}/iphone_69" ]] && find "${SCREENSHOTS_ROOT}/iphone_69" -maxdepth 1 -type f -name '*.png' | grep -q .; then
+if [[ -d "${SCREENSHOTS_ROOT}/iphone_69" ]] && [[ -n "$(find "${SCREENSHOTS_ROOT}/iphone_69" -maxdepth 1 -type f -name '*.png' -print -quit)" ]]; then
   check_dimensions "${SCREENSHOTS_ROOT}/iphone_69" "1320" "2868" "iPhone 6.9 (fonte)"
 fi
 

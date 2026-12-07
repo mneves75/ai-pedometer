@@ -494,7 +494,7 @@ struct WorkoutsView: View {
 
     private var routeImportCard: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.md) {
-            HStack(alignment: .center, spacing: DesignTokens.Spacing.md) {
+            HStack(alignment: .top, spacing: DesignTokens.Spacing.md) {
                 Image(systemName: "map.fill")
                     .font(DesignTokens.Typography.callout.weight(.semibold))
                     .foregroundStyle(DesignTokens.Colors.mint)
@@ -519,24 +519,23 @@ struct WorkoutsView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier(A11yID.Workouts.routeImportCard)
-
-                Button {
-                    isImportingRoute = true
-                } label: {
-                    Label(
-                        L10n.localized("Import GPX", comment: "Button to import a GPX route"),
-                        systemImage: "square.and.arrow.down"
-                    )
-                    .font(DesignTokens.Typography.footnote.weight(.semibold))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .accessibilityIdentifier(A11yID.Workouts.routeImportButtonLabel)
-                }
-                .glassSecondaryButton()
-                .controlSize(.small)
-                .layoutPriority(1)
-                .accessibilityIdentifier(A11yID.Workouts.routeImportButton)
             }
+
+            Button {
+                isImportingRoute = true
+            } label: {
+                Label(
+                    L10n.localized("Import GPX", comment: "Button to import a GPX route"),
+                    systemImage: "square.and.arrow.down"
+                )
+                .font(DesignTokens.Typography.footnote.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity)
+                .accessibilityIdentifier(A11yID.Workouts.routeImportButtonLabel)
+            }
+            .glassSecondaryButton()
+            .controlSize(.regular)
+            .accessibilityIdentifier(A11yID.Workouts.routeImportButton)
 
             if let importedRoute {
                 ImportedRouteSummary(route: importedRoute) {
