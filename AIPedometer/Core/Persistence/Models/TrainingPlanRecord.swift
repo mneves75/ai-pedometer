@@ -14,6 +14,11 @@ final class TrainingPlanRecord {
     var createdAt: Date = Date.now
     var updatedAt: Date = Date.now
     var deletedAt: Date?
+    @Transient private var cachedWeeklyTargetsData: Data?
+    @Transient private var cachedWeeklyTargetsValue: [WeeklyTarget]?
+
+    private static let weeklyTargetsEncoder = JSONEncoder()
+    private static let weeklyTargetsDecoder = JSONDecoder()
     
     enum PlanStatus: String, Codable, Sendable {
         case active
@@ -41,7 +46,10 @@ final class TrainingPlanRecord {
         }
         set {
             do {
-                weeklyTargetsJSON = try JSONEncoder().encode(newValue)
+                let encoded = try Self.weeklyTargetsEncoder.encode(newValue)
+                weeklyTargetsJSON = encoded
+                cachedWeeklyTargetsData = encoded
+                cachedWeeklyTargetsValue = newValue
             } catch {
                 Loggers.ai.error("ai.training_plan_weekly_targets_encode_failed", metadata: [
                     "error": error.localizedDescription
@@ -94,8 +102,14 @@ final class TrainingPlanRecord {
 
     private func decodedWeeklyTargets() -> [WeeklyTarget]? {
         guard !weeklyTargetsJSON.isEmpty else { return [] }
+        if cachedWeeklyTargetsData == weeklyTargetsJSON, let cachedWeeklyTargetsValue {
+            return cachedWeeklyTargetsValue
+        }
         do {
-            return try JSONDecoder().decode([WeeklyTarget].self, from: weeklyTargetsJSON)
+            let decoded = try Self.weeklyTargetsDecoder.decode([WeeklyTarget].self, from: weeklyTargetsJSON)
+            cachedWeeklyTargetsData = weeklyTargetsJSON
+            cachedWeeklyTargetsValue = decoded
+            return decoded
         } catch {
             Loggers.ai.error("ai.training_plan_weekly_targets_decode_failed", metadata: [
                 "error": error.localizedDescription

@@ -20,12 +20,15 @@ struct DailyStepSummary: Sendable, Equatable, Identifiable {
     }
 
     var dateString: String {
-        date.formatted(date: .abbreviated, time: .omitted)
+        Self.abbreviatedDateFormatter.format(date)
     }
 
     var dayName: String {
-        date.formatted(.dateTime.weekday(.abbreviated))
+        Self.weekdayAbbreviatedFormatter.format(date)
     }
+
+    private static let abbreviatedDateFormatter = Date.FormatStyle(date: .abbreviated, time: .omitted)
+    private static let weekdayAbbreviatedFormatter = Date.FormatStyle.dateTime.weekday(.abbreviated)
 }
 
 extension Array where Element == DailyStepSummary {

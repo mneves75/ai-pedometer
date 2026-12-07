@@ -17,6 +17,25 @@ enum Formatters {
         return formatter
     }()
 
+    private struct MeasurementFormatterKey: Hashable {
+        let identifier: String
+        let measurementSystem: String
+        let decimalSeparator: String
+        let groupingSeparator: String
+        let maximumFractionDigits: Int
+    }
+
+    private static var cachedMeasurementFormatters: [MeasurementFormatterKey: MeasurementFormatter] = [:]
+    private static let localeObserver: any NSObjectProtocol = NotificationCenter.default.addObserver(
+        forName: NSLocale.currentLocaleDidChangeNotification,
+        object: nil,
+        queue: .main
+    ) { _ in
+        Task { @MainActor in
+            Formatters.cachedMeasurementFormatters.removeAll()
+        }
+    }
+
     private static let durationFormatter: DateComponentsFormatter = {
         let formatter = DateComponentsFormatter()
         formatter.allowedUnits = [.hour, .minute]
@@ -68,20 +87,34 @@ enum Formatters {
     // the Measurement System preference outside the locale identifier (a US-region phone set to Metric
     // reports `en_US`), and natural scale picked yards and miles from the identifier. `FormatStyle` honors
     // that preference but ignores Settings > Number Format, which `MeasurementFormatter` honors, so the
-    // number is formatted here in the provided unit. A formatter per call costs about 0.1 ms, most of it the
-    // unit lookup, and needs no invalidation when either setting changes.
+    // number is formatted here in the provided unit and cached per locale/preference signature.
     private static func lengthString(
         _ measurement: Measurement<UnitLength>,
         maximumFractionDigits: Int,
         locale: Locale
     ) -> String {
-        let formatter = MeasurementFormatter()
-        formatter.locale = locale
-        // `.medium` keeps a space before the unit in English ("5.98 km", "98 ft"); `.short` glued it on
-        // ("5.98km") and used primes for feet and inches.
-        formatter.unitStyle = .medium
-        formatter.unitOptions = .providedUnit
-        formatter.numberFormatter.maximumFractionDigits = maximumFractionDigits
+        _ = localeObserver
+        let key = MeasurementFormatterKey(
+            identifier: locale.identifier,
+            measurementSystem: locale.measurementSystem.identifier,
+            decimalSeparator: locale.decimalSeparator ?? "",
+            groupingSeparator: locale.groupingSeparator ?? "",
+            maximumFractionDigits: maximumFractionDigits
+        )
+        let formatter: MeasurementFormatter
+        if let cached = cachedMeasurementFormatters[key] {
+            formatter = cached
+        } else {
+            let created = MeasurementFormatter()
+            created.locale = locale
+            // `.medium` keeps a space before the unit in English ("5.98 km", "98 ft"); `.short` glued it on
+            // ("5.98km") and used primes for feet and inches.
+            created.unitStyle = .medium
+            created.unitOptions = .providedUnit
+            created.numberFormatter.maximumFractionDigits = maximumFractionDigits
+            cachedMeasurementFormatters[key] = created
+            formatter = created
+        }
         return formatter.string(from: measurement)
     }
 }
