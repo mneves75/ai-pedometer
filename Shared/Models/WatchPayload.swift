@@ -54,12 +54,13 @@ struct WatchPayload: Codable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         senderID = try container.decodeIfPresent(UUID.self, forKey: .senderID)
         revision = try container.decodeIfPresent(UInt64.self, forKey: .revision)
-        todaySteps = try container.decode(Int.self, forKey: .todaySteps)
-        goalSteps = try container.decode(Int.self, forKey: .goalSteps)
-        goalProgress = try container.decode(Double.self, forKey: .goalProgress)
-        currentStreak = try container.decode(Int.self, forKey: .currentStreak)
+        todaySteps = SharedStepData.clampDecodedCount(try container.decode(Int.self, forKey: .todaySteps))
+        goalSteps = SharedStepData.clampDecodedCount(try container.decode(Int.self, forKey: .goalSteps))
+        goalProgress = SharedStepData.clampDecodedProgress(try container.decode(Double.self, forKey: .goalProgress))
+        currentStreak = SharedStepData.clampDecodedCount(try container.decode(Int.self, forKey: .currentStreak))
         lastUpdated = try container.decode(Date.self, forKey: .lastUpdated)
-        weeklySteps = try container.decode([Int].self, forKey: .weeklySteps)
+        let decodedWeekly = try container.decode([Int].self, forKey: .weeklySteps)
+        weeklySteps = decodedWeekly.prefix(SharedStepData.maxWeeklyEntries).map(SharedStepData.clampDecodedCount)
         sentAt = try container.decodeIfPresent(Date.self, forKey: .sentAt)
         // `try?`: a mode this build does not know (written by a newer phone) must not discard the whole snapshot.
         activityMode = (try? container.decodeIfPresent(ActivityTrackingMode.self, forKey: .activityMode)) ?? .steps
@@ -101,8 +102,10 @@ struct WatchPayload: Codable, Sendable {
         sentAt: nil
     )
 
+    static let maxEncodedPayloadBytes = 64 * 1024
+
     static func decode(from data: Data?) -> WatchPayload? {
-        guard let data else { return nil }
+        guard let data, data.count <= maxEncodedPayloadBytes else { return nil }
         do {
             return try JSONDecoder().decode(WatchPayload.self, from: data)
         } catch {

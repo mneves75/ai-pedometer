@@ -60,3 +60,9 @@ Settings considered but not yet enabled. Revisit them later.
   languages. Re-run the audit if C-family code is ever added.
 - `ENABLE_C_BOUNDS_SAFETY` / `ENABLE_CPLUSPLUS_BOUNDS_SAFE_BUFFERS`: not applicable —
   no C/C++ code present.
+
+## Re-audit verification (2026-12-07)
+
+- Verified across `AIPedometer/`, `Shared/`, `AIPedometerWatch/`, and `AIPedometerWidgets/` that zero `.c`, `.cpp`, `.m`, or `.mm` source files exist (C-family compiler/bounds-safety warnings remain inapplicable).
+- Confirmed `project.yml` still sets `ENABLE_ENHANCED_SECURITY: YES`, `ENABLE_USER_SCRIPT_SANDBOXING: YES`, `SWIFT_STRICT_CONCURRENCY: complete`, warnings-as-errors, `AIPedometerWatch` `ENABLE_POINTER_AUTHENTICATION: NO`, and Release `SWIFT_ACTIVE_COMPILATION_CONDITIONS: ""`.
+- Kept `ENHANCED_SECURITY_ENTITLEMENTS=0` default gate in `Scripts/restore-entitlements.sh` until interactive Apple ID sign-in refreshes the team provisioning profile.

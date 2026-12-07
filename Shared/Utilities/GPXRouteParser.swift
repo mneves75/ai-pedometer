@@ -50,6 +50,8 @@ enum GPXRouteParser {
     /// nested entity definitions ("billion laughs") or combining-scalar inflation could otherwise
     /// balloon one element's text in memory. Legitimate GPX text nodes are tiny.
     static let maxElementTextCharacters = 1_000_000
+    /// Explicit cap on XML element nesting depth to cut off deeply nested markup early alongside libxml2 defaults.
+    static let maxElementDepth = 32
     /// Cap on the stored route name. `maxElementTextCharacters` bounds hostile *expansion*, but a
     /// GPX file is an exchange format and its `<name>` is attacker-controlled, so without this the
     /// name reaching storage is bounded only by that 1,000,000-byte ceiling. The name is
@@ -81,7 +83,8 @@ enum GPXRouteParser {
         let delegate = GPXParserDelegate(
             maxRoutePoints: maxRoutePoints,
             maxWaypoints: maxWaypoints,
-            maxElementTextCharacters: maxElementTextCharacters
+            maxElementTextCharacters: maxElementTextCharacters,
+            maxElementDepth: maxElementDepth
         )
         let parser = XMLParser(data: data)
         parser.delegate = delegate
@@ -92,6 +95,9 @@ enum GPXRouteParser {
         parser.shouldReportNamespacePrefixes = false
 
         guard parser.parse() else {
+            if delegate.abortedForDTD {
+                throw GPXRouteParserError.invalidDocument
+            }
             if delegate.aborted {
                 throw GPXRouteParserError.tooManyElements
             }
@@ -221,10 +227,12 @@ private final class GPXParserDelegate: NSObject, XMLParserDelegate {
     private let maxRoutePoints: Int
     private let maxWaypoints: Int
     private let maxElementTextCharacters: Int
+    private let maxElementDepth: Int
 
     private var textBuffer = ""
     /// Count accumulated UTF-8 bytes so combining scalars cannot bypass the cap and re-counting is O(1).
     private var textBufferCount = 0
+    private var elementDepth = 0
     private var currentPoint: MutablePoint?
     private var waypointDepth = 0
     private var extensionsDepth = 0
@@ -235,11 +243,18 @@ private final class GPXParserDelegate: NSObject, XMLParserDelegate {
     private(set) var segmentStarts: [Int] = []
     private(set) var waypointCount = 0
     private(set) var aborted = false
+    private(set) var abortedForDTD = false
 
-    init(maxRoutePoints: Int, maxWaypoints: Int, maxElementTextCharacters: Int) {
+    init(
+        maxRoutePoints: Int,
+        maxWaypoints: Int,
+        maxElementTextCharacters: Int,
+        maxElementDepth: Int
+    ) {
         self.maxRoutePoints = maxRoutePoints
         self.maxWaypoints = maxWaypoints
         self.maxElementTextCharacters = maxElementTextCharacters
+        self.maxElementDepth = maxElementDepth
     }
 
     func parser(
@@ -251,7 +266,14 @@ private final class GPXParserDelegate: NSObject, XMLParserDelegate {
     ) {
         textBuffer = ""
         textBufferCount = 0
-        if aborted { return }
+        if aborted || abortedForDTD { return }
+
+        elementDepth += 1
+        if elementDepth > maxElementDepth {
+            aborted = true
+            parser.abortParsing()
+            return
+        }
 
         // GPX extensions may reuse core element names in a foreign namespace.
         // Their contents must not replace points or create segment boundaries.
@@ -284,7 +306,7 @@ private final class GPXParserDelegate: NSObject, XMLParserDelegate {
     }
 
     func parser(_ parser: XMLParser, foundCharacters string: String) {
-        if aborted { return }
+        if aborted || abortedForDTD { return }
         // Bound text accumulation in UTF-8 bytes so combining scalars or internal-entity expansion
         // cannot balloon a single element in memory. Tripping the cap aborts with `.tooManyElements`.
         let chunkCount = string.utf8.count
@@ -303,7 +325,8 @@ private final class GPXParserDelegate: NSObject, XMLParserDelegate {
         namespaceURI _: String?,
         qualifiedName _: String?
     ) {
-        if aborted { return }
+        if aborted || abortedForDTD { return }
+        elementDepth = max(elementDepth - 1, 0)
         if extensionsDepth > 0 {
             extensionsDepth -= 1
             textBuffer = ""
@@ -350,6 +373,65 @@ private final class GPXParserDelegate: NSObject, XMLParserDelegate {
 
         textBuffer = ""
         textBufferCount = 0
+    }
+
+    func parser(
+        _ parser: XMLParser,
+        foundAttributeDeclarationWithName _: String,
+        forElement _: String,
+        type _: String?,
+        defaultValue _: String?
+    ) {
+        abortParsingOnDTD(parser)
+    }
+
+    func parser(
+        _ parser: XMLParser,
+        foundElementDeclarationWithName _: String,
+        model _: String
+    ) {
+        abortParsingOnDTD(parser)
+    }
+
+    func parser(
+        _ parser: XMLParser,
+        foundInternalEntityDeclarationWithName _: String,
+        value _: String?
+    ) {
+        abortParsingOnDTD(parser)
+    }
+
+    func parser(
+        _ parser: XMLParser,
+        foundExternalEntityDeclarationWithName _: String,
+        publicID _: String?,
+        systemID _: String?
+    ) {
+        abortParsingOnDTD(parser)
+    }
+
+    func parser(
+        _ parser: XMLParser,
+        foundNotationDeclarationWithName _: String,
+        publicID _: String?,
+        systemID _: String?
+    ) {
+        abortParsingOnDTD(parser)
+    }
+
+    func parser(
+        _ parser: XMLParser,
+        foundUnparsedEntityDeclarationWithName _: String,
+        publicID _: String?,
+        systemID _: String?,
+        notationName _: String?
+    ) {
+        abortParsingOnDTD(parser)
+    }
+
+    private func abortParsingOnDTD(_ parser: XMLParser) {
+        abortedForDTD = true
+        parser.abortParsing()
     }
 
     private static func parseCoordinate(_ raw: String?, range: ClosedRange<Double>) -> Double? {

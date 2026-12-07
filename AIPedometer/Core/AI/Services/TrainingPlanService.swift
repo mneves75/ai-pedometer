@@ -200,58 +200,6 @@ final class TrainingPlanService {
         }
     }
     
-    func generateWeeklyRecommendation() async throws(AIServiceError) -> AIWorkoutRecommendation {
-        guard !isGenerating else {
-            throw AIServiceError.generationFailed(underlying: "Please try again in a moment")
-        }
-        if case .unavailable(let reason) = foundationModelsService.availability {
-            throw AIServiceError.modelUnavailable(reason)
-        }
-        guard foundationModelsService.availability.isAvailable else {
-            throw AIServiceError.sessionNotConfigured
-        }
-
-        isGenerating = true
-        lastError = nil
-        defer { isGenerating = false }
-
-        do {
-            let recentData = try await fetchRecentActivityData()
-            let prompt = buildWeeklyRecommendationPrompt(recentData: recentData)
-            let recommendation: AIWorkoutRecommendation
-
-            do {
-                recommendation = try await foundationModelsService.respond(
-                    to: prompt,
-                    as: AIWorkoutRecommendation.self
-                )
-            } catch let error {
-                guard shouldUseFallback(for: error) else {
-                    throw error
-                }
-                let fallback = makeFallbackWeeklyRecommendation(recentData: recentData)
-                Loggers.ai.warning("ai.training_plan_weekly_recommendation_fallback", metadata: [
-                    "reason": error.logDescription
-                ])
-                return fallback
-            }
-
-            Loggers.ai.info("ai.workout_recommendation_generated", metadata: [
-                "intent": recommendation.intent.rawValue,
-                "difficulty": "\(recommendation.difficulty)"
-            ])
-
-            return recommendation
-        } catch let error as AIServiceError {
-            lastError = error
-            throw error
-        } catch {
-            let mappedError = AIServiceError.generationFailed(underlying: error.localizedDescription)
-            lastError = mappedError
-            throw mappedError
-        }
-    }
-    
     func fetchActivePlans() -> [TrainingPlanRecord] {
         cachedOrFetch(&cachedActivePlans, scope: "active") {
             let descriptor = FetchDescriptor<TrainingPlanRecord>(
@@ -452,47 +400,6 @@ private extension TrainingPlanService {
         """
     }
     
-    func buildWeeklyRecommendationPrompt(recentData: [DailyStepSummary]) -> String {
-        let unitLabel = ActivitySettings.current(userDefaults: userDefaults).activityMode.unitName
-        let languageInstruction = AppLanguage.promptInstruction()
-        let averageSteps = recentData.isEmpty ? 0 : recentData.reduce(0) { $0 + $1.steps } / recentData.count
-        let maxSteps = recentData.max(by: { $0.steps < $1.steps })?.steps ?? 0
-        let goalMetDays = recentData.count { $0.steps >= $0.goal }
-        let dataReliabilityNote = recentData.isEmpty
-            ? """
-
-            DATA RELIABILITY WARNING:
-            Recent activity data is unavailable (HealthKit sync disabled or still syncing). Recommend a gentle, low-risk workout and suggest enabling HealthKit sync.
-            """
-            : ""
-        
-        return """
-        Recommend a workout for today based on:
-
-        Language:
-        - \(languageInstruction)
-        
-        Recent Activity (last 14 days):
-        - Average daily \(unitLabel): \(averageSteps.formattedSteps)
-        - Best day: \(maxSteps.formattedSteps) \(unitLabel)
-        - Goal achievement: \(recentData.isEmpty ? 0 : (goalMetDays * 100) / recentData.count)%
-        \(dataReliabilityNote)
-        
-        Consider:
-        - Recovery needs if recent days were very active
-        - Opportunity to push if activity has been low
-        - Best time of day based on patterns
-        - Appropriate difficulty level
-
-        Safety constraints:
-        - Do not provide medical advice
-        - Avoid weight-loss promises or numbers
-        - Keep the recommendation realistic and encouraging
-
-        Provide a single, actionable workout recommendation.
-        """
-    }
-    
     func createPlanRecord(from aiPlan: AITrainingPlan, goal: TrainingGoalType) throws(AIServiceError) -> TrainingPlanRecord {
         let record = TrainingPlanRecord()
         record.name = aiPlan.name
@@ -652,31 +559,6 @@ private extension TrainingPlanService {
         }
     }
 
-    func makeFallbackWeeklyRecommendation(recentData: [DailyStepSummary]) -> AIWorkoutRecommendation {
-        let baseline = recentData.isEmpty
-            ? goalService.currentGoal / 2
-            : recentData.reduce(0) { $0 + $1.steps } / max(recentData.count, 1)
-        let goalMetDays = recentData.count { $0.steps >= $0.goal }
-        let intent: WorkoutIntent = if goalMetDays <= 2 {
-            .build
-        } else if goalMetDays >= 5 {
-            .recover
-        } else {
-            .maintain
-        }
-        let targetSteps = min(max(roundedStepTarget(max(baseline / 2, 2_000)), 2_000), 10_000)
-        let estimatedMinutes = min(max(Int(Double(targetSteps) / 110), 15), 75)
-
-        return AIWorkoutRecommendation(
-            intent: intent,
-            difficulty: fallbackDifficulty(for: intent),
-            rationale: intent.localizedDescription,
-            targetSteps: targetSteps,
-            estimatedMinutes: estimatedMinutes,
-            suggestedTimeOfDay: .anytime
-        )
-    }
-
     func desiredTargetSteps(goal: TrainingGoalType, level: FitnessLevel, baseline: Int) -> Int {
         let currentGoal = goalService.currentGoal
         let rawTarget: Int
@@ -744,19 +626,6 @@ private extension TrainingPlanService {
                 "Finish the block with steady effort and confident form.",
                 comment: "Fallback focus tip for the final training week"
             )
-        }
-    }
-
-    func fallbackDifficulty(for intent: WorkoutIntent) -> Int {
-        switch intent {
-        case .recover:
-            return 1
-        case .maintain:
-            return 2
-        case .explore:
-            return 3
-        case .build:
-            return 4
         }
     }
 }

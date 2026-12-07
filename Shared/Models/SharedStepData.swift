@@ -44,14 +44,14 @@ struct SharedStepData: Codable, Sendable {
         case activityMode
     }
 
-    private static let maxDecodedCount = Int.max / 1_000
-    private static let maxWeeklyEntries = 7
+    static let maxDecodedCount = Int.max / 1_000
+    static let maxWeeklyEntries = 7
 
-    private static func clampDecodedCount(_ value: Int) -> Int {
+    static func clampDecodedCount(_ value: Int) -> Int {
         min(max(value, 0), maxDecodedCount)
     }
 
-    private static func clampDecodedProgress(_ value: Double) -> Double {
+    static func clampDecodedProgress(_ value: Double) -> Double {
         value.isFinite && value >= 0 ? value : 0
     }
 

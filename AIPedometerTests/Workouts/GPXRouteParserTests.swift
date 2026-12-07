@@ -516,6 +516,46 @@ struct GPXRouteParserTests {
         }
     }
 
+    @Test("aborts deeply nested XML exceeding maxElementDepth")
+    func rejectsExcessiveNestingDepth() {
+        let depth = GPXRouteParser.maxElementDepth + 5
+        let opening = String(repeating: "<n>", count: depth)
+        let closing = String(repeating: "</n>", count: depth)
+        let data = Data("""
+        <?xml version="1.0"?>
+        <gpx version="1.1">
+          <metadata>\(opening)deep\(closing)</metadata>
+          <trk><trkseg>
+            <trkpt lat="37.33182" lon="-122.03118"/><trkpt lat="37.33282" lon="-122.03218"/>
+          </trkseg></trk>
+        </gpx>
+        """.utf8)
+
+        #expect(throws: GPXRouteParserError.tooManyElements) {
+            _ = try GPXRouteParser.parse(data: data, sourceFilename: "deep.gpx")
+        }
+    }
+
+    @Test("rejects GPX documents containing internal DTD entity declarations")
+    func rejectsDTDEntityDeclarations() {
+        let data = Data("""
+        <?xml version="1.0"?>
+        <!DOCTYPE gpx [
+          <!ENTITY note "custom">
+        ]>
+        <gpx version="1.1">
+          <metadata><name>&note;</name></metadata>
+          <trk><trkseg>
+            <trkpt lat="37.33182" lon="-122.03118"/><trkpt lat="37.33282" lon="-122.03218"/>
+          </trkseg></trk>
+        </gpx>
+        """.utf8)
+
+        #expect(throws: GPXRouteParserError.invalidDocument) {
+            _ = try GPXRouteParser.parse(data: data, sourceFilename: "dtd.gpx")
+        }
+    }
+
     private func writeTemporaryGPX(filename: String, contents: String) throws -> URL {
         try writeTemporaryGPX(filename: filename, data: Data(contents.utf8))
     }

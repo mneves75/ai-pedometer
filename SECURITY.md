@@ -47,3 +47,22 @@ This project follows security best practices:
   Data Protection class, protected until the first unlock after boot. Stricter `.complete` protection is a
   deliberate non-goal: background refresh and the Lock Screen widgets read that data while the device is locked
 - See Apple's [HealthKit privacy documentation](https://developer.apple.com/documentation/healthkit/protecting_user_privacy)
+
+## Incident Response & Credential Revocation (`SEC-21`)
+
+If a maintainer workstation is lost/stolen/compromised or a release/CI secret is suspected exposed:
+
+1. **Contain App Store Connect API Access Immediately:**
+   - Sign in to App Store Connect (`Users and Access` → `Integrations` → `App Store Connect API`) and **revoke** any affected `.p8` API key.
+   - Delete or overwrite local key material (`~/.appstoreconnect/private_keys/`, temporary keychain items, `.scratch/`, `.argent/secrets.env`).
+2. **Revoke Signing Certificates & Provisioning Profiles:**
+   - In Apple Developer (`Certificates, Identifiers & Profiles`), revoke any compromised Apple Distribution or Development certificate and regenerate affected provisioning profiles.
+   - Update local signing configuration (`Config/Local.xcconfig`) and test clean archive signing via `xcodegen generate && bash Scripts/verify-entitlements.sh`.
+3. **Rotate Repository & Tooling Credentials:**
+   - Revoke/rotate affected GitHub PATs, SSH deploy keys, `gh` auth tokens (`gh auth refresh` / token revocation in GitHub Settings), and any macOS Keychain tokens (`asc auth`).
+   - Audit GitHub repository settings, Collaborators, Webhooks, and Actions/Pages logs for unauthorized changes.
+4. **Expire/Pull Affected Pre-Release Builds (if exposed):**
+   - In App Store Connect → TestFlight, expire any suspect internal/external build immediately so testers cannot install it.
+   - Do not submit affected binaries for App Review; bump `CURRENT_PROJECT_VERSION` in `project.yml` and rebuild from a verified commit.
+5. **Post-Incident Audit:**
+   - Verify no secrets were committed (`git log -S`, `bash .githooks/pre-commit`), re-enable full-disk FileVault + screen-lock verification on clean hardware, and publish an incident note if any public artifact was affected.

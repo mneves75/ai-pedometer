@@ -135,6 +135,29 @@ struct WatchPayloadTests {
         #expect(decoded?.goalProgress == 2.0)
     }
 
+    @Test("Clamps hostile negative/oversized values, bounds weeklySteps, and rejects oversized WatchPayload data")
+    func clampsHostileDecodedFieldsAndRejectsOversizedData() {
+        let json = """
+        {
+          "todaySteps": -50,
+          "goalSteps": 9223372036854775807,
+          "goalProgress": -0.25,
+          "currentStreak": -3,
+          "lastUpdated": 0,
+          "weeklySteps": [-1, 2, 3, 4, 5, 6, 7, 8, 9]
+        }
+        """
+        let decoded = WatchPayload.decode(from: Data(json.utf8))
+        #expect(decoded?.todaySteps == 0)
+        #expect(decoded?.goalSteps == SharedStepData.maxDecodedCount)
+        #expect(decoded?.goalProgress == 0)
+        #expect(decoded?.currentStreak == 0)
+        #expect(decoded?.weeklySteps == [0, 2, 3, 4, 5, 6, 7])
+
+        let oversized = Data(repeating: 0x20, count: WatchPayload.maxEncodedPayloadBytes + 1)
+        #expect(WatchPayload.decode(from: oversized) == nil)
+    }
+
     @Test("Reversed delivery cannot replace the newest accepted payload")
     func reversedDeliveryIsRejected() {
         let senderID = UUID()

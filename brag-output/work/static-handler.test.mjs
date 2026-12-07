@@ -13,7 +13,9 @@ fs.mkdirSync(root);
 fs.mkdirSync(sibling);
 fs.writeFileSync(path.join(root, "index.html"), "synthetic page");
 fs.writeFileSync(path.join(root, "with space.html"), "encoded page");
-fs.writeFileSync(path.join(root, "icon.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+fs.writeFileSync(path.join(root, "app.css"), "body{}");
+fs.writeFileSync(path.join(root, "hero.webp"), Buffer.from([0x52, 0x49, 0x46, 0x46]));
+fs.writeFileSync(path.join(root, "icon.PNG"), Buffer.from([0x89, 0x50, 0x4e, 0x47]));
 fs.writeFileSync(path.join(sibling, "sentinel.txt"), "outside root");
 fs.symlinkSync(path.join(sibling, "sentinel.txt"), path.join(root, "link.txt"));
 fs.symlinkSync(path.join(root, "index.html"), path.join(root, "inside.html"));
@@ -24,19 +26,33 @@ const server = http.createServer(handler);
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 after(() => new Promise((resolve) => server.close(resolve)));
 
-async function request(url) {
+async function request(url, { method = "GET", headers = {} } = {}) {
   return await new Promise((resolve, reject) => {
-    http.get({ hostname: "127.0.0.1", port: server.address().port, path: url }, (res) => {
-      let body = "";
-      res.on("data", (chunk) => { body += chunk; });
-      res.on("end", () => resolve({ code: res.statusCode, body, type: res.headers["content-type"] }));
-    }).on("error", reject);
+    const req = http.request(
+      { hostname: "127.0.0.1", port: server.address().port, path: url, method, headers },
+      (res) => {
+        let body = "";
+        res.on("data", (chunk) => { body += chunk; });
+        res.on("end", () => resolve({
+          code: res.statusCode,
+          body,
+          type: res.headers["content-type"],
+          nosniff: res.headers["x-content-type-options"],
+          cache: res.headers["cache-control"],
+          allow: res.headers.allow,
+        }));
+      }
+    );
+    req.on("error", reject);
+    req.end();
   });
 }
 
 for (const url of ["/%2e%2e%2fwork-private/sentinel.txt", "/link.txt", "/missing", "/"]) {
   test(`rejects outside or absent file: ${url}`, async () => {
-    assert.equal((await request(url)).code, 404);
+    const res = await request(url);
+    assert.equal(res.code, 404);
+    assert.equal(res.nosniff, "nosniff");
   });
 }
 for (const url of ["/%", "/%ZZ", "/%00"]) {
@@ -45,27 +61,38 @@ for (const url of ["/%", "/%ZZ", "/%00"]) {
     assert.equal((await request("/index.html")).code, 200);
   });
 }
-test("serves a valid encoded file with its content type", async () => {
-  assert.deepEqual(await request("/with%20space.html?cache=1"), {
-    code: 200, body: "encoded page", type: "text/html",
-  });
+test("serves a valid encoded file with charset and security headers", async () => {
+  const res = await request("/with%20space.html?cache=1");
+  assert.equal(res.code, 200);
+  assert.equal(res.body, "encoded page");
+  assert.equal(res.type, "text/html; charset=utf-8");
+  assert.equal(res.nosniff, "nosniff");
+  assert.equal(res.cache, "no-store");
 });
 test("permits a symlink whose target stays inside root", async () => {
   assert.equal((await request("/inside.html")).body, "synthetic page");
 });
-test("serves .png with image/png content type", async () => {
-  const res = await request("/icon.png");
-  assert.equal(res.code, 200);
-  assert.equal(res.type, "image/png");
+test("serves .css, .webp, and uppercase .PNG with accurate MIME types", async () => {
+  assert.equal((await request("/app.css")).type, "text/css; charset=utf-8");
+  assert.equal((await request("/hero.webp")).type, "image/webp");
+  assert.equal((await request("/icon.PNG")).type, "image/png");
+});
+test("supports HEAD without body and rejects non-GET/HEAD methods with 405", async () => {
+  const head = await request("/index.html", { method: "HEAD" });
+  assert.equal(head.code, 200);
+  assert.equal(head.body, "");
+  assert.equal(head.nosniff, "nosniff");
+  const post = await request("/index.html", { method: "POST" });
+  assert.equal(post.code, 405);
+  assert.equal(post.allow, "GET, HEAD");
+});
+test("rejects oversized URLs above 2048 bytes with 414", async () => {
+  const res = await request("/" + "a".repeat(2049));
+  assert.equal(res.code, 414);
 });
 test("rejects non-loopback Host header (DNS-rebinding defense)", async () => {
-  const code = await new Promise((resolve, reject) => {
-    http.get(
-      { hostname: "127.0.0.1", port: server.address().port, path: "/index.html", headers: { host: "evil.example:8080" } },
-      (res) => { res.resume(); res.on("end", () => resolve(res.statusCode)); }
-    ).on("error", reject);
-  });
-  assert.equal(code, 403);
+  const res = await request("/index.html", { headers: { host: "evil.example:8080" } });
+  assert.equal(res.code, 403);
 });
 test("rejects missing Host header", () => {
   let status = null;
@@ -73,6 +100,6 @@ test("rejects missing Host header", () => {
     writeHead(code) { status = code; return this; },
     end() {},
   };
-  handler({ url: "/index.html", headers: {} }, res);
+  handler({ method: "GET", url: "/index.html", headers: {} }, res);
   assert.equal(status, 403);
 });

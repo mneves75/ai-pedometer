@@ -90,6 +90,21 @@ struct AIChatLinkPolicyTests {
         #expect(!AIChatLinkPolicy.isAllowed(URL(string: "https://0177.0.0.1")!))
         #expect(!AIChatLinkPolicy.isAllowed(URL(string: "https://localhost.")!))
     }
+
+    @Test("Rejects oversized URLs, percent-encoded host differentials, single-label intranet hosts, and empty labels")
+    func rejectsEdgeCaseObfuscations() {
+        let oversized = URL(string: "https://example.com/" + String(repeating: "a", count: AIChatLinkPolicy.maxURLLength))!
+        #expect(!AIChatLinkPolicy.isAllowed(oversized))
+        #expect(!AIChatLinkPolicy.isAllowed(URL(string: "https://router/admin")!))
+        #expect(!AIChatLinkPolicy.isAllowed(URL(string: "https://a..example.com/")!))
+        #expect(!AIChatLinkPolicy.isAllowed(URL(string: "https://.example.com/")!))
+        #expect(!AIChatLinkPolicy.isAllowed(URL(string: "https://localhost%2e/")!))
+        #expect(!AIChatLinkPolicy.isAllowed(URL(string: "https://%6c%6f%63%61%6c%68%6f%73%74/")!))
+        #expect(!AIChatLinkPolicy.isAllowed(URL(string: "https://example.com/%E2%80%AEgp.exe")!))
+        if let bidiURL = URL(string: "https://example.com/\u{202E}evil") {
+            #expect(!AIChatLinkPolicy.isAllowed(bidiURL))
+        }
+    }
 }
 
 @Suite("AIChatLinkConfirmation Tests")

@@ -79,6 +79,17 @@ struct AIChatMarkdownTests {
         #expect(xmlRendered.contains("- second"))
     }
 
+    @Test("Linear-time HTML sanitization handles repeated unclosed prefixes without stalling")
+    func linearSanitizationHandlesUnclosedPrefixes() throws {
+        let unclosedTags = String(repeating: "<a ", count: 5_000)
+        let unclosedComments = String(repeating: "<!--", count: 5_000)
+        let combined = unclosedTags + unclosedComments + "<div>strip</div>tail"
+        let doc = try AIChatMarkdown.parseDocument(from: combined)
+        let rendered = String(AIChatMarkdown.renderAttributedString(from: doc).characters)
+        #expect(rendered.contains("tail"))
+        #expect(!rendered.contains("<div>"))
+    }
+
     private func linkCount(_ attributed: AttributedString) -> Int {
         var count = 0
         for run in attributed.runs {
