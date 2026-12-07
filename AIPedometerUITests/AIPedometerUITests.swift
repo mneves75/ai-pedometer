@@ -259,6 +259,12 @@ final class AIPedometerUITests: XCTestCase {
         XCTAssertFalse(isPartiallyOccluded(navTitle, by: navBarFrame))
         XCTAssertTrue(isHiddenBehind(CGRect(x: 72, y: 60, width: 157, height: 20), occluder: navBarFrame, excluding: [navTitle]))
         XCTAssertFalse(isHiddenBehind(navTitle, occluder: navBarFrame, excluding: [navTitle]))
+
+        let expandedTabBand = scrollEdgeEffectBand(for: tabBarFrame, topOutset: 44, bottomOutset: 0)
+        let rowInTabEdgeApron = CGRect(x: 32, y: 675, width: 200, height: 20)
+        XCTAssertTrue(isHiddenBehind(rowInTabEdgeApron, occluder: expandedTabBand, excluding: [overlappingTabButton]))
+        XCTAssertFalse(isHiddenBehind(tabButtonLabel, occluder: expandedTabBand, excluding: [overlappingTabButton]))
+        XCTAssertFalse(isPartiallyOccluded(tabButtonLabel, by: expandedTabBand))
     }
 
     func testAccessibilityAuditKnownNodeFilterIsNarrow() {
@@ -365,20 +371,24 @@ final class AIPedometerUITests: XCTestCase {
                let elementFrame = issue.element?.frame {
                 let navBar = app.navigationBars.firstMatch
                 let tabBar = app.tabBars.firstMatch
-                let occluders: [(bar: XCUIElement, controls: [CGRect])] = [
-                    (tabBar, tabBar.exists ? tabBar.buttons.allElementsBoundByIndex.map(\.frame) : []),
-                    (
-                        navBar,
-                        navBar.exists
-                            ? (navBar.buttons.allElementsBoundByIndex.map(\.frame)
-                                + navBar.staticTexts.allElementsBoundByIndex.map(\.frame))
-                            : []
-                    ),
-                ]
-                for entry in occluders where entry.bar.exists {
-                    let barFrame = entry.bar.frame
-                    if self.isPartiallyOccluded(elementFrame, by: barFrame)
-                        || self.isHiddenBehind(elementFrame, occluder: barFrame, excluding: entry.controls) {
+                let occluders: [(band: CGRect, controls: [CGRect])] = [
+                    tabBar.exists
+                        ? (
+                            self.scrollEdgeEffectBand(for: tabBar.frame, topOutset: 44, bottomOutset: 0),
+                            tabBar.buttons.allElementsBoundByIndex.map(\.frame)
+                        )
+                        : nil,
+                    navBar.exists
+                        ? (
+                            self.scrollEdgeEffectBand(for: navBar.frame, topOutset: 0, bottomOutset: 16),
+                            navBar.buttons.allElementsBoundByIndex.map(\.frame)
+                                + navBar.staticTexts.allElementsBoundByIndex.map(\.frame)
+                        )
+                        : nil,
+                ].compactMap { $0 }
+                for entry in occluders {
+                    if self.isPartiallyOccluded(elementFrame, by: entry.band)
+                        || self.isHiddenBehind(elementFrame, occluder: entry.band, excluding: entry.controls) {
                         return true
                     }
                 }
@@ -452,6 +462,15 @@ final class AIPedometerUITests: XCTestCase {
         let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7))
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
         start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.5)
+    }
+
+    private func scrollEdgeEffectBand(for frame: CGRect, topOutset: CGFloat, bottomOutset: CGFloat) -> CGRect {
+        CGRect(
+            x: frame.minX,
+            y: frame.minY - topOutset,
+            width: frame.width,
+            height: frame.height + topOutset + bottomOutset
+        )
     }
 
     private func isHiddenBehind(_ frame: CGRect, occluder: CGRect, excluding occluderControls: [CGRect]) -> Bool {
