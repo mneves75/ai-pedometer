@@ -10,11 +10,11 @@ struct HillclimbBudgetTests {
     @Test("Cold start stays within its work budget")
     func coldStartBudget() async {
         let metrics = await HillclimbLaunchRig().coldStart()
-        #expect(metrics.fetchSteps <= 3)
-        #expect(metrics.authRefreshes + metrics.authRequests <= 6)
-        #expect(metrics.streakRuns <= 2)
+        #expect(metrics.fetchSteps <= 1)
+        #expect(metrics.authRefreshes + metrics.authRequests <= 2)
+        #expect(metrics.streakRuns <= 1)
         #expect(metrics.appGroupWrites <= 2)
-        #expect(metrics.watchSends <= 5)
+        #expect(metrics.watchSends <= 2)
     }
 
     @Test("Foreground resume stays within its work budget")

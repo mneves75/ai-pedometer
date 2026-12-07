@@ -62,7 +62,8 @@ enum AppLaunchWiring {
                 }
                 _ = await trackingService.refreshWeeklySummaries()
             },
-            flushSharedData: { trackingService.flushSharedData() }
+            flushSharedData: { trackingService.flushSharedData() },
+            skipDataRefreshOnInitialActive: true
         )
         return Coordinators(startup: startup, lifecycle: lifecycle)
     }

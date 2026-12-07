@@ -52,6 +52,7 @@ final class StepTrackingService: StepTrackingServiceProtocol {
     @ObservationIgnored private var streakRefreshGeneration = 0
     @ObservationIgnored private var weeklyRefreshGeneration = 0
     @ObservationIgnored private var isRefreshInFlight = false
+    @ObservationIgnored private var refreshInFlightActivityMode: ActivityTrackingMode?
     @ObservationIgnored private var formalInitialDayStart: Date?
     @ObservationIgnored private var formalCapturedStartOfDay: Date?
     @ObservationIgnored var formalTraceObserver: (@MainActor @Sendable (FormalTraceObservation) -> Void)?
@@ -104,8 +105,9 @@ final class StepTrackingService: StepTrackingServiceProtocol {
 
     func start() async {
         refreshActivitySettings()
+        var resolvedHealthAuth: Bool?
         if HealthKitSyncSettings.isEnabled(userDefaults: userDefaults) {
-            _ = await ensureHealthAuthorizationIfNeeded()
+            resolvedHealthAuth = await ensureHealthAuthorizationIfNeeded()
         } else {
             Loggers.sync.info("healthkit.authorization_skipped", metadata: ["reason": "sync_disabled"])
         }
@@ -113,7 +115,13 @@ final class StepTrackingService: StepTrackingServiceProtocol {
         let startOfDay = calculator.startOfDay(for: now())
         configureLiveUpdates(for: activitySettings.activityMode, startOfDay: startOfDay)
 
-        await refreshTodayData()
+        if let activeTask = refreshChain,
+           !activeTask.isCancelled,
+           refreshInFlightActivityMode == activitySettings.activityMode {
+            await activeTask.value
+        } else {
+            await refreshTodayData(preauthorizedHealthAvailable: resolvedHealthAuth)
+        }
         await refreshStreak()
     }
 
@@ -136,10 +144,19 @@ final class StepTrackingService: StepTrackingServiceProtocol {
 
     /// Refresh requested by the Dashboard when it appears or its activity mode changes.
     func refreshForDashboardAppearance() async {
+        let desiredMode = ActivitySettings.current(userDefaults: userDefaults).activityMode
+        if let activeTask = refreshChain, !activeTask.isCancelled, refreshInFlightActivityMode == desiredMode {
+            await activeTask.value
+            return
+        }
         await refreshTodayData()
     }
 
     func refreshTodayData() async {
+        await refreshTodayData(preauthorizedHealthAvailable: nil)
+    }
+
+    private func refreshTodayData(preauthorizedHealthAvailable: Bool?) async {
         // Serialize overlapping refreshes. This method is `async` with many `await`
         // suspension points, and several independent callers (app foreground, background
         // refresh, pull-to-refresh, settings changes) can invoke it concurrently. Without
@@ -148,10 +165,11 @@ final class StepTrackingService: StepTrackingServiceProtocol {
         // corrupting the live baseline until the next clean refresh. Chaining each run after
         // the previous one guarantees every invocation's body executes atomically, in order.
         let previous = refreshChain
+        refreshInFlightActivityMode = ActivitySettings.current(userDefaults: userDefaults).activityMode
         let task = Task { @MainActor [weak self] in
             await previous?.value
             guard !Task.isCancelled else { return }
-            await self?.performRefreshTodayData()
+            await self?.performRefreshTodayData(preauthorizedHealthAvailable: preauthorizedHealthAvailable)
         }
         refreshChain = task
         await withTaskCancellationHandler {
@@ -161,13 +179,17 @@ final class StepTrackingService: StepTrackingServiceProtocol {
         }
     }
 
-    private func performRefreshTodayData() async {
+    private func performRefreshTodayData(preauthorizedHealthAvailable: Bool? = nil) async {
         guard !Task.isCancelled else { return }
         refreshActivitySettings()
         let currentDate = now()
         let startOfDay = calculator.startOfDay(for: currentDate)
         isRefreshInFlight = true
-        defer { isRefreshInFlight = false }
+        refreshInFlightActivityMode = activitySettings.activityMode
+        defer {
+            isRefreshInFlight = false
+            refreshInFlightActivityMode = nil
+        }
         if formalInitialDayStart == nil {
             formalInitialDayStart = startOfDay
         }
@@ -186,7 +208,12 @@ final class StepTrackingService: StepTrackingServiceProtocol {
 
         // HealthKit read access cannot be inferred reliably; always attempt queries.
         // If HealthKit is unavailable, fall back to Motion for steps.
-        let healthAvailable = await ensureHealthAuthorizationIfNeeded()
+        let healthAvailable: Bool
+        if let preauthorizedHealthAvailable {
+            healthAvailable = preauthorizedHealthAvailable
+        } else {
+            healthAvailable = await ensureHealthAuthorizationIfNeeded()
+        }
         if abortRefreshIfDayChanged(from: startOfDay) { return }
         if !healthAvailable {
             isUsingMotionFallback = true

@@ -19,10 +19,12 @@ final class AppLifecycleCoordinator {
     private let refreshStreak: () async -> Void
     private let performForegroundRefresh: () async -> Void
     private let flushSharedData: () -> Void
+    private let skipDataRefreshOnInitialActive: Bool
 
     private var currentPhase: ScenePhase?
     private var sceneGeneration = 0
     private var lastPhase: ScenePhase?
+    private var hasHandledInitialActive = false
     private var nextActiveRefreshID = 0
     private var activeRefresh: ActiveRefresh?
 
@@ -38,7 +40,8 @@ final class AppLifecycleCoordinator {
         refreshTodayData: @escaping () async -> Void,
         refreshStreak: @escaping () async -> Void,
         performForegroundRefresh: @escaping () async -> Void,
-        flushSharedData: @escaping () -> Void = {}
+        flushSharedData: @escaping () -> Void = {},
+        skipDataRefreshOnInitialActive: Bool = false
     ) {
         self.isTesting = isTesting
         self.isOnboardingCompleted = isOnboardingCompleted
@@ -52,6 +55,7 @@ final class AppLifecycleCoordinator {
         self.refreshStreak = refreshStreak
         self.performForegroundRefresh = performForegroundRefresh
         self.flushSharedData = flushSharedData
+        self.skipDataRefreshOnInitialActive = skipDataRefreshOnInitialActive
     }
 
     func handle(scenePhase: ScenePhase) async {
@@ -115,6 +119,18 @@ final class AppLifecycleCoordinator {
     }
 
     private func performActiveRefresh(generation: Int) async {
+        let shouldSkipStartupDuplicatedWork = skipDataRefreshOnInitialActive && !hasHandledInitialActive
+        hasHandledInitialActive = true
+
+        if shouldSkipStartupDuplicatedWork {
+            refreshAIAvailability()
+            refreshCoachSession()
+            clearInsightCacheIfNeeded()
+            guard isCurrentActive(generation: generation) else { return }
+            lastPhase = .active
+            return
+        }
+
         await refreshHealthAuthorization()
         guard isCurrentActive(generation: generation) else { return }
         refreshMotionAuthorization()
