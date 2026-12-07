@@ -56,8 +56,8 @@ struct HealthKitDataTool: Tool, Sendable {
             manualStepLength: settings.manualStepLength,
             dailyGoal: dailyGoal
         )
-        let summariesWithHistoricalGoals = await MainActor.run {
-            summaries.map { summary in
+        return await MainActor.run {
+            let summariesWithHistoricalGoals = summaries.map { summary in
                 let resolvedGoal = goalService.goal(forDayContaining: summary.date) ?? dailyGoal
                 guard resolvedGoal != summary.goal else { return summary }
                 return DailyStepSummary(
@@ -69,11 +69,12 @@ struct HealthKitDataTool: Tool, Sendable {
                     goal: resolvedGoal
                 )
             }
+            return formatSummaries(summariesWithHistoricalGoals, unitName: settings.activityMode.unitName)
         }
-        return await formatSummaries(summariesWithHistoricalGoals, unitName: settings.activityMode.unitName)
     }
     
-    private func formatSummaries(_ summaries: [DailyStepSummary], unitName: String) async -> String {
+    @MainActor
+    private func formatSummaries(_ summaries: [DailyStepSummary], unitName: String) -> String {
         guard !summaries.isEmpty else {
             return L10n.localized(
                 "No activity data available for the requested period.",
@@ -81,7 +82,7 @@ struct HealthKitDataTool: Tool, Sendable {
             )
         }
         
-        let lines = await MainActor.run { summaries.map { summary in
+        let lines = summaries.map { summary in
             let goalStatus = summary.steps >= summary.goal
                 ? L10n.localized("Goal Met", comment: "AI tool goal status when met")
                 : L10n.localized("Goal Not Met", comment: "AI tool goal status when not met")
@@ -126,22 +127,20 @@ struct HealthKitDataTool: Tool, Sendable {
                 goalStatus
             ))
             """
-        } }
+        }
         
         // The on-device model miscalculates sums and averages, so the app states them.
-        let summaryLine = await MainActor.run {
-            let total = summaries.reduce(0) { $0 + $1.steps }
-            return Localization.format(
-                "Last %@ days: total %@ %@, daily average %@ %@, goal met on %@ of them",
-                comment: "AI tool summary line before the per-day activity data; the day counts are formatted numbers",
-                Formatters.stepCountString(summaries.count),
-                Formatters.stepCountString(total),
-                unitName,
-                Formatters.stepCountString(total / summaries.count),
-                unitName,
-                Formatters.stepCountString(summaries.count { $0.steps >= $0.goal })
-            )
-        }
+        let total = summaries.reduce(0) { $0 + $1.steps }
+        let summaryLine = Localization.format(
+            "Last %@ days: total %@ %@, daily average %@ %@, goal met on %@ of them",
+            comment: "AI tool summary line before the per-day activity data; the day counts are formatted numbers",
+            Formatters.stepCountString(summaries.count),
+            Formatters.stepCountString(total),
+            unitName,
+            Formatters.stepCountString(total / summaries.count),
+            unitName,
+            Formatters.stepCountString(summaries.count { $0.steps >= $0.goal })
+        )
 
         return summaryLine + "\n---\n" + lines.joined(separator: "\n---\n")
     }

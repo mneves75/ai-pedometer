@@ -84,7 +84,9 @@ struct AttributedStringRenderer {
     }
 
     private func sanitize(_ markdown: String, options: ParseOptions) -> String {
-        guard options.contains(.noHTMLBlocks) || options.contains(.noHTMLSpans) else {
+        guard (options.contains(.noHTMLBlocks) || options.contains(.noHTMLSpans)),
+              markdown.utf8.contains(UInt8(ascii: "<"))
+        else {
             return markdown
         }
 
