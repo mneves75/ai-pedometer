@@ -198,6 +198,7 @@ final class StepTrackingService: StepTrackingServiceProtocol {
         if hasStalePreviousDayTotals {
             resetTodayForRollover(at: currentDate)
         }
+        rollWeeklySummariesIfNeeded(to: currentDate)
         restartLiveUpdatesIfStaleDay(for: capturedMode, startOfDay: startOfDay, currentDate: currentDate)
         isRefreshInFlight = true
         refreshInFlightActivityMode = capturedMode
@@ -473,6 +474,7 @@ final class StepTrackingService: StepTrackingServiceProtocol {
         refreshActivitySettings()
         let currentDate = now()
         let startOfDay = calculator.startOfDay(for: currentDate)
+        rollWeeklySummariesIfNeeded(to: currentDate)
         restartLiveUpdatesIfStaleDay(
             for: activitySettings.activityMode,
             startOfDay: startOfDay,
@@ -540,6 +542,7 @@ final class StepTrackingService: StepTrackingServiceProtocol {
         todayFloors = floors
         todayCalories = Double(steps) * AppConstants.Metrics.caloriesPerStep
         lastUpdated = currentDate
+        rollWeeklySummariesIfNeeded(to: currentDate)
         updateSharedData()
     }
 
@@ -593,8 +596,42 @@ final class StepTrackingService: StepTrackingServiceProtocol {
         todayFloors = 0
         todayCalories = 0
         todayHeartRateSample = nil
+        rollWeeklySummariesIfNeeded(to: date)
         lastUpdated = date
         updateSharedData()
+    }
+
+    private func rollWeeklySummariesIfNeeded(to currentDate: Date) {
+        guard !weeklySummaries.isEmpty else { return }
+        guard let latestDate = weeklySummaries.map(\.date).max() else { return }
+        let daysElapsed = calculator.calendarDaysBetween(from: latestDate, to: currentDate)
+        guard daysElapsed != 0 else { return }
+        guard daysElapsed > 0 else {
+            weeklySummaries = []
+            return
+        }
+
+        let targetCount = weeklySummaries.count
+        let currentDayStart = calculator.startOfDay(for: currentDate)
+        let sorted = weeklySummaries.sorted { $0.date < $1.date }
+        let retained = daysElapsed >= targetCount ? [] : Array(sorted.dropFirst(daysElapsed))
+        let missingCount = targetCount - retained.count
+        var rolled = retained
+        rolled.reserveCapacity(targetCount)
+        for offset in stride(from: missingCount - 1, through: 0, by: -1) {
+            let dayDate = calculator.addingDays(-offset, to: currentDayStart) ?? currentDayStart
+            rolled.append(
+                DailyStepSummary(
+                    date: dayDate,
+                    steps: 0,
+                    distance: 0,
+                    floors: 0,
+                    calories: 0,
+                    goal: currentGoal
+                )
+            )
+        }
+        weeklySummaries = rolled
     }
 
     private func evaluateBadges(steps: Int?, streak: Int?, distance: Double? = nil) {

@@ -32,4 +32,14 @@ struct DailyStepCalculator {
     func didCrossMidnight(previousDate: Date, currentDate: Date) -> Bool {
         !calendar.isDate(previousDate, inSameDayAs: currentDate)
     }
+
+    func calendarDaysBetween(from previousDate: Date, to currentDate: Date) -> Int {
+        let previousStart = startOfDay(for: previousDate)
+        let currentStart = startOfDay(for: currentDate)
+        return calendar.dateComponents([.day], from: previousStart, to: currentStart).day ?? 0
+    }
+
+    func addingDays(_ days: Int, to date: Date) -> Date? {
+        calendar.date(byAdding: .day, value: days, to: startOfDay(for: date))
+    }
 }
