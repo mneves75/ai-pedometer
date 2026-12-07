@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-07
+
+Build 74. Seven-PR engineering overhaul across CI toolchain parity, formal state-machine & property verification, launch/runtime/wire performance optimization, iOS 26 & watchOS Liquid Glass UI/HIG polish, GitHub Pages modernization (`0` CLS, `-54.7%` Slow 3G initial payload), 6-phase security audit/hardening, dead-code pruning, and TestFlight staging preparation.
+
+### Changed
+
+- Upgraded History charts to native Swift Charts (`Chart`/`BarMark`/`RuleMark`) with interactive selection and skeleton loading; refined Light/Dark Liquid Glass contrast, static `AmbientZenithBackground`, Watch summary cards, widgets, Live Activity layout, and English localization catalog key names (`Localizable.xcstrings`).
+- Added formal TLA+ models (`WorkoutSessionLifecycle`, `StepTrackingDayRollover`, `TipJarPurchaseLifecycle`, `InsightGenerationFlight`, `BadgeCelebrationOwnership`, `HealthKitWorkoutExport`) with intentional-bug mutant checks, `everystate` trace tests, and concurrency race reproducers (`StateMachineRaceReproducerTests`) plus `SwiftCheck`-style property tests (`PropertyTests/`).
+- Reduced launch work and Apple Watch sync traffic: eliminated duplicate cold-start `fetchSteps`/`requestAuthorization`/`streak` calls, switched `WatchSyncService` to delta/session-level wire savings (`685 B` vs `4,618 B`, `-85.2%`), optimized `Formatters`, training plan decoding, `HealthKitTool`, `AICoachView` streaming bubbles, and replaced idle breathing animations with static shadows.
+- Rebuilt `docs/` marketing & privacy site with Light + Dark mode (`prefers-color-scheme` + persisted toggle), strict CSP without `'unsafe-inline'`, explicit WebP/PNG geometry (`480x1043`, `loading="lazy"`, `loader.decode()`), `0` Slow 3G CLS (`shiftCount=0`), and `-54.7%` initial transfer size (`95,856 B` vs `211,404 B`).
+- Removed verified dead code (`TrainingPlanService.generateWeeklyRecommendation()` + helpers, unused `ParseOptions`/`MarkdownStyle` fields) and pruned 15 zero-value unit tests while preserving `TipJarStore.handleAppBecameActive()` and SwiftData `SchemaV1`/`SchemaV2` compatibility.
+
+### Fixed
+
+- Unified simulator toolchain detection in CI and preflight scripts for Xcode 26/27 parity (`Scripts/preflight.sh`, `.github/workflows/ci.yml`).
+- Hardened boundary checks: `GPXRouteParser` explicit `maxElementDepth = 32` + 6 DTD/entity rejection delegate callbacks (`.invalidDocument`); `AIChatLinkPolicy` 2,048-byte URL cap, control/whitespace/backslash/percent-encoded BiDi checks, `url.host == url.host(percentEncoded: false)`, and multi-label domain structure; `WatchPayload` `SharedStepData`-equivalent numeric clamping + 64 KiB decode cap; `LocalMarkdownSupport` $O(N)$ linear HTML sanitizer; and `brag-output/work/static-handler.mjs` method (`GET`/`HEAD`), URL cap, `nosniff`, `no-store`, and MIME type hardening.
+- Added `SEC-21` Incident Response & Credential Revocation runbook to `SECURITY.md` and `2026-12-07` re-audit notes to `xcode-security-settings.md`.
+
+### Store
+
+- Listing folder renamed to `store/app-store/version/1.1.2/` with updated What's New text in `en-US` and `pt-BR`.
+
 ## [1.1.1] - 2026-11-28
 
 Build 73. AI Coach streaming performance hillclimb and full six-phase security hardening preserving existing app layout, colors, and copy (polar-latitude GPX previews clamp to Web Mercator bounds for map safety).

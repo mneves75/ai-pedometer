@@ -315,6 +315,10 @@ until 1.0.6 even though the formatter's comment warned about it.
 
 ## Settled non-findings (do not re-audit)
 
+- *(Updated 2026-12-07:)* Watch payloads still communicate solely between owner-paired companion devices over `WCSession`, and `SharedStepData` / `WatchPayload` keep identical JSON `CodingKeys` for wire compatibility; `WatchPayload.init(from:)` now applies the same `SharedStepData.clampDecodedCount` / `clampDecodedProgress` / 7-day cap and a 64 KiB payload size check as defense-in-depth against malformed payloads.
+- *(Updated 2026-12-07:)* `SECURITY.md` now includes the `SEC-21` incident response & credential revocation runbook; `TipJarStore.handleAppBecameActive()` remains intentionally preserved as the StoreKit settlement regression seam (`foregroundingKeepsPendingPurchaseBlocked`), and SwiftData `SchemaV1`/`SchemaV2` (`AIContextSnapshot`, `AuditEvent`) remain untouched for store migration compatibility.
+- *(Updated 2026-12-07:)* `GPXRouteParser` still relies cleanly on `XMLParser.shouldResolveExternalEntities = false` + `maxElementDepth = 32` + explicit DTD/entity rejection delegate callbacks throwing `.invalidDocument`.
+
 - `ActiveWorkoutView` labels its count "Steps" in every activity mode on purpose: workout metrics come
   from `CMPedometer` via `WorkoutLiveMetricsSource`, which counts steps even for wheelchair users.
 - Sibling `.glassCard()` surfaces are not wrapped in `GlassEffectContainer`: shapes inside the container's
