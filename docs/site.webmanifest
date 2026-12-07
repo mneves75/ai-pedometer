@@ -9,12 +9,12 @@
   "icons": [
     {
       "src": "favicon.png",
-      "sizes": "192x192",
+      "sizes": "64x64",
       "type": "image/png"
     },
     {
       "src": "assets/product/app-icon.png",
-      "sizes": "512x512",
+      "sizes": "144x144",
       "type": "image/png"
     }
   ]
