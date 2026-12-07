@@ -255,7 +255,10 @@ struct DashboardView: View {
                 style: StrokeStyle(lineWidth: progressRingLineWidth, lineCap: .round)
             )
             .rotationEffect(.degrees(-90))
-            .breathingGlow(DesignTokens.Colors.accent, isActive: animateProgress && progress > 0)
+            .shadow(
+                color: DesignTokens.Colors.accent.opacity(animateProgress && progress > 0 ? 0.25 : 0),
+                radius: DesignTokens.Spacing.smPlus
+            )
     }
 
     private var progressRingTip: some View {

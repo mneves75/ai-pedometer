@@ -32,13 +32,11 @@ struct AICoachView: View {
     @Environment(\.openURL) private var openExternalURL
 
     private let autoScrollMinInterval: TimeInterval = DesignTokens.Animation.defaultDuration
-    @State private var inputText = ""
     @State private var isPinnedToBottom = true
     @State private var isUserScrollActive = false
     @State private var linkConfirmation = AIChatLinkConfirmation()
     @State private var lastAutoScrollTime = Date.distantPast
     @State private var showClearConfirmation = false
-    @FocusState private var isInputFocused: Bool
 
     var body: some View {
         coachContent
@@ -116,7 +114,13 @@ struct AICoachView: View {
                 Spacer(minLength: DesignTokens.Spacing.xl)
             } else {
                 messagesScrollView
-                composerFooter
+                AICoachComposerFooter { message in
+                    isPinnedToBottom = true
+                    lastAutoScrollTime = .distantPast
+                    Task {
+                        await coachService.send(message: message)
+                    }
+                }
             }
         }
         .uiTestMarker(A11yID.AICoach.marker)
@@ -145,8 +149,11 @@ struct AICoachView: View {
                     }
 
                     if coachService.isGenerating {
-                        streamingMessageView
-                            .id("streaming")
+                        AICoachStreamingBubbleView {
+                            guard isPinnedToBottom else { return }
+                            scrollToBottomThrottled(proxy: proxy)
+                        }
+                        .id("streaming")
                     }
 
                     if let error = coachService.lastError, shouldShowErrorBanner(for: error) {
@@ -182,10 +189,6 @@ struct AICoachView: View {
             .onChange(of: coachService.messages.count) { _, _ in
                 guard isPinnedToBottom else { return }
                 scrollToBottom(proxy: proxy, animated: true)
-            }
-            .onChange(of: coachService.currentStreamedContent) { _, _ in
-                guard isPinnedToBottom else { return }
-                scrollToBottomThrottled(proxy: proxy)
             }
         }
     }
@@ -239,84 +242,6 @@ struct AICoachView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var streamingMessageView: some View {
-        HStack(alignment: .top, spacing: DesignTokens.Spacing.sm) {
-            Image(systemName: "sparkles")
-                .font(DesignTokens.Typography.caption.weight(.semibold))
-                .foregroundStyle(DesignTokens.Colors.accent)
-                .frame(width: DesignTokens.IconSize.sm, height: DesignTokens.IconSize.sm)
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
-                if coachService.currentStreamedContent.isEmpty {
-                    HStack(spacing: DesignTokens.Spacing.xs) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text(L10n.localized("Thinking...", comment: "AI Coach thinking state"))
-                            .font(DesignTokens.Typography.subheadline)
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    }
-                } else if AIStreamMarkdownAccumulator.fitsLiveMarkdownLimit(
-                    coachService.currentStreamedContent,
-                    limit: CoachService.maxLiveMarkdownChars
-                ) {
-                    Text(coachService.currentStreamedRenderedContent)
-                } else {
-                    Text(coachService.currentStreamedContent)
-                        .font(DesignTokens.Typography.body)
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                }
-            }
-
-            Spacer()
-        }
-        .padding(DesignTokens.Spacing.md)
-        .calmCard(cornerRadius: DesignTokens.CornerRadius.lg)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var composerFooter: some View {
-        VStack(spacing: DesignTokens.Spacing.xs) {
-            HStack(alignment: .bottom, spacing: DesignTokens.Spacing.sm) {
-                TextField(L10n.localized("Ask your coach...", comment: "AI Coach input placeholder"), text: $inputText, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .font(DesignTokens.Typography.body)
-                    .lineLimit(1...4)
-                    .focused($isInputFocused)
-                    .submitLabel(.send)
-                    .onSubmit(sendMessage)
-                    .padding(.vertical, DesignTokens.Spacing.xsPlus)
-                    .padding(.leading, DesignTokens.Spacing.sm)
-                    .accessibilityLabel(L10n.localized("Message", comment: "AI Coach message input label"))
-                    .accessibilityIdentifier(A11yID.AICoach.input)
-
-                Button(action: sendMessage) {
-                    Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 30))
-                        .foregroundStyle(canSend ? DesignTokens.Colors.accent : DesignTokens.Colors.textTertiary)
-                        .frame(width: DesignTokens.IconSize.touchTarget, height: DesignTokens.IconSize.touchTarget)
-                }
-                .buttonStyle(.plain)
-                .disabled(!canSend)
-                .accessibilityLabel(L10n.localized("Send Message", comment: "AI Coach send button accessibility label"))
-                .accessibilityIdentifier(A11yID.AICoach.sendButton)
-            }
-            .padding(.horizontal, DesignTokens.Spacing.sm)
-            .padding(.vertical, DesignTokens.Spacing.xs)
-            .glassCard(cornerRadius: DesignTokens.CornerRadius.xxl)
-
-            AIDisclaimerText()
-                .multilineTextAlignment(.center)
-        }
-        .padding(.horizontal, DesignTokens.Spacing.mdPlus)
-        .padding(.top, DesignTokens.Spacing.xs)
-        .padding(.bottom, DesignTokens.Spacing.sm)
-    }
-
-    private var canSend: Bool {
-        !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !coachService.isGenerating
-    }
-
     private var canRetryLastMessage: Bool {
         coachService.messages.contains { $0.role == .user }
     }
@@ -352,17 +277,6 @@ struct AICoachView: View {
         .calmCard(cornerRadius: DesignTokens.CornerRadius.lg)
     }
 
-    private func sendMessage() {
-        guard canSend else { return }
-        let message = inputText
-        inputText = ""
-        isPinnedToBottom = true
-        lastAutoScrollTime = .distantPast
-        Task {
-            await coachService.send(message: message)
-        }
-    }
-
     private func scrollToBottomThrottled(proxy: ScrollViewProxy) {
         let now = Date.now
         guard now.timeIntervalSince(lastAutoScrollTime) >= autoScrollMinInterval else { return }
@@ -391,6 +305,106 @@ struct AICoachView: View {
         } else if let lastMessage = coachService.messages.last {
             proxy.scrollTo(lastMessage.id, anchor: .bottom)
         }
+    }
+}
+
+private struct AICoachStreamingBubbleView: View {
+    @Environment(CoachService.self) private var coachService
+    let onStreamUpdate: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: DesignTokens.Spacing.sm) {
+            Image(systemName: "sparkles")
+                .font(DesignTokens.Typography.caption.weight(.semibold))
+                .foregroundStyle(DesignTokens.Colors.accent)
+                .frame(width: DesignTokens.IconSize.sm, height: DesignTokens.IconSize.sm)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+                if coachService.currentStreamedContent.isEmpty {
+                    HStack(spacing: DesignTokens.Spacing.xs) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text(L10n.localized("Thinking...", comment: "AI Coach thinking state"))
+                            .font(DesignTokens.Typography.subheadline)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    }
+                } else if AIStreamMarkdownAccumulator.fitsLiveMarkdownLimit(
+                    coachService.currentStreamedContent,
+                    limit: CoachService.maxLiveMarkdownChars
+                ) {
+                    Text(coachService.currentStreamedRenderedContent)
+                } else {
+                    Text(coachService.currentStreamedContent)
+                        .font(DesignTokens.Typography.body)
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                }
+            }
+
+            Spacer()
+        }
+        .padding(DesignTokens.Spacing.md)
+        .calmCard(cornerRadius: DesignTokens.CornerRadius.lg)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: coachService.currentStreamedContent) { _, _ in
+            onStreamUpdate()
+        }
+    }
+}
+
+private struct AICoachComposerFooter: View {
+    @Environment(CoachService.self) private var coachService
+    @State private var inputText = ""
+    @FocusState private var isInputFocused: Bool
+    let onSend: (String) -> Void
+
+    private var canSend: Bool {
+        !inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !coachService.isGenerating
+    }
+
+    var body: some View {
+        VStack(spacing: DesignTokens.Spacing.xs) {
+            HStack(alignment: .bottom, spacing: DesignTokens.Spacing.sm) {
+                TextField(L10n.localized("Ask your coach...", comment: "AI Coach input placeholder"), text: $inputText, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .font(DesignTokens.Typography.body)
+                    .lineLimit(1...4)
+                    .focused($isInputFocused)
+                    .submitLabel(.send)
+                    .onSubmit(submit)
+                    .padding(.vertical, DesignTokens.Spacing.xsPlus)
+                    .padding(.leading, DesignTokens.Spacing.sm)
+                    .accessibilityLabel(L10n.localized("Message", comment: "AI Coach message input label"))
+                    .accessibilityIdentifier(A11yID.AICoach.input)
+
+                Button(action: submit) {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .font(.system(size: 30))
+                        .foregroundStyle(canSend ? DesignTokens.Colors.accent : DesignTokens.Colors.textTertiary)
+                        .frame(width: DesignTokens.IconSize.touchTarget, height: DesignTokens.IconSize.touchTarget)
+                }
+                .buttonStyle(.plain)
+                .disabled(!canSend)
+                .accessibilityLabel(L10n.localized("Send Message", comment: "AI Coach send button accessibility label"))
+                .accessibilityIdentifier(A11yID.AICoach.sendButton)
+            }
+            .padding(.horizontal, DesignTokens.Spacing.sm)
+            .padding(.vertical, DesignTokens.Spacing.xs)
+            .glassCard(cornerRadius: DesignTokens.CornerRadius.xxl)
+
+            AIDisclaimerText()
+                .multilineTextAlignment(.center)
+        }
+        .padding(.horizontal, DesignTokens.Spacing.mdPlus)
+        .padding(.top, DesignTokens.Spacing.xs)
+        .padding(.bottom, DesignTokens.Spacing.sm)
+    }
+
+    private func submit() {
+        guard canSend else { return }
+        let message = inputText
+        inputText = ""
+        onSend(message)
     }
 }
 
@@ -517,6 +531,9 @@ struct FlowLayout: Layout {
     private func layout(proposal: ProposedViewSize, subviews: Subviews) -> (size: CGSize, positions: [CGPoint], childProposal: ProposedViewSize) {
         let maxWidth = proposal.width ?? .infinity
         let childProposal = maxWidth.isFinite ? ProposedViewSize(width: maxWidth, height: nil) : .unspecified
+        guard !subviews.isEmpty else {
+            return (.zero, [], childProposal)
+        }
         var positions: [CGPoint] = []
         var currentX: CGFloat = 0
         var currentY: CGFloat = 0
