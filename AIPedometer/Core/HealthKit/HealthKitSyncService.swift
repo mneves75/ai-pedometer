@@ -100,10 +100,6 @@ final class HealthKitSyncService {
         try await syncWorkouts(from: startDate, to: now)
         guard isSyncEnabled else { return }
         
-        // Update AI context snapshot
-        try await updateAIContextSnapshot()
-        guard isSyncEnabled else { return }
-        
         // Mark cold start complete
         userDefaults.set(now.timeIntervalSince1970, forKey: SyncStateKey.lastColdStartDate.rawValue)
         userDefaults.set(now.timeIntervalSince1970, forKey: SyncStateKey.lastSyncDate.rawValue)
@@ -136,8 +132,6 @@ final class HealthKitSyncService {
         guard isSyncEnabled else { return }
         try await syncWorkouts(from: startDate, to: now)
         guard isSyncEnabled else { return }
-        try await updateAIContextSnapshot()
-        guard isSyncEnabled else { return }
         
         userDefaults.set(now.timeIntervalSince1970, forKey: SyncStateKey.lastSyncDate.rawValue)
         
@@ -162,8 +156,6 @@ final class HealthKitSyncService {
         try await syncDailyRecords(from: startDate, to: now)
         guard isSyncEnabled else { return }
         try await syncWorkouts(from: startDate, to: now)
-        guard isSyncEnabled else { return }
-        try await updateAIContextSnapshot()
         guard isSyncEnabled else { return }
         
         userDefaults.set(now.timeIntervalSince1970, forKey: SyncStateKey.lastSyncDate.rawValue)
@@ -244,76 +236,6 @@ final class HealthKitSyncService {
         
         let lastColdStart = userDefaults.double(forKey: SyncStateKey.lastColdStartDate.rawValue)
         return lastColdStart == 0
-    }
-    
-    // MARK: - AI Context Snapshot
-    
-    /// Rebuilds the AI context snapshot from current cache state.
-    func updateAIContextSnapshot() async throws {
-        try await updateAIContextSnapshot(referenceDate: Date.now)
-    }
-
-    /// Rebuilds the AI context snapshot anchored to a fixed reference date (for deterministic tests).
-    func updateAIContextSnapshot(referenceDate: Date) async throws {
-        let now = referenceDate
-        let currentGoal = goalService.currentGoal
-        
-        // Fetch or create snapshot
-        let descriptor = FetchDescriptor<AIContextSnapshot>(
-            sortBy: [SortDescriptor(\.lastUpdated, order: .reverse)]
-        )
-        let existing = try modelContext.fetch(descriptor).first
-        let snapshot = existing ?? AIContextSnapshot()
-        
-        // Update last 7 days
-        let recentRecords = try fetchRecentRecords(referenceDate: now, days: 28)
-        let last7DaysSnapshot = buildLast7DaysSnapshot(
-            referenceDate: now,
-            recordsByDate: recentRecords,
-            fallbackGoal: currentGoal
-        )
-        snapshot.last7DaysSteps = last7DaysSnapshot.steps
-        snapshot.last7DaysAverage = last7DaysSnapshot.steps.isEmpty
-            ? 0
-            : last7DaysSnapshot.steps.reduce(0, +) / last7DaysSnapshot.steps.count
-        snapshot.last7DaysGoalHitCount = last7DaysSnapshot.goalHitCount
-        
-        // Update last 4 weeks
-        let last4Weeks = buildLast4WeeksAverages(referenceDate: now, recordsByDate: recentRecords)
-        snapshot.last4WeeksAverages = last4Weeks
-        snapshot.weekOverWeekTrend = calculateTrend(from: last4Weeks)
-        
-        // Update streaks
-        let streakInfo = try fetchStreakInfo()
-        snapshot.currentStreak = streakInfo.current
-        snapshot.longestStreak = streakInfo.longest
-        
-        // Update workout info
-        let workoutInfo = try fetchRecentWorkoutInfo()
-        snapshot.recentWorkoutCount = workoutInfo.count
-        snapshot.lastWorkoutDate = workoutInfo.lastDate
-        
-        // Update badges
-        snapshot.totalBadgesEarned = try fetchEarnedBadgeCount()
-        
-        // Update goal
-        snapshot.currentDailyGoal = currentGoal
-        
-        // Update metadata
-        snapshot.snapshotDate = now
-        snapshot.lastUpdated = now
-        
-        if existing == nil {
-            modelContext.insert(snapshot)
-        }
-        
-        try modelContext.save()
-        
-        Loggers.sync.info("sync.ai_context_updated", metadata: [
-            "avg7d": "\(snapshot.last7DaysAverage)",
-            "streak": "\(snapshot.currentStreak)",
-            "trend": snapshot.weekOverWeekTrend
-        ])
     }
     
     // MARK: - Private Helpers
@@ -477,165 +399,5 @@ final class HealthKitSyncService {
             "failed": "\(failedCount)",
             "range_requested": startDate < endDate ? "true" : "false"
         ])
-    }
-    
-    private func fetchRecentRecords(referenceDate: Date, days: Int) throws -> [Date: DailyStepRecord] {
-        let endDate = calendar.startOfDay(for: referenceDate)
-        guard days > 0 else { return [:] }
-        let startDate = calendar.date(byAdding: .day, value: -(days - 1), to: endDate) ?? endDate
-        let endExclusive = calendar.date(byAdding: .day, value: 1, to: endDate) ?? endDate
-        let predicate = #Predicate<DailyStepRecord> { record in
-            record.date >= startDate &&
-            record.date < endExclusive &&
-            record.deletedAt == nil
-        }
-        let descriptor = FetchDescriptor<DailyStepRecord>(predicate: predicate)
-        let records = try modelContext.fetch(descriptor)
-        var recordsByDate: [Date: DailyStepRecord] = [:]
-        var duplicateCount = 0
-        for record in records {
-            let normalizedDate = calendar.startOfDay(for: record.date)
-            if let existing = recordsByDate[normalizedDate] {
-                duplicateCount += 1
-                if record.updatedAt > existing.updatedAt {
-                    recordsByDate[normalizedDate] = record
-                }
-            } else {
-                recordsByDate[normalizedDate] = record
-            }
-        }
-        if duplicateCount > 0 {
-            Loggers.sync.warning("sync.daily_records_duplicate_dates", metadata: [
-                "duplicates": "\(duplicateCount)",
-                "range_start": "\(startDate)",
-                "range_end": "\(endExclusive)"
-            ])
-        }
-        return recordsByDate
-    }
-
-    private func buildLast7DaysSnapshot(
-        referenceDate: Date,
-        recordsByDate: [Date: DailyStepRecord],
-        fallbackGoal: Int
-    ) -> (steps: [Int], goalHitCount: Int) {
-        let endDate = calendar.startOfDay(for: referenceDate)
-        var steps: [Int] = []
-        var goalHitCount = 0
-
-        for offset in (0..<7).reversed() {
-            guard let date = calendar.date(byAdding: .day, value: -offset, to: endDate) else { continue }
-            let normalizedDate = calendar.startOfDay(for: date)
-            let record = recordsByDate[normalizedDate]
-            let daySteps = record?.steps ?? 0
-            let dayGoal = record?.goalSteps ?? goalService.goal(forDayContaining: normalizedDate) ?? fallbackGoal
-
-            steps.append(daySteps)
-            if daySteps >= dayGoal {
-                goalHitCount += 1
-            }
-        }
-
-        return (steps: steps, goalHitCount: goalHitCount)
-    }
-    
-    private func buildLast4WeeksAverages(
-        referenceDate: Date,
-        recordsByDate: [Date: DailyStepRecord]
-    ) -> [Int] {
-        let endDate = calendar.startOfDay(for: referenceDate)
-        var weeklyAverages: [Int] = []
-
-        for weekOffset in (0..<4).reversed() {
-            guard let weekStart = calendar.date(byAdding: .day, value: -(weekOffset * 7 + 6), to: endDate),
-                  let weekEnd = calendar.date(byAdding: .day, value: -(weekOffset * 7), to: endDate) else {
-                continue
-            }
-
-            var total = 0
-            var dayCursor = calendar.startOfDay(for: weekStart)
-            let normalizedEnd = calendar.startOfDay(for: weekEnd)
-
-            while dayCursor <= normalizedEnd {
-                total += recordsByDate[dayCursor]?.steps ?? 0
-                guard let nextDay = calendar.date(byAdding: .day, value: 1, to: dayCursor) else { break }
-                dayCursor = calendar.startOfDay(for: nextDay)
-            }
-
-            weeklyAverages.append(total / 7)
-        }
-
-        return weeklyAverages
-    }
-    
-    private func calculateTrend(from weeklyAverages: [Int]) -> String {
-        guard weeklyAverages.count >= 2 else { return "stable" }
-        
-        let recent = weeklyAverages.suffix(2)
-        guard let lastWeek = recent.first, let thisWeek = recent.last else { return "stable" }
-        
-        let threshold = 0.1 // 10% change threshold
-
-        // A zero prior week means there is no baseline to compute a percentage against.
-        // Recovering from no activity to any activity is an increase, not "stable".
-        guard lastWeek > 0 else {
-            return thisWeek > 0 ? "increasing" : "stable"
-        }
-
-        let change = Double(thisWeek - lastWeek) / Double(lastWeek)
-
-        if change > threshold {
-            return "increasing"
-        } else if change < -threshold {
-            return "decreasing"
-        } else {
-            return "stable"
-        }
-    }
-    
-    private func fetchStreakInfo() throws -> (current: Int, longest: Int) {
-        let predicate = #Predicate<Streak> { streak in
-            streak.deletedAt == nil
-        }
-        let descriptor = FetchDescriptor<Streak>(
-            predicate: predicate,
-            sortBy: [SortDescriptor(\.currentCount, order: .reverse)]
-        )
-        
-        let streaks = try modelContext.fetch(descriptor)
-        
-        let current = streaks.first(where: { $0.isActive })?.currentCount ?? 0
-        let longest = streaks.max(by: { $0.currentCount < $1.currentCount })?.currentCount ?? 0
-        
-        return (current, max(current, longest))
-    }
-    
-    private func fetchRecentWorkoutInfo() throws -> (count: Int, lastDate: Date?) {
-        let thirtyDaysAgo = Date.now.addingTimeInterval(-30 * 24 * 60 * 60)
-        
-        let predicate = #Predicate<WorkoutSession> { session in
-            session.deletedAt == nil && session.startTime >= thirtyDaysAgo
-        }
-        let descriptor = FetchDescriptor<WorkoutSession>(
-            predicate: predicate,
-            sortBy: [SortDescriptor(\.startTime, order: .reverse)]
-        )
-        
-        let workouts = try modelContext.fetch(descriptor)
-        return (workouts.count, workouts.first?.startTime)
-    }
-    
-    private func fetchEarnedBadgeCount() throws -> Int {
-        let predicate = #Predicate<EarnedBadge> { badge in
-            badge.deletedAt == nil
-        }
-        let descriptor = FetchDescriptor<EarnedBadge>(predicate: predicate)
-
-        // Count distinct badge types, not raw rows. Duplicate rows for the same badge can
-        // exist in older stores — the rest of the badge code dedups defensively (see
-        // BadgeService.deduplicateBadges / refreshEarnedBadges) — so a raw fetchCount here
-        // would over-report the total that gets fed verbatim into AI coaching prompts.
-        let badges = try modelContext.fetch(descriptor)
-        return Set(badges.map(\.badgeRaw)).count
     }
 }
