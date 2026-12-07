@@ -47,6 +47,8 @@ final class StepTrackingService: StepTrackingServiceProtocol {
     @ObservationIgnored private var lastWidgetReloadAt: Date?
     @ObservationIgnored private var lastWidgetReloadSteps: Int?
     @ObservationIgnored private var lastWidgetReloadMode: ActivityTrackingMode?
+    @ObservationIgnored private var lastWatchSentData: SharedStepData?
+    @ObservationIgnored private var lastWatchSentAt: Date?
     @ObservationIgnored private var refreshChain: Task<Void, Never>?
     @ObservationIgnored private var liveStreamGeneration = 0
     @ObservationIgnored private var streakRefreshGeneration = 0
@@ -779,6 +781,7 @@ final class StepTrackingService: StepTrackingServiceProtocol {
     }
 
     private func updateSharedData() {
+        let timestamp = now()
         let shared = SharedStepData(
             todaySteps: todaySteps,
             goalSteps: currentGoal,
@@ -789,11 +792,28 @@ final class StepTrackingService: StepTrackingServiceProtocol {
             activityMode: activitySettings.activityMode
         )
         dataStore.update(shared)
-        sendToWatch(shared)
+        if shouldSendToWatch(shared, at: timestamp) {
+            lastWatchSentData = shared
+            lastWatchSentAt = timestamp
+            sendToWatch(shared)
+        }
 
         // Widgets should reflect new data, but StepTrackingService can update very frequently.
         // Throttle reloads to avoid spamming WidgetKit (and to reduce battery impact).
         reloadWidgetsIfNeeded(steps: todaySteps)
+    }
+
+    private func shouldSendToWatch(_ next: SharedStepData, at timestamp: Date) -> Bool {
+        guard let lastWatchSentData, let lastWatchSentAt else { return true }
+        let effectiveStaleness: TimeInterval = next.todaySteps == lastWatchSentData.todaySteps ? 45 * 60 : 5
+        return SharedStepDataWritePolicy.shouldPersistImmediately(
+            previous: lastWatchSentData,
+            next: next,
+            lastPersistedAt: lastWatchSentAt,
+            now: timestamp,
+            maximumStaleness: effectiveStaleness,
+            milestoneDelta: 10
+        )
     }
 
     func flushSharedData() {

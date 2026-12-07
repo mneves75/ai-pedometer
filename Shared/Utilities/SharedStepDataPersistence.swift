@@ -1,6 +1,9 @@
 import Foundation
 
 enum SharedStepDataPersistence {
+    private static let decoder = JSONDecoder()
+    private static let encoder = JSONEncoder()
+
     static func load(from userDefaults: UserDefaults?) -> SharedStepData? {
         guard let userDefaults,
               let data = userDefaults.data(forKey: AppConstants.UserDefaultsKeys.sharedStepData) else {
@@ -8,7 +11,7 @@ enum SharedStepDataPersistence {
         }
 
         do {
-            return try JSONDecoder().decode(SharedStepData.self, from: data)
+            return try decoder.decode(SharedStepData.self, from: data)
         } catch {
             Loggers.sync.error("shared_step_data_decode_failed", metadata: [
                 "error": error.localizedDescription
@@ -27,7 +30,7 @@ enum SharedStepDataPersistence {
         do {
             let state = Signposts.sync.begin("SharedStepDataEncode")
             defer { Signposts.sync.end("SharedStepDataEncode", state) }
-            let data = try JSONEncoder().encode(value)
+            let data = try encoder.encode(value)
             userDefaults.set(data, forKey: AppConstants.UserDefaultsKeys.sharedStepData)
         } catch {
             Loggers.sync.error("shared_step_data_encode_failed", metadata: [

@@ -11,6 +11,7 @@ final class WatchSyncService: NSObject, WCSessionDelegate {
         static let revision = "watchPayload.revision"
     }
 
+    private static let payloadEncoder = JSONEncoder()
     private let userDefaults: UserDefaults
     private var senderID: UUID
     private var lastQueuedTransferAt: Date?
@@ -93,11 +94,13 @@ final class WatchSyncService: NSObject, WCSessionDelegate {
                 currentSenderID: &senderID
             )
             Signposts.sync.event("WatchPayloadEncoded")
+            var contextUpdateSucceeded = false
             if shouldUpdateContext {
                 do {
                     try session.updateApplicationContext([WatchPayload.transferKey: encoded])
                     lastContextUpdateAt = now
                     lastContextSentData = stepData
+                    contextUpdateSucceeded = true
                     Signposts.sync.event("WatchContextUpdated")
                 } catch {
                     Loggers.sync.warning("watch.update_application_context_failed", metadata: [
@@ -123,7 +126,11 @@ final class WatchSyncService: NSObject, WCSessionDelegate {
                 Signposts.sync.event("WatchMessageSent")
             }
 
-            if shouldQueueTransfer {
+            if Self.shouldSendDurableUserInfoTransfer(
+                shouldQueueTransfer: shouldQueueTransfer,
+                contextUpdateSucceeded: contextUpdateSucceeded,
+                sentReachableMessage: shouldSendMessage
+            ) {
                 session.transferUserInfo([WatchPayload.transferKey: encoded])
                 lastQueuedTransferAt = now
                 lastQueuedTransferMode = stepData.activityMode
@@ -158,7 +165,17 @@ final class WatchSyncService: NSObject, WCSessionDelegate {
             sentAt: now,
             activityMode: stepData.activityMode
         )
-        return try JSONEncoder().encode(payload)
+        return try payloadEncoder.encode(payload)
+    }
+
+    /// `transferUserInfo` is only needed as a durability fallback when neither
+    /// `updateApplicationContext` nor `sendMessage` delivered the snapshot.
+    static func shouldSendDurableUserInfoTransfer(
+        shouldQueueTransfer: Bool,
+        contextUpdateSucceeded: Bool,
+        sentReachableMessage: Bool
+    ) -> Bool {
+        shouldQueueTransfer && !contextUpdateSucceeded && !sentReachableMessage
     }
 
     /// Advances the persisted watch payload revision without trapping on `UInt64.max` or corrupted

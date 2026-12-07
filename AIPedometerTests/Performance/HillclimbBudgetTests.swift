@@ -26,7 +26,7 @@ struct HillclimbBudgetTests {
         #expect(metrics.authRefreshes + metrics.authRequests <= 2)
         #expect(metrics.streakRuns <= 1)
         #expect(metrics.appGroupWrites <= 1)
-        #expect(metrics.watchSends <= 2)
+        #expect(metrics.watchSends == 0)
     }
 
     @Test("Dashboard re-appearance stays within its work budget")
@@ -37,6 +37,6 @@ struct HillclimbBudgetTests {
         #expect(metrics.fetchSteps <= 1)
         #expect(metrics.authRefreshes + metrics.authRequests <= 1)
         #expect(metrics.appGroupWrites == 0)
-        #expect(metrics.watchSends <= 1)
+        #expect(metrics.watchSends == 0)
     }
 }

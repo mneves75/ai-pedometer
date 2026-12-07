@@ -501,5 +501,29 @@ struct WatchSyncServiceThrottleTests {
         )
         #expect(shouldSend == true)
     }
+
+    @Test("Durable userInfo transfer is skipped when context or reachable message succeeded")
+    func durableUserInfoFallbackDeduplication() {
+        #expect(!WatchSyncService.shouldSendDurableUserInfoTransfer(
+            shouldQueueTransfer: true,
+            contextUpdateSucceeded: true,
+            sentReachableMessage: true
+        ))
+        #expect(!WatchSyncService.shouldSendDurableUserInfoTransfer(
+            shouldQueueTransfer: true,
+            contextUpdateSucceeded: true,
+            sentReachableMessage: false
+        ))
+        #expect(!WatchSyncService.shouldSendDurableUserInfoTransfer(
+            shouldQueueTransfer: true,
+            contextUpdateSucceeded: false,
+            sentReachableMessage: true
+        ))
+        #expect(WatchSyncService.shouldSendDurableUserInfoTransfer(
+            shouldQueueTransfer: true,
+            contextUpdateSucceeded: false,
+            sentReachableMessage: false
+        ))
+    }
 }
 #endif
