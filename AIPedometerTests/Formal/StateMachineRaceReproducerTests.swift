@@ -136,6 +136,7 @@ struct StateMachineRaceReproducerTests {
         let motion = MockMotionService()
         let fetchEntered = ReproLatch()
         let releaseFetch = ReproLatch()
+        var publishedSnapshots: [SharedStepData] = []
 
         healthKit.fetchStepsHandler = { _, _ in
             fetchEntered.signal()
@@ -153,7 +154,7 @@ struct StateMachineRaceReproducerTests {
             streakCalculator: MockStreakCalculator(result: StreakResult(count: 0, todayIncluded: false, streakStartDate: nil)),
             userDefaults: testDefaults.defaults,
             now: { Date(timeIntervalSince1970: 1_800_000_000) },
-            sendToWatch: { _ in }
+            sendToWatch: { publishedSnapshots.append($0) }
         )
 
         let staleStepsRefresh = Task { await service.refreshTodayData() }
@@ -171,8 +172,114 @@ struct StateMachineRaceReproducerTests {
         await settingsRefresh.value
 
         #expect(service.todaySteps == 0)
+        #expect(!publishedSnapshots.contains { $0.todaySteps == 5_000 })
+        #expect(!publishedSnapshots.contains { $0.activityMode == .wheelchairPushes && $0.todaySteps > 0 })
         #expect(testDefaults.defaults.sharedStepData?.activityMode == .wheelchairPushes)
         #expect(testDefaults.defaults.sharedStepData?.todaySteps == 0)
+    }
+
+    @Test("Post-midnight Motion refresh restarts yesterday's live pedometer stream")
+    func postMidnightMotionRefreshRestartsStaleLiveStream() async throws {
+        let testDefaults = TestUserDefaults()
+        defer { testDefaults.reset() }
+        testDefaults.defaults.set(false, forKey: AppConstants.UserDefaultsKeys.healthKitSyncEnabled)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(secondsFromGMT: 0))
+        let day1Now = try #require(
+            calendar.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 23, minute: 59, second: 58))
+        )
+        let day2Now = try #require(
+            calendar.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 0, minute: 5, second: 0))
+        )
+        let day1Start = calendar.startOfDay(for: day1Now)
+        let day2Start = calendar.startOfDay(for: day2Now)
+        var currentNow = day1Now
+        let healthKit = MockHealthKitService()
+        let motion = MockMotionService()
+        motion.snapshotToReturn = PedometerSnapshot(steps: 1_200, distance: 900, floorsAscended: 2)
+
+        let service = StepTrackingService(
+            healthKitService: healthKit,
+            motionService: motion,
+            healthAuthorization: HealthKitAuthorization(),
+            goalService: GoalService(persistence: PersistenceController(inMemory: true)),
+            badgeService: BadgeService(persistence: PersistenceController(inMemory: true)),
+            dataStore: SharedDataStore(userDefaults: testDefaults.defaults),
+            streakCalculator: MockStreakCalculator(result: StreakResult(count: 0, todayIncluded: false, streakStartDate: nil)),
+            userDefaults: testDefaults.defaults,
+            calculator: DailyStepCalculator(calendar: calendar),
+            now: { currentNow },
+            sendToWatch: { _ in }
+        )
+
+        await service.start()
+        let day1LiveHandler = try #require(motion.liveUpdateHandlers.first)
+        #expect(service.todaySteps == 1_200)
+        #expect(motion.liveUpdateStartDates == [day1Start])
+
+        // Advance past midnight and run a Motion refresh before any live pedometer callback arrives.
+        currentNow = day2Now
+        motion.snapshotToReturn = PedometerSnapshot(steps: 15, distance: 11, floorsAscended: 0)
+        await service.refreshTodayData()
+
+        #expect(service.todaySteps == 15)
+        #expect(motion.liveUpdateStartDates == [day1Start, day2Start])
+
+        day1LiveHandler(PedometerSnapshot(steps: 9_999, distance: 7_500, floorsAscended: 10))
+        #expect(service.todaySteps == 15)
+
+        let day2LiveHandler = try #require(motion.liveUpdateHandlers.last)
+        day2LiveHandler(PedometerSnapshot(steps: 25, distance: 18, floorsAscended: 0))
+        #expect(service.todaySteps == 25)
+    }
+
+    @Test("Post-midnight HealthKit refresh restarts yesterday's live pedometer stream")
+    func postMidnightHealthKitRefreshRestartsStaleLiveStream() async throws {
+        let testDefaults = TestUserDefaults()
+        defer { testDefaults.reset() }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(secondsFromGMT: 0))
+        let day1Now = try #require(
+            calendar.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 23, minute: 59, second: 58))
+        )
+        let day2Now = try #require(
+            calendar.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 0, minute: 5, second: 0))
+        )
+        let day1Start = calendar.startOfDay(for: day1Now)
+        let day2Start = calendar.startOfDay(for: day2Now)
+        var currentNow = day1Now
+        let healthKit = MockHealthKitService()
+        healthKit.stepsToReturn = 1_500
+        let motion = MockMotionService()
+
+        let service = StepTrackingService(
+            healthKitService: healthKit,
+            motionService: motion,
+            healthAuthorization: HealthKitAuthorization(),
+            goalService: GoalService(persistence: PersistenceController(inMemory: true)),
+            badgeService: BadgeService(persistence: PersistenceController(inMemory: true)),
+            dataStore: SharedDataStore(userDefaults: testDefaults.defaults),
+            streakCalculator: MockStreakCalculator(result: StreakResult(count: 0, todayIncluded: false, streakStartDate: nil)),
+            userDefaults: testDefaults.defaults,
+            calculator: DailyStepCalculator(calendar: calendar),
+            now: { currentNow },
+            sendToWatch: { _ in }
+        )
+
+        await service.start()
+        let day1LiveHandler = try #require(motion.liveUpdateHandlers.first)
+        #expect(service.todaySteps == 1_500)
+        #expect(motion.liveUpdateStartDates == [day1Start])
+
+        currentNow = day2Now
+        healthKit.stepsToReturn = 350
+        await service.refreshTodayData()
+
+        #expect(service.todaySteps == 350)
+        #expect(motion.liveUpdateStartDates == [day1Start, day2Start])
+
+        day1LiveHandler(PedometerSnapshot(steps: 9_999, distance: 7_500, floorsAscended: 10))
+        #expect(service.todaySteps == 350)
     }
 
     @Test("TipJar reconcilePurchaseAttempt never clobbers a verified transaction settled mid-await")

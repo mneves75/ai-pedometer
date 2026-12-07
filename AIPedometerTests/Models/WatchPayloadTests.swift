@@ -549,6 +549,53 @@ struct WatchSyncServiceThrottleTests {
         ))
     }
 
+    @Test("Durable transfer queue throttles within 10 minutes and bypasses on mode change")
+    func durableTransferQueueThrottlePolicy() {
+        let t0 = Date(timeIntervalSince1970: 1_000)
+        #expect(WatchSyncService.shouldQueueDurableTransfer(
+            lastQueuedAt: nil,
+            lastQueuedMode: nil,
+            activityMode: .steps,
+            now: t0
+        ))
+        #expect(!WatchSyncService.shouldQueueDurableTransfer(
+            lastQueuedAt: t0,
+            lastQueuedMode: .steps,
+            activityMode: .steps,
+            now: t0.addingTimeInterval(6)
+        ))
+        #expect(!WatchSyncService.shouldQueueDurableTransfer(
+            lastQueuedAt: t0,
+            lastQueuedMode: .steps,
+            activityMode: .steps,
+            now: t0.addingTimeInterval(599)
+        ))
+        #expect(WatchSyncService.shouldQueueDurableTransfer(
+            lastQueuedAt: t0,
+            lastQueuedMode: .steps,
+            activityMode: .steps,
+            now: t0.addingTimeInterval(600)
+        ))
+        #expect(WatchSyncService.shouldQueueDurableTransfer(
+            lastQueuedAt: t0,
+            lastQueuedMode: .steps,
+            activityMode: .wheelchairPushes,
+            now: t0.addingTimeInterval(6)
+        ))
+    }
+
+    @Test("Stale reachable sendMessage error does not clear newer send throttle")
+    func staleSendMessageFailureGenerationIgnored() {
+        #expect(WatchSyncService.shouldHandleSendMessageFailure(
+            failedGeneration: 2,
+            latestGeneration: 2
+        ))
+        #expect(!WatchSyncService.shouldHandleSendMessageFailure(
+            failedGeneration: 1,
+            latestGeneration: 2
+        ))
+    }
+
     @Test("sendMessage error handler runs off main actor and notifies fallback callback")
     func sendMessageErrorHandlerInvokesFallbackOffMainActor() async {
         actor Flag {

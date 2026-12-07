@@ -44,6 +44,7 @@ final class StepTrackingService: StepTrackingServiceProtocol {
     @ObservationIgnored private var pendingBaseline: LiveBaselineSeed?
     @ObservationIgnored private var lastLiveSnapshot: PedometerSnapshot?
     @ObservationIgnored private var liveSnapshotDayStart: Date?
+    @ObservationIgnored private var liveStreamDayStart: Date?
     @ObservationIgnored private var lastWidgetReloadAt: Date?
     @ObservationIgnored private var lastWidgetReloadSteps: Int?
     @ObservationIgnored private var lastWidgetReloadMode: ActivityTrackingMode?
@@ -188,6 +189,7 @@ final class StepTrackingService: StepTrackingServiceProtocol {
         let currentDate = now()
         let startOfDay = calculator.startOfDay(for: currentDate)
         let capturedMode = activitySettings.activityMode
+        restartLiveUpdatesIfStaleDay(for: capturedMode, startOfDay: startOfDay, currentDate: currentDate)
         isRefreshInFlight = true
         refreshInFlightActivityMode = capturedMode
         defer {
@@ -460,7 +462,13 @@ final class StepTrackingService: StepTrackingServiceProtocol {
     /// This is used from onboarding/settings flows.
     func requestMotionAccessProbe() async {
         refreshActivitySettings()
-        let startOfDay = calculator.startOfDay(for: now())
+        let currentDate = now()
+        let startOfDay = calculator.startOfDay(for: currentDate)
+        restartLiveUpdatesIfStaleDay(
+            for: activitySettings.activityMode,
+            startOfDay: startOfDay,
+            currentDate: currentDate
+        )
         await refreshTodayDataFromMotion(startOfDay: startOfDay)
     }
 
@@ -503,11 +511,11 @@ final class StepTrackingService: StepTrackingServiceProtocol {
         guard activitySettings.activityMode == .steps else { return }
         let currentDate = now()
         let currentDayStart = calculator.startOfDay(for: currentDate)
-        if let liveSnapshotDayStart,
-           calculator.didCrossMidnight(previousDate: liveSnapshotDayStart, currentDate: currentDate) {
+        if let activeStreamDayStart = liveStreamDayStart ?? liveSnapshotDayStart,
+           calculator.didCrossMidnight(previousDate: activeStreamDayStart, currentDate: currentDate) {
             resetTodayForRollover(at: currentDate)
             configureLiveUpdates(for: .steps, startOfDay: currentDayStart)
-            emitStepTrackingFormalTrace(action: "MidnightRollover", capturedStartOfDay: liveSnapshotDayStart, refreshInFlight: isRefreshInFlight)
+            emitStepTrackingFormalTrace(action: "MidnightRollover", capturedStartOfDay: activeStreamDayStart, refreshInFlight: isRefreshInFlight)
             return
         }
         lastLiveSnapshot = snapshot
@@ -534,10 +542,12 @@ final class StepTrackingService: StepTrackingServiceProtocol {
         liveStreamGeneration &+= 1
         let generation = liveStreamGeneration
         motionService.stopLiveUpdates()
+        liveStreamDayStart = nil
         resetLiveState()
 
         guard mode == .steps else { return }
 
+        liveStreamDayStart = startOfDay
         liveSnapshotDayStart = startOfDay
         do {
             try motionService.startLiveUpdates(from: startOfDay) { [weak self] snapshot in
@@ -547,6 +557,18 @@ final class StepTrackingService: StepTrackingServiceProtocol {
         } catch {
             Loggers.motion.warning("motion.start_failed", metadata: ["error": String(describing: error)])
         }
+    }
+
+    private func restartLiveUpdatesIfStaleDay(
+        for mode: ActivityTrackingMode,
+        startOfDay: Date,
+        currentDate: Date
+    ) {
+        guard let activeDayStart = liveStreamDayStart ?? liveSnapshotDayStart,
+              calculator.didCrossMidnight(previousDate: activeDayStart, currentDate: currentDate) else {
+            return
+        }
+        configureLiveUpdates(for: mode, startOfDay: startOfDay)
     }
 
     private func resetLiveState() {
@@ -770,6 +792,11 @@ final class StepTrackingService: StepTrackingServiceProtocol {
     }
 
     private func seedMotionBaseline(snapshot: PedometerSnapshot, startOfDay: Date) {
+        restartLiveUpdatesIfStaleDay(
+            for: activitySettings.activityMode,
+            startOfDay: startOfDay,
+            currentDate: startOfDay
+        )
         lastLiveSnapshot = snapshot
         liveSnapshotDayStart = startOfDay
         liveBaseline = LiveStepBaseline(
@@ -978,7 +1005,7 @@ final class StepTrackingService: StepTrackingServiceProtocol {
         if calculator.didCrossMidnight(previousDate: capturedStartOfDay, currentDate: currentNow) {
             let newDayStart = calculator.startOfDay(for: currentNow)
             let needsLiveReset = calculator.didCrossMidnight(previousDate: lastUpdated, currentDate: currentNow)
-                || liveSnapshotDayStart.map { calculator.didCrossMidnight(previousDate: $0, currentDate: currentNow) } == true
+                || (liveStreamDayStart ?? liveSnapshotDayStart).map { calculator.didCrossMidnight(previousDate: $0, currentDate: currentNow) } == true
             if needsLiveReset {
                 configureLiveUpdates(for: activitySettings.activityMode, startOfDay: newDayStart)
             }
@@ -996,7 +1023,7 @@ final class StepTrackingService: StepTrackingServiceProtocol {
         if calculator.didCrossMidnight(previousDate: capturedStartOfDay, currentDate: currentNow) {
             let newDayStart = calculator.startOfDay(for: currentNow)
             let needsLiveReset = calculator.didCrossMidnight(previousDate: lastUpdated, currentDate: currentNow)
-                || liveSnapshotDayStart.map { calculator.didCrossMidnight(previousDate: $0, currentDate: currentNow) } == true
+                || (liveStreamDayStart ?? liveSnapshotDayStart).map { calculator.didCrossMidnight(previousDate: $0, currentDate: currentNow) } == true
             if needsLiveReset {
                 configureLiveUpdates(for: activitySettings.activityMode, startOfDay: newDayStart)
             }

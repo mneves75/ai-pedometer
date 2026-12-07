@@ -11,6 +11,7 @@ final class WatchSyncService: NSObject, WCSessionDelegate {
         static let revision = "watchPayload.revision"
     }
 
+    private static let durableQueueMinInterval: TimeInterval = 10 * 60
     private static let payloadEncoder = JSONEncoder()
     private let userDefaults: UserDefaults
     private var senderID: UUID
@@ -20,6 +21,7 @@ final class WatchSyncService: NSObject, WCSessionDelegate {
     private var lastContextUpdateAt: Date?
     private var lastContextSentData: SharedStepData?
     private var lastQueuedTransferMode: ActivityTrackingMode?
+    private var reachableSendGeneration: UInt64 = 0
     /// The latest snapshot offered before `WCSession` finished activating. `isPaired` and
     /// `isWatchAppInstalled` are undefined until then, so it is held and sent on `.activated`.
     private var pendingStepData: SharedStepData?
@@ -79,10 +81,12 @@ final class WatchSyncService: NSObject, WCSessionDelegate {
             )
 
             // Queue userInfo as a durability mechanism, but throttle to avoid an unbounded queue.
-            let queueMinInterval: TimeInterval = 10 * 60
-            let shouldQueueTransfer = lastQueuedTransferAt == nil
-                || lastQueuedTransferMode != stepData.activityMode
-                || now.timeIntervalSince(lastQueuedTransferAt ?? .distantPast) >= queueMinInterval
+            let shouldQueueTransfer = Self.shouldQueueDurableTransfer(
+                lastQueuedAt: lastQueuedTransferAt,
+                lastQueuedMode: lastQueuedTransferMode,
+                activityMode: stepData.activityMode,
+                now: now
+            )
 
             // Nothing due on any channel: skip the encode entirely (hot pedometer tick path).
             guard shouldUpdateContext || shouldSendMessage || shouldQueueTransfer else { return }
@@ -110,17 +114,20 @@ final class WatchSyncService: NSObject, WCSessionDelegate {
             }
 
             if shouldSendMessage {
+                reachableSendGeneration &+= 1
+                let sendGeneration = reachableSendGeneration
                 let mode = stepData.activityMode
-                let fallbackHandler: (@Sendable () -> Void)? = !contextUpdateSucceeded
-                    ? { @Sendable [weak self] in
-                        _ = Task { @MainActor [weak self] in
-                            self?.enqueueDurableFallbackTransfer(
-                                encoded: encoded,
-                                activityMode: mode
-                            )
-                        }
+                let allowDurableFallback = !contextUpdateSucceeded
+                let fallbackHandler: (@Sendable () -> Void)? = { @Sendable [weak self] in
+                    _ = Task { @MainActor [weak self] in
+                        self?.handleSendMessageFailure(
+                            encoded: encoded,
+                            activityMode: mode,
+                            allowDurableFallback: allowDurableFallback,
+                            sendGeneration: sendGeneration
+                        )
                     }
-                    : nil
+                }
 
                 // The errorHandler MUST come from the `nonisolated` helper below. `send` runs on
                 // `@MainActor`, and `WCSession`'s errorHandler block is NOT `@Sendable`
@@ -190,6 +197,25 @@ final class WatchSyncService: NSObject, WCSessionDelegate {
         shouldQueueTransfer && !contextUpdateSucceeded && !sentReachableMessage
     }
 
+    static func shouldQueueDurableTransfer(
+        lastQueuedAt: Date?,
+        lastQueuedMode: ActivityTrackingMode?,
+        activityMode: ActivityTrackingMode,
+        now: Date,
+        minInterval: TimeInterval = durableQueueMinInterval
+    ) -> Bool {
+        guard let lastQueuedAt else { return true }
+        guard lastQueuedMode == activityMode else { return true }
+        return now.timeIntervalSince(lastQueuedAt) >= minInterval
+    }
+
+    static func shouldHandleSendMessageFailure(
+        failedGeneration: UInt64,
+        latestGeneration: UInt64
+    ) -> Bool {
+        failedGeneration == latestGeneration
+    }
+
     /// Advances the persisted watch payload revision without trapping on `UInt64.max` or corrupted
     /// storage: on overflow or an unparsable value, rotates `senderID` and restarts at revision `1`.
     static func advanceRevision(userDefaults: UserDefaults, currentSenderID: inout UUID) -> UInt64 {
@@ -249,21 +275,43 @@ final class WatchSyncService: NSObject, WCSessionDelegate {
         }
     }
 
-    private func enqueueDurableFallbackTransfer(encoded: Data, activityMode: ActivityTrackingMode) {
+    private func handleSendMessageFailure(
+        encoded: Data,
+        activityMode: ActivityTrackingMode,
+        allowDurableFallback: Bool,
+        sendGeneration: UInt64
+    ) {
+        guard Self.shouldHandleSendMessageFailure(
+            failedGeneration: sendGeneration,
+            latestGeneration: reachableSendGeneration
+        ) else {
+            return
+        }
+        lastReachableSendAt = nil
+        lastReachableSentData = nil
+        guard allowDurableFallback else { return }
         guard WCSession.isSupported() else { return }
         let session = WCSession.default
         guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else {
             return
         }
+        let now = Date.now
+        guard Self.shouldQueueDurableTransfer(
+            lastQueuedAt: lastQueuedTransferAt,
+            lastQueuedMode: lastQueuedTransferMode,
+            activityMode: activityMode,
+            now: now
+        ) else {
+            return
+        }
         session.transferUserInfo([WatchPayload.transferKey: encoded])
-        lastQueuedTransferAt = Date.now
+        lastQueuedTransferAt = now
         lastQueuedTransferMode = activityMode
-        lastReachableSendAt = nil
-        lastReachableSentData = nil
         Signposts.sync.event("WatchTransferQueued")
     }
 
     private func resetReachableThrottle() {
+        reachableSendGeneration &+= 1
         lastReachableSendAt = nil
         lastReachableSentData = nil
         lastContextUpdateAt = nil

@@ -55,10 +55,7 @@ Badge celebrations use UUID ownership. Dismissal, failure, cancellation and
 replacement invalidate that owner before a late response can publish or clear
 state. Inspect ownership cleanup before changing the view.
 
-`HealthKitSyncService.fetchEarnedBadgeCount()` counts distinct `badgeRaw` values rather
-than rows, because the count feeds the AI coaching prompt and older stores can hold
-duplicate `EarnedBadge` rows. Keep it consistent with `BadgeService.deduplicateBadges`;
-a raw `fetchCount` would make the AI over-report the total.
+> **Superseded in `1.1.2`**: `HealthKitSyncService.fetchEarnedBadgeCount()` was removed along with the dead AI context snapshot builder. `BadgeService.deduplicateBadges` remains the single deduplication contract if a future caller counts earned badges.
 
 `WorkoutSessionController` snapshots mutable fields and commits transitions only
 after SwiftData saves succeed. Failed start, resume, finish or discard operations

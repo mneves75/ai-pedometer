@@ -17,10 +17,10 @@ enum AIChatLinkPolicy {
         guard scheme == "https" else { return false }
 
         // Reject malformed "http:foo" shapes, percent-encoded host differentials, and credentialed URLs.
-        guard let host = url.host,
-              !host.isEmpty,
-              let decodedHost = url.host(percentEncoded: false),
-              decodedHost == host
+        guard let encodedHost = url.host(percentEncoded: true),
+              !encodedHost.isEmpty,
+              let host = url.host(percentEncoded: false),
+              encodedHost == host
         else {
             return false
         }
