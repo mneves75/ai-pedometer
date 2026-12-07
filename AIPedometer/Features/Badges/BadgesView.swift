@@ -181,7 +181,6 @@ struct BadgesView: View {
                 }
             }
         }
-        .glassContainer(spacing: DesignTokens.Spacing.smPlus)
     }
 
     private func updateCelebrationSheet() {
@@ -241,6 +240,10 @@ private enum BadgeSheet: Identifiable {
 struct BadgeCard: View {
     let badge: BadgeDisplayItem
     let onSelect: (BadgeDisplayItem) -> Void
+    @ScaledMetric(relativeTo: .body) private var badgeCircleSize: CGFloat = 60
+    @ScaledMetric(relativeTo: .title2) private var badgeSymbolSize: CGFloat = 26
+
+    private static let earnedDateStyle = Date.FormatStyle.dateTime.month(.abbreviated).day().year()
 
     var body: some View {
         Button {
@@ -259,10 +262,10 @@ struct BadgeCard: View {
                                 ? DesignTokens.Colors.yellow.opacity(0.16)
                                 : DesignTokens.Colors.surfaceQuaternary
                         )
-                        .frame(width: 60, height: 60)
+                        .frame(width: min(badgeCircleSize, 84), height: min(badgeCircleSize, 84))
 
                     Image(systemName: badge.icon)
-                        .font(.system(size: 26, weight: .semibold))
+                        .font(.system(size: min(badgeSymbolSize, 38), weight: .semibold))
                         .foregroundStyle(
                             badge.isEarned
                                 ? AnyShapeStyle(DesignTokens.Colors.yellow.gradient)
@@ -277,10 +280,11 @@ struct BadgeCard: View {
                         .font(DesignTokens.Typography.subheadline.weight(.semibold))
                         .foregroundStyle(badge.isEarned ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
                         .multilineTextAlignment(.center)
-                        .lineLimit(2)
+                        .lineLimit(3)
+                        .minimumScaleFactor(0.85)
 
                     if badge.isEarned, let earnedAt = badge.earnedAt {
-                        Text(earnedAt.formatted(date: .abbreviated, time: .omitted))
+                        Text(earnedAt.formatted(Self.earnedDateStyle))
                             .font(DesignTokens.Typography.caption2)
                             .foregroundStyle(DesignTokens.Colors.textTertiary)
                     }
@@ -323,6 +327,10 @@ struct BadgeCard: View {
 struct BadgeDetailSheet: View {
     let badge: BadgeDisplayItem
     let onDismiss: () -> Void
+    @ScaledMetric(relativeTo: .largeTitle) private var badgeCircleSize: CGFloat = 96
+    @ScaledMetric(relativeTo: .largeTitle) private var badgeSymbolSize: CGFloat = 44
+
+    private static let earnedDateStyle = Date.FormatStyle.dateTime.month(.abbreviated).day().year()
 
     var body: some View {
         ScrollView {
@@ -334,10 +342,10 @@ struct BadgeDetailSheet: View {
                                 ? DesignTokens.Colors.yellow.opacity(0.18)
                                 : DesignTokens.Colors.surfaceQuaternary
                         )
-                        .frame(width: 96, height: 96)
+                        .frame(width: min(badgeCircleSize, 128), height: min(badgeCircleSize, 128))
 
                     Image(systemName: badge.icon)
-                        .font(.system(size: 44, weight: .semibold))
+                        .font(.system(size: min(badgeSymbolSize, 58), weight: .semibold))
                         .foregroundStyle(
                             badge.isEarned
                                 ? AnyShapeStyle(DesignTokens.Colors.yellow.gradient)
@@ -366,7 +374,7 @@ struct BadgeDetailSheet: View {
                         Localization.format(
                             "Earned on %@",
                             comment: "Badge detail earned date",
-                            earnedAt.formatted(date: .abbreviated, time: .omitted)
+                            earnedAt.formatted(Self.earnedDateStyle)
                         )
                     )
                     .font(DesignTokens.Typography.footnote.weight(.medium))
@@ -384,6 +392,20 @@ struct BadgeDetailSheet: View {
             .padding(.horizontal, DesignTokens.Spacing.lg)
             .padding(.top, DesignTokens.Spacing.xl)
             .padding(.bottom, DesignTokens.Spacing.lg)
+        }
+        .overlay(alignment: .topTrailing) {
+            Button {
+                HapticService.shared.tap()
+                onDismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(DesignTokens.Typography.footnote.weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .frame(width: DesignTokens.TouchTarget.minimum, height: DesignTokens.TouchTarget.minimum)
+            }
+            .glassCapsuleSurface(interactive: true)
+            .padding(DesignTokens.Spacing.md)
+            .accessibilityLabel(L10n.localized("Dismiss", comment: "Dismiss banner button"))
         }
         .safeAreaInset(edge: .bottom) {
             Button {
@@ -412,14 +434,15 @@ struct BadgeCelebrationSheet: View {
     let badgeType: BadgeType
     let celebration: AchievementCelebration
     let onDismiss: () -> Void
+    @ScaledMetric(relativeTo: .largeTitle) private var trophySize: CGFloat = DesignTokens.FontSize.xxl
 
     var body: some View {
         ScrollView {
             VStack(spacing: DesignTokens.Spacing.xl) {
                 Image(systemName: badgeType.iconName)
-                    .font(.system(size: DesignTokens.FontSize.xxl))
+                    .font(.system(size: min(trophySize, 96)))
                     .foregroundStyle(DesignTokens.Colors.yellow.gradient)
-                    .breathingGlow(DesignTokens.Colors.yellow)
+                    .shadow(color: DesignTokens.Colors.yellow.opacity(0.35), radius: DesignTokens.Spacing.md)
                     .accessibilityHidden(true)
 
                 VStack(spacing: DesignTokens.Spacing.md) {
@@ -455,6 +478,20 @@ struct BadgeCelebrationSheet: View {
             .padding(.horizontal, DesignTokens.Spacing.lg)
             .padding(.top, DesignTokens.Spacing.xl)
             .padding(.bottom, DesignTokens.Spacing.lg)
+        }
+        .overlay(alignment: .topTrailing) {
+            Button {
+                HapticService.shared.tap()
+                onDismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(DesignTokens.Typography.footnote.weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .frame(width: DesignTokens.TouchTarget.minimum, height: DesignTokens.TouchTarget.minimum)
+            }
+            .glassCapsuleSurface(interactive: true)
+            .padding(DesignTokens.Spacing.md)
+            .accessibilityLabel(L10n.localized("Dismiss", comment: "Dismiss banner button"))
         }
         .overlay {
             ConfettiView()

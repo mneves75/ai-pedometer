@@ -3,10 +3,13 @@ import SwiftUI
 import UIKit
 
 struct AboutView: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.requestReview) private var requestReview
     @Environment(TipJarStore.self) private var tipJarStore
     private let appVersion: AppVersion
     @State private var tipJarAlert: TipJarAlert?
+    @ScaledMetric(relativeTo: .largeTitle) private var heroIconSize: CGFloat = 36
+    @ScaledMetric(relativeTo: .body) private var supportIconBoxSize: CGFloat = 34
     
     init(bundle: Bundle = .main) {
         appVersion = AppVersion(info: bundle.infoDictionary ?? [:])
@@ -45,27 +48,17 @@ struct AboutView: View {
                 break
             }
         }
-        .alert(item: $tipJarAlert) { alert in
-            switch alert {
-            case .success:
-                return Alert(
-                    title: Text(L10n.localized("Thanks for the coffee!", comment: "Tip jar success alert title")),
-                    message: Text(L10n.localized("Your support keeps AI Pedometer improving.", comment: "Tip jar success alert message")),
-                    dismissButton: .default(Text(L10n.localized("OK", comment: "Dismiss alert button")))
-                )
-            case .pending:
-                return Alert(
-                    title: Text(L10n.localized("Purchase pending", comment: "Tip jar pending alert title")),
-                    message: Text(L10n.localized("Your payment is pending approval.", comment: "Tip jar pending alert message")),
-                    dismissButton: .default(Text(L10n.localized("OK", comment: "Dismiss alert button")))
-                )
-            case .failed(let message):
-                return Alert(
-                    title: Text(L10n.localized("Purchase failed", comment: "Tip jar error alert title")),
-                    message: Text(message),
-                    dismissButton: .default(Text(L10n.localized("OK", comment: "Dismiss alert button")))
-                )
-            }
+        .alert(
+            tipJarAlert?.title ?? "",
+            isPresented: Binding(
+                get: { tipJarAlert != nil },
+                set: { if !$0 { tipJarAlert = nil } }
+            ),
+            presenting: tipJarAlert
+        ) { _ in
+            Button(L10n.localized("OK", comment: "Dismiss alert button"), role: .cancel) {}
+        } message: { alert in
+            Text(alert.message)
         }
     }
     
@@ -79,7 +72,7 @@ struct AboutView: View {
                     .frame(width: 84, height: 84)
                 
                 Image(systemName: "figure.walk")
-                    .font(.system(size: 36, weight: .semibold))
+                    .font(.system(size: min(heroIconSize, 48), weight: .semibold))
                     .foregroundStyle(DesignTokens.Colors.onAccent)
             }
             .shadow(color: DesignTokens.Colors.accent.opacity(0.24), radius: 16, y: 8)
@@ -102,10 +95,12 @@ struct AboutView: View {
     // MARK: - Features
     
     private var featuresSection: some View {
-        let columns = [
-            GridItem(.flexible(), spacing: DesignTokens.Spacing.sm),
-            GridItem(.flexible(), spacing: DesignTokens.Spacing.sm)
-        ]
+        let columns = dynamicTypeSize.isAccessibilitySize
+            ? [GridItem(.flexible())]
+            : [
+                GridItem(.flexible(), spacing: DesignTokens.Spacing.sm),
+                GridItem(.flexible(), spacing: DesignTokens.Spacing.sm)
+            ]
 
         return LazyVGrid(columns: columns, spacing: DesignTokens.Spacing.sm) {
             FeatureTile(
@@ -174,9 +169,9 @@ struct AboutView: View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
             HStack(spacing: DesignTokens.Spacing.sm) {
                 Image(systemName: "cup.and.saucer.fill")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(DesignTokens.Typography.callout.weight(.semibold))
                     .foregroundStyle(DesignTokens.Colors.brown)
-                    .frame(width: 34, height: 34)
+                    .frame(width: min(supportIconBoxSize, 46), height: min(supportIconBoxSize, 46))
                     .background(DesignTokens.Colors.brown.opacity(0.14), in: RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.xs, style: .continuous))
                     .accessibilityHidden(true)
 
@@ -189,11 +184,14 @@ struct AboutView: View {
                 }
             }
 
-            if case .failed(let message) = tipJarStore.loadState {
-                tipJarUnavailableView(message: message)
-            } else {
-                supportButton
+            Group {
+                if case .failed(let message) = tipJarStore.loadState {
+                    tipJarUnavailableView(message: message)
+                } else {
+                    supportButton
+                }
             }
+            .frame(minHeight: 54, alignment: .leading)
 
             Text(L10n.localized("Tips are optional and do not unlock features.", comment: "Tip jar disclaimer"))
                 .font(DesignTokens.Typography.caption)
@@ -356,6 +354,28 @@ private enum TipJarAlert: Identifiable {
             return "failed-\(message)"
         }
     }
+
+    var title: String {
+        switch self {
+        case .success:
+            L10n.localized("Thanks for the coffee!", comment: "Tip jar success alert title")
+        case .pending:
+            L10n.localized("Purchase pending", comment: "Tip jar pending alert title")
+        case .failed:
+            L10n.localized("Purchase failed", comment: "Tip jar error alert title")
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .success:
+            L10n.localized("Your support keeps AI Pedometer improving.", comment: "Tip jar success alert message")
+        case .pending:
+            L10n.localized("Your payment is pending approval.", comment: "Tip jar pending alert message")
+        case .failed(let message):
+            message
+        }
+    }
 }
 
 // MARK: - Feature Tile
@@ -365,28 +385,33 @@ private struct FeatureTile: View {
     let color: Color
     let title: String
     let subtitle: String
-    
+    @ScaledMetric(relativeTo: .body) private var iconBoxSize: CGFloat = 34
+
     var body: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
             Image(systemName: icon)
-                .font(.system(size: 16, weight: .semibold))
+                .font(DesignTokens.Typography.callout.weight(.semibold))
                 .foregroundStyle(color)
-                .frame(width: 34, height: 34)
+                .frame(width: min(iconBoxSize, 46), height: min(iconBoxSize, 46))
                 .background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.xs, style: .continuous))
                 .accessibilityHidden(true)
 
-            Text(title)
-                .font(DesignTokens.Typography.subheadline.weight(.semibold))
-                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
+                Text(title)
+                    .font(DesignTokens.Typography.subheadline.weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Text(subtitle)
+                    .font(DesignTokens.Typography.caption)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
-        .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 112, maxHeight: .infinity, alignment: .topLeading)
         .padding(DesignTokens.Spacing.md)
         .calmCard(cornerRadius: DesignTokens.CornerRadius.lg)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(title)
-        .accessibilityHint(subtitle)
+        .accessibilityElement(children: .combine)
     }
 }
 

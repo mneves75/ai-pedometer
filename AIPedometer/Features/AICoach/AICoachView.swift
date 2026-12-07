@@ -37,6 +37,7 @@ struct AICoachView: View {
     @State private var linkConfirmation = AIChatLinkConfirmation()
     @State private var lastAutoScrollTime = Date.distantPast
     @State private var showClearConfirmation = false
+    @ScaledMetric(relativeTo: .title2) private var welcomeIconSize = 28
 
     var body: some View {
         coachContent
@@ -106,21 +107,28 @@ struct AICoachView: View {
     }
 
     private var coachContent: some View {
-        VStack(spacing: DesignTokens.Spacing.none) {
+        Group {
             if case .unavailable(let reason) = aiService.availability {
-                Spacer(minLength: DesignTokens.Spacing.lg)
-                AIUnavailableStateView(reason: reason)
-                    .padding(.horizontal, DesignTokens.Spacing.mdPlus)
-                Spacer(minLength: DesignTokens.Spacing.xl)
+                ScrollView {
+                    VStack {
+                        Spacer(minLength: DesignTokens.Spacing.lg)
+                        AIUnavailableStateView(reason: reason)
+                            .padding(.horizontal, DesignTokens.Spacing.mdPlus)
+                        Spacer(minLength: DesignTokens.Spacing.xl)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
             } else {
                 messagesScrollView
-                AICoachComposerFooter { message in
-                    isPinnedToBottom = true
-                    lastAutoScrollTime = .distantPast
-                    Task {
-                        await coachService.send(message: message)
+                    .safeAreaInset(edge: .bottom) {
+                        AICoachComposerFooter { message in
+                            isPinnedToBottom = true
+                            lastAutoScrollTime = .distantPast
+                            Task {
+                                await coachService.send(message: message)
+                            }
+                        }
                     }
-                }
             }
         }
         .uiTestMarker(A11yID.AICoach.marker)
@@ -141,11 +149,7 @@ struct AICoachView: View {
                     ForEach(coachService.messages) { message in
                         ChatMessageView(message: message)
                             .id(message.id)
-                            .transition(
-                                reduceMotion
-                                    ? .opacity
-                                    : .move(edge: .bottom).combined(with: .opacity)
-                            )
+                            .transition(.opacity)
                     }
 
                     if coachService.isGenerating {
@@ -200,11 +204,14 @@ struct AICoachView: View {
                     Circle()
                         .fill(DesignTokens.Colors.accentSoft)
                         .frame(width: 68, height: 68)
+                        .overlay {
+                            Circle()
+                                .strokeBorder(DesignTokens.Colors.accent.opacity(0.22), lineWidth: 1)
+                        }
                     Image(systemName: "sparkles")
-                        .font(.system(size: 28, weight: .semibold))
+                        .font(.system(size: min(welcomeIconSize, 40), weight: .semibold))
                         .foregroundStyle(DesignTokens.Colors.accent)
                 }
-                .glassCard(cornerRadius: 34)
                 .accessibilityHidden(true)
 
                 Text(L10n.localized("Hi, I'm your AI Coach!", comment: "AI Coach welcome greeting"))
@@ -356,6 +363,7 @@ private struct AICoachComposerFooter: View {
     @Environment(CoachService.self) private var coachService
     @State private var inputText = ""
     @FocusState private var isInputFocused: Bool
+    @ScaledMetric(relativeTo: .title2) private var sendIconSize: CGFloat = 30
     let onSend: (String) -> Void
 
     private var canSend: Bool {
@@ -379,7 +387,7 @@ private struct AICoachComposerFooter: View {
 
                 Button(action: submit) {
                     Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 30))
+                        .font(.system(size: min(sendIconSize, 40)))
                         .foregroundStyle(canSend ? DesignTokens.Colors.accent : DesignTokens.Colors.textTertiary)
                         .frame(width: DesignTokens.IconSize.touchTarget, height: DesignTokens.IconSize.touchTarget)
                 }
@@ -454,7 +462,7 @@ struct ChatMessageView: View {
                 }
 
                 Text(message.timestamp.formatted(date: .omitted, time: .shortened))
-                    .font(DesignTokens.Typography.caption2)
+                    .font(DesignTokens.Typography.caption2.monospacedDigit())
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
             }
 

@@ -137,6 +137,7 @@ struct SettingsView: View {
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
                     Spacer()
                     Text("\(trackingService.currentGoal.formattedSteps) \(activityMode.unitName)")
+                        .font(DesignTokens.Typography.body.monospacedDigit())
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                     Image(systemName: "chevron.right")
                         .font(DesignTokens.Typography.caption)
@@ -371,6 +372,7 @@ struct SettingsView: View {
                     Label(L10n.localized("About", comment: "Settings row that opens About screen"), systemImage: "info.circle")
                     Spacer()
                     Text(appVersion.display)
+                        .font(DesignTokens.Typography.body.monospacedDigit())
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
             }
@@ -392,7 +394,7 @@ struct SettingsView: View {
             NavigationLink {
                 HealthKitDebugView()
             } label: {
-                Label(L10n.localized("Debug do HealthKit", comment: "A title for this view."), systemImage: "heart.text.square")
+                Label(L10n.localized("HealthKit Debug", comment: "Navigation label for HealthKit debug diagnostics view"), systemImage: "heart.text.square")
             }
 
             Toggle(isOn: $demoModeStore.useFakeData) {
@@ -722,9 +724,7 @@ struct GoalEditorSheet: View {
 
     var body: some View {
         NavigationStack {
-            ZStack {
-                AmbientZenithBackground()
-
+            ScrollView {
                 VStack(spacing: DesignTokens.Spacing.xl) {
                     Spacer(minLength: DesignTokens.Spacing.sm)
 
@@ -784,7 +784,9 @@ struct GoalEditorSheet: View {
 
                     Spacer(minLength: DesignTokens.Spacing.sm)
                 }
+                .padding(.vertical, DesignTokens.Spacing.md)
             }
+            .background(AmbientZenithBackground())
             .navigationTitle(L10n.localized("Daily Goal", comment: "Goal editor navigation title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -839,13 +841,9 @@ struct GoalEditorSheet: View {
                     .foregroundStyle(isSelected ? DesignTokens.Colors.onAccent : DesignTokens.Colors.textPrimary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .contentShape(Capsule())
-                    .background(
-                        isSelected ? DesignTokens.Colors.accent : DesignTokens.Colors.surfaceQuaternary,
-                        in: Capsule()
-                    )
-                    .glassCapsuleSurface(interactive: true)
+                    .frame(maxWidth: .infinity, minHeight: DesignTokens.TouchTarget.minimum)
+                    .padding(.horizontal, DesignTokens.Spacing.xs)
+                    .selectableGlassCapsule(isSelected: isSelected)
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(isSelected ? .isSelected : [])

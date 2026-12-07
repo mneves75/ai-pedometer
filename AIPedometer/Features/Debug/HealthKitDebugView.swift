@@ -28,13 +28,18 @@ struct HealthKitDebugView: View {
     private let calendar = Calendar.autoupdatingCurrent
     private let calculator = DailyStepCalculator()
     private let healthStore = HKHealthStore()
+    private static let dayDateStyle = Date.FormatStyle.dateTime.month(.abbreviated).day().year()
 
     var body: some View {
         List {
             summarySection
             dayBreakdownSection
         }
-        .navigationTitle(L10n.localized("Debug do HealthKit", comment: "A title for this view."))
+        .scrollContentBackground(.hidden)
+        .background {
+            AmbientZenithBackground()
+        }
+        .navigationTitle(L10n.localized("HealthKit Debug", comment: "Navigation label for HealthKit debug diagnostics view"))
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
@@ -48,14 +53,14 @@ struct HealthKitDebugView: View {
                     }
                 }
                 .disabled(isLoading)
-                .accessibilityLabel(L10n.localized("Atualizar", comment: "Refresh debug data button"))
+                .accessibilityLabel(L10n.localized("Refresh", comment: "Refresh debug data button"))
             }
         }
         .task {
             await refresh()
         }
         .alert(
-            L10n.localized("Debug do HealthKit", comment: "A title for this view."),
+            L10n.localized("HealthKit Debug", comment: "Navigation label for HealthKit debug diagnostics view"),
             isPresented: Binding(
                 get: { errorMessage != nil },
                 set: { isPresented in
@@ -73,8 +78,8 @@ struct HealthKitDebugView: View {
         Section {
             if days.isEmpty {
                 Text(isLoading
-                     ? L10n.localized("Carregando...", comment: "Loading state")
-                     : L10n.localized("Sem dados ainda.", comment: "No data empty state"))
+                     ? L10n.localized("Loading...", comment: "Loading state")
+                     : L10n.localized("No data yet.", comment: "No data empty state"))
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
             } else {
                 let sumAll = days.reduce(0) { $0 + $1.totalAllSources }
@@ -88,28 +93,28 @@ struct HealthKitDebugView: View {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel(L10n.localized(
-                    "Resumo do HealthKit dos ultimos 7 dias",
+                    "HealthKit summary for the last 7 days",
                     comment: "HealthKit debug summary accessibility label"
                 ))
 
                 Text(L10n.localized(
-                    "O app usa o total agregado do HealthKit (HKStatisticsQuery/Collection) que aplica a logica do proprio iOS para mesclar dados entre dispositivos e respeitar a prioridade de fontes configurada em Saude. Os totais por fonte aqui sao diagnostico: somar fontes pode inflar o total por haver sobreposicao (mesmas caminhadas contadas por multiplos dispositivos).",
+                    "The app uses HealthKit's aggregate total (HKStatisticsQuery/Collection), which applies iOS's built-in merging and Health source priority. Per-source totals below are diagnostic only and may exceed the aggregate when multiple devices record the same walk.",
                     comment: "HealthKit debug explanation"
                 ))
                     .font(DesignTokens.Typography.caption)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
             }
         } header: {
-            Text(L10n.localized("Resumo (7 dias)", comment: "HealthKit debug section header"))
+            Text(L10n.localized("Summary (7 days)", comment: "HealthKit debug section header"))
         }
     }
 
     private var dayBreakdownSection: some View {
         Section {
-            ForEach(days.sorted(by: { $0.date > $1.date })) { day in
+            ForEach(days) { day in
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
                     HStack {
-                        Text(day.date.formatted(date: .abbreviated, time: .omitted))
+                        Text(day.date.formatted(Self.dayDateStyle))
                             .font(DesignTokens.Typography.headline)
                         Spacer()
                         Text(day.totalUsedByApp.formattedSteps)
@@ -151,7 +156,7 @@ struct HealthKitDebugView: View {
                 .padding(.vertical, DesignTokens.Spacing.xs)
             }
         } header: {
-            Text(L10n.localized("Por dia", comment: "HealthKit debug section header by day"))
+            Text(L10n.localized("By day", comment: "HealthKit debug section header by day"))
         }
     }
 
@@ -246,7 +251,7 @@ struct HealthKitDebugView: View {
             )
         }
 
-        return result
+        return result.sorted { $0.date > $1.date }
     }
 }
 #endif

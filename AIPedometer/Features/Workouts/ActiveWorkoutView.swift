@@ -1,9 +1,12 @@
 import SwiftUI
 
 struct ActiveWorkoutView: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(WorkoutSessionController.self) private var workoutController
     @State private var showEndConfirmation = false
     @State private var showDiscardConfirmation = false
+    @ScaledMetric(relativeTo: .largeTitle) private var heroElapsedSize: CGFloat = 56
+    @ScaledMetric(relativeTo: .title) private var heroStepsSize: CGFloat = 36
 
     var body: some View {
         @Bindable var workoutController = workoutController
@@ -65,12 +68,17 @@ struct ActiveWorkoutView: View {
         } message: {
             Text(L10n.localized("This will remove the workout and discard progress.", comment: "Message explaining that discarding removes progress"))
         }
-        .alert(item: $workoutController.lastError) { error in
-            Alert(
-                title: Text(L10n.localized("Workout Error", comment: "Workout error alert title")),
-                message: Text(error.localizedDescription),
-                dismissButton: .default(Text(L10n.localized("OK", comment: "Dismiss alert button")))
-            )
+        .alert(
+            L10n.localized("Workout Error", comment: "Workout error alert title"),
+            isPresented: Binding(
+                get: { workoutController.lastError != nil },
+                set: { if !$0 { workoutController.lastError = nil } }
+            ),
+            presenting: workoutController.lastError
+        ) { _ in
+            Button(L10n.localized("OK", comment: "Dismiss alert button"), role: .cancel) {}
+        } message: { error in
+            Text(error.localizedDescription)
         }
     }
 
@@ -82,11 +90,11 @@ struct ActiveWorkoutView: View {
 
             VStack(spacing: DesignTokens.Spacing.xs) {
                 Text(elapsedText)
-                    .font(.system(size: 56, weight: .bold, design: .rounded))
+                    .font(.system(size: min(heroElapsedSize, 74), weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.65)
+                    .minimumScaleFactor(0.55)
                     .contentTransition(.numericText())
 
                 Text(L10n.localized("Elapsed", comment: "Workout metric title"))
@@ -100,9 +108,11 @@ struct ActiveWorkoutView: View {
 
             VStack(spacing: DesignTokens.Spacing.xxs) {
                 Text(workoutController.metrics?.steps.formattedSteps ?? "0")
-                    .font(.system(size: 36, weight: .bold, design: .rounded))
+                    .font(.system(size: min(heroStepsSize, 48), weight: .bold, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(DesignTokens.Colors.accent)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
                     .contentTransition(.numericText())
 
                 Text(L10n.localized("Steps", comment: "Workout metric title"))
@@ -118,22 +128,34 @@ struct ActiveWorkoutView: View {
         .padding(.vertical, DesignTokens.Spacing.lg)
     }
 
+    @ViewBuilder
     private var metricsStrip: some View {
         let metrics = workoutController.metrics
-        return HStack(spacing: DesignTokens.Spacing.smPlus) {
-            metricTile(
-                title: L10n.localized("Distance", comment: "Workout metric title"),
-                value: metrics?.distance.formattedDistance() ?? 0.formattedDistance(),
-                icon: "map.fill",
-                tint: DesignTokens.Colors.blue
-            )
-            metricTile(
-                title: L10n.localized("Calories", comment: "Workout metric title"),
-                value: "\(metrics?.calories.formattedCalories() ?? "0") \(L10n.localized("kcal", comment: "Calories unit"))",
-                icon: "flame.fill",
-                tint: DesignTokens.Colors.orange
-            )
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(spacing: DesignTokens.Spacing.smPlus) {
+                metricTiles(metrics)
+            }
+        } else {
+            HStack(spacing: DesignTokens.Spacing.smPlus) {
+                metricTiles(metrics)
+            }
         }
+    }
+
+    @ViewBuilder
+    private func metricTiles(_ metrics: WorkoutMetrics?) -> some View {
+        metricTile(
+            title: L10n.localized("Distance", comment: "Workout metric title"),
+            value: metrics?.distance.formattedDistance() ?? 0.formattedDistance(),
+            icon: "map.fill",
+            tint: DesignTokens.Colors.blue
+        )
+        metricTile(
+            title: L10n.localized("Calories", comment: "Workout metric title"),
+            value: "\(metrics?.calories.formattedCalories() ?? "0") \(L10n.localized("kcal", comment: "Calories unit"))",
+            icon: "flame.fill",
+            tint: DesignTokens.Colors.orange
+        )
     }
 
     private func metricTile(title: String, value: String, icon: String, tint: Color) -> some View {
@@ -149,7 +171,7 @@ struct ActiveWorkoutView: View {
                 Text(value)
                     .font(DesignTokens.Typography.title3.bold().monospacedDigit())
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    .lineLimit(1)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                     .minimumScaleFactor(0.8)
                     .contentTransition(.numericText())
 
@@ -158,7 +180,7 @@ struct ActiveWorkoutView: View {
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(DesignTokens.Spacing.md)
         .calmCard()
         .accessibleStatistic(title: title, value: value)

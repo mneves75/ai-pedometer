@@ -15,7 +15,7 @@ struct WorkoutLiveActivityWidget: Widget {
                 DynamicIslandExpandedRegion(.leading) {
                     Label(context.attributes.workoutDisplayName, systemImage: "figure.run")
                         .font(DesignTokens.Typography.caption2.weight(.semibold))
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .foregroundStyle(DesignTokens.Colors.inverseText.opacity(0.78))
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
                 }
@@ -68,7 +68,7 @@ struct LockScreenWorkoutView: View {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
                 Text(workoutType.uppercased())
                     .font(DesignTokens.Typography.caption.weight(.bold))
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .foregroundStyle(DesignTokens.Colors.inverseText.opacity(0.78))
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
 
@@ -94,8 +94,6 @@ struct LockScreenWorkoutView: View {
             }
         }
         .padding(DesignTokens.Spacing.lg)
-        .background(.ultraThinMaterial)
-        .clipShape(RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.xl, style: .continuous))
     }
 }
 
@@ -136,7 +134,7 @@ struct LiveStatView: View {
                     .minimumScaleFactor(0.75)
                 Text(label)
                     .font(DesignTokens.Typography.caption2.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .foregroundStyle(DesignTokens.Colors.inverseText.opacity(0.78))
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
             }

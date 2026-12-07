@@ -118,6 +118,7 @@ struct TrainingPlansView: View {
 }
 
 struct PlanRowView: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let plan: TrainingPlanRecord
     let unitName: String
 
@@ -135,42 +136,55 @@ struct PlanRowView: View {
             Text(plan.planDescription)
                 .font(DesignTokens.Typography.subheadline)
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
-                .lineLimit(2)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
 
-            HStack(spacing: DesignTokens.Spacing.md) {
-                Label(
-                    Localization.format(
-                        "Week %lld",
-                        comment: "Training plan current week label",
-                        Int64(plan.currentWeek)
-                    ),
-                    systemImage: "calendar"
-                )
-
-                if let target = plan.currentWeekTarget {
-                    Label(
-                        Localization.format(
-                            "%@ %@ per day",
-                            comment: "Training plan daily target label with unit",
-                            target.dailyStepTarget.formattedSteps,
-                            unitName
-                        ),
-                        systemImage: "figure.walk"
-                    )
+            Group {
+                if dynamicTypeSize.isAccessibilitySize {
+                    VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+                        planMetaItems
+                    }
+                } else {
+                    HStack(spacing: DesignTokens.Spacing.md) {
+                        planMetaItems
+                    }
                 }
             }
-            .font(DesignTokens.Typography.caption)
+            .font(DesignTokens.Typography.caption.monospacedDigit())
             .foregroundStyle(DesignTokens.Colors.textSecondary)
         }
         .padding(.vertical, DesignTokens.Spacing.xs)
     }
 
+    @ViewBuilder
+    private var planMetaItems: some View {
+        Label(
+            Localization.format(
+                "Week %lld",
+                comment: "Training plan current week label",
+                Int64(plan.currentWeek)
+            ),
+            systemImage: "calendar"
+        )
+
+        if let target = plan.currentWeekTarget {
+            Label(
+                Localization.format(
+                    "%@ %@ per day",
+                    comment: "Training plan daily target label with unit",
+                    target.dailyStepTarget.formattedSteps,
+                    unitName
+                ),
+                systemImage: "figure.walk"
+            )
+        }
+    }
+
     private var statusBadge: some View {
-                Text(plan.planStatus.localizedName)
-                    .font(DesignTokens.Typography.caption.weight(.medium))
-                    .padding(.horizontal, DesignTokens.Spacing.sm)
-                    .padding(.vertical, DesignTokens.Spacing.xxs)
-                    .background(statusColor.opacity(0.2), in: Capsule())
+        Text(plan.planStatus.localizedName)
+            .font(DesignTokens.Typography.caption.weight(.medium))
+            .padding(.horizontal, DesignTokens.Spacing.sm)
+            .padding(.vertical, DesignTokens.Spacing.xxs)
+            .background(statusColor.opacity(0.2), in: Capsule())
             .foregroundStyle(statusColor)
     }
 
@@ -191,6 +205,8 @@ struct PlanDetailView: View {
     let plan: TrainingPlanRecord
     let unitName: String
 
+    private static let startDateStyle = Date.FormatStyle.dateTime.month(.abbreviated).day().year()
+
     var body: some View {
         List {
             Section {
@@ -198,7 +214,7 @@ struct PlanDetailView: View {
                     Text(plan.planDescription)
                         .font(DesignTokens.Typography.subheadline)
 
-                ProgressView(value: plan.progressPercentage)
+                    ProgressView(value: plan.progressPercentage)
                         .tint(DesignTokens.Colors.accent)
 
                     HStack {
@@ -206,7 +222,7 @@ struct PlanDetailView: View {
                             Localization.format(
                                 "Started: %@",
                                 comment: "Training plan start date label",
-                                plan.startDate.formatted(date: .abbreviated, time: .omitted)
+                                plan.startDate.formatted(Self.startDateStyle)
                             )
                         )
                         Spacer()
@@ -219,7 +235,7 @@ struct PlanDetailView: View {
                             )
                         )
                     }
-                    .font(DesignTokens.Typography.caption)
+                    .font(DesignTokens.Typography.caption.monospacedDigit())
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
             }
@@ -270,57 +286,73 @@ struct PlanDetailView: View {
 }
 
 struct WeeklyTargetRow: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let week: Int
     let target: WeeklyTarget
     let isCurrent: Bool
     let unitName: String
 
     var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
-                HStack {
-                    Text(
-                        Localization.format(
-                            "Week %lld",
-                            comment: "Weekly target row week label",
-                            Int64(week)
-                        )
-                    )
-                        .font(DesignTokens.Typography.subheadline.weight(.medium))
-
-                    if isCurrent {
-                        Text(L10n.localized("CURRENT", comment: "Current week badge"))
-                            .font(DesignTokens.Typography.caption2.weight(.bold))
-                            .padding(.horizontal, DesignTokens.Spacing.xs)
-                            .padding(.vertical, DesignTokens.Spacing.xxs)
-                            .background(DesignTokens.Colors.accentMuted, in: Capsule())
-                            .foregroundStyle(DesignTokens.Colors.accent)
-                    }
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+                    weekTitleSection
+                    targetDailyStepsSection
                 }
-
-                Text(target.focusTip)
-                    .font(DesignTokens.Typography.caption)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-            }
-
-            Spacer()
-
-            VStack(alignment: .trailing) {
-                Text(target.dailyStepTarget.formattedSteps)
-                    .font(DesignTokens.Typography.headline.monospacedDigit())
-                Text(
-                    Localization.format(
-                        "%@ per day",
-                        comment: "Weekly target unit per day label",
-                        unitName
-                    )
-                )
-                    .font(DesignTokens.Typography.caption2)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+            } else {
+                HStack {
+                    weekTitleSection
+                    Spacer()
+                    targetDailyStepsSection
+                }
             }
         }
         .padding(.vertical, DesignTokens.Spacing.xs)
         .listRowBackground(isCurrent ? DesignTokens.Colors.accentSoft : nil)
+    }
+
+    private var weekTitleSection: some View {
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
+            HStack {
+                Text(
+                    Localization.format(
+                        "Week %lld",
+                        comment: "Weekly target row week label",
+                        Int64(week)
+                    )
+                )
+                .font(DesignTokens.Typography.subheadline.weight(.medium).monospacedDigit())
+
+                if isCurrent {
+                    Text(L10n.localized("CURRENT", comment: "Current week badge"))
+                        .font(DesignTokens.Typography.caption2.weight(.bold))
+                        .padding(.horizontal, DesignTokens.Spacing.xs)
+                        .padding(.vertical, DesignTokens.Spacing.xxs)
+                        .background(DesignTokens.Colors.accentMuted, in: Capsule())
+                        .foregroundStyle(DesignTokens.Colors.accent)
+                }
+            }
+
+            Text(target.focusTip)
+                .font(DesignTokens.Typography.caption)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+        }
+    }
+
+    private var targetDailyStepsSection: some View {
+        VStack(alignment: dynamicTypeSize.isAccessibilitySize ? .leading : .trailing) {
+            Text(target.dailyStepTarget.formattedSteps)
+                .font(DesignTokens.Typography.headline.monospacedDigit())
+            Text(
+                Localization.format(
+                    "%@ per day",
+                    comment: "Weekly target unit per day label",
+                    unitName
+                )
+            )
+            .font(DesignTokens.Typography.caption2)
+            .foregroundStyle(DesignTokens.Colors.textSecondary)
+        }
     }
 }
 
@@ -383,7 +415,16 @@ struct CreatePlanSheet: View {
                     Text(L10n.localized("Availability", comment: "Training plan availability section header"))
                 }
 
-                if let error {
+                if isGenerating {
+                    Section {
+                        HStack(spacing: DesignTokens.Spacing.sm) {
+                            ProgressView()
+                            Text(L10n.localized("Creating your personalized plan...", comment: "Training plan creation loading text"))
+                                .font(DesignTokens.Typography.subheadline)
+                                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        }
+                    }
+                } else if let error {
                     Section {
                         Text(error.localizedDescription)
                             .foregroundStyle(DesignTokens.Colors.red)
@@ -396,43 +437,25 @@ struct CreatePlanSheet: View {
                 }
             }
             .disabled(isGenerating)
-            .accessibilityHidden(isGenerating)
             .navigationTitle(L10n.localized("Create Plan", comment: "Create plan navigation title"))
             .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(L10n.localized("Cancel", comment: "Cancel button")) { dismiss() }
-                            .disabled(isGenerating)
-                    }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(L10n.localized("Cancel", comment: "Cancel button")) { dismiss() }
+                        .disabled(isGenerating)
+                }
 
-                    ToolbarItem(placement: .confirmationAction) {
-                    Button(L10n.localized("Create", comment: "Create button")) {
-                        Task { await createPlan() }
+                ToolbarItem(placement: .confirmationAction) {
+                    if isGenerating {
+                        ProgressView()
+                    } else {
+                        Button(L10n.localized("Create", comment: "Create button")) {
+                            Task { await createPlan() }
+                        }
                     }
-                    .disabled(isGenerating)
                 }
             }
             .interactiveDismissDisabled(isGenerating)
-            .overlay {
-                if isGenerating {
-                    ZStack {
-                        DesignTokens.Colors.overlayDim
-                            .ignoresSafeArea()
-
-                        VStack(spacing: DesignTokens.Spacing.md) {
-                            ProgressView()
-                                .controlSize(.large)
-                            Text(L10n.localized("Creating your personalized plan...", comment: "Training plan creation loading text"))
-                                .font(DesignTokens.Typography.subheadline)
-                        }
-                        .padding(DesignTokens.Spacing.lg)
-                        .glassCard(cornerRadius: DesignTokens.CornerRadius.xl, interactive: false)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityLabel(L10n.localized("Creating your personalized plan...", comment: "Training plan creation loading text"))
-                    }
-                    .accessibilityAddTraits(.isModal)
-                }
-            }
         }
     }
 

@@ -82,6 +82,9 @@ enum A11yID {
     }
 
     enum Onboarding {
+        static let nextButton = "onboarding_next_button"
+        static let skipButton = "onboarding_skip_button"
+        static let getStartedButton = "onboarding_get_started_button"
         static let goalSlider = "onboarding_goal_slider"
         static let goalNote = "onboarding_goal_note"
         static func goalPreset(_ steps: Int) -> String { "onboarding_goal_preset_\(steps)" }

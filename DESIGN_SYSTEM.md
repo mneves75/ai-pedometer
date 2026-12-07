@@ -114,15 +114,18 @@ a deliberate design pass.
   - iOS 26+: .glassEffect(.regular) or .glassEffect(.regular.interactive())
   - iOS < 26 and UI tests: .ultraThinMaterial background
 - glassCapsuleSurface(interactive, tinted):
-  - iOS 26+: .glassEffect(.regular[.tint(...)][.interactive()], in: .capsule) for interactive pills, streak badge, and floating composer/controls.
+  - iOS 26+: .glassEffect(.regular[.tint(...)][.interactive()], in: .capsule) for interactive pills and floating controls.
+- selectableGlassCapsule(isSelected):
+  - Solid `accent` capsule (`onAccent` label) when selected and interactive `glassCapsuleSurface` when unselected, avoiding double-layered surfaces.
 - glassButton():
-  - iOS 26+: .glassProminent with `onAccent` foreground
-  - iOS < 26 and UI tests: .borderedProminent
+  - iOS 26+: .glassProminent with `.tint(accent)` and `onAccent` foreground
+  - iOS < 26 and UI tests: .borderedProminent with `.tint(accent)`
 - glassSecondaryButton():
-  - iOS 26+: .glass
-  - iOS < 26 and UI tests: .bordered
+  - iOS 26+: .glass with `.tint(textPrimary)`
+  - iOS < 26 and UI tests: .bordered with `.tint(textPrimary)`
 - glassContainer(spacing): wraps grouped Liquid Glass controls in GlassEffectContainer on iOS 26+
 - TabBar: native iOS 26 floating Liquid Glass tab bar with `.tabBarMinimizeBehavior(.onScrollDown)` outside UI tests.
+- Widgets & Charts: History charts use native Swift Charts (`Chart`/`BarMark`/`RuleMark`) for VoiceOver Audio Graph and Dynamic Type alignment; widgets adopt `widgetRenderingMode` + `.widgetAccentable()`.
 
 ## Iconography
 - SF Symbols only. Weight and size vary by context but remain within SF Symbols set.

@@ -1,3 +1,4 @@
+import Charts
 import SwiftUI
 
 struct HistoryView: View {
@@ -157,16 +158,61 @@ struct HistoryView: View {
     }
 
     private var loadingState: some View {
-        VStack(spacing: DesignTokens.Spacing.md) {
-            Spacer()
-            ProgressView()
-                .controlSize(.large)
-            Text(L10n.localized("Loading history...", comment: "Loading indicator text"))
-                .font(DesignTokens.Typography.subheadline)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-            Spacer()
+        ScrollView {
+            VStack(spacing: DesignTokens.Spacing.lg) {
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.lg) {
+                    VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
+                        Text(L10n.localized("Daily Average", comment: "History chart headline for 7-day daily average"))
+                            .font(DesignTokens.Typography.footnote.weight(.medium))
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+
+                        Text(8420.formattedSteps)
+                            .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                            .monospacedDigit()
+                            .redacted(reason: .placeholder)
+                    }
+
+                    RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.md, style: .continuous)
+                        .fill(DesignTokens.Colors.textQuaternary.opacity(0.35))
+                        .frame(height: DesignTokens.Sizing.chartHeight)
+                }
+                .padding(DesignTokens.Spacing.mdPlus)
+                .calmCard()
+
+                VStack(spacing: DesignTokens.Spacing.none) {
+                    ForEach(0..<5, id: \.self) { index in
+                        HStack(spacing: DesignTokens.Spacing.md) {
+                            Circle()
+                                .fill(DesignTokens.Colors.textQuaternary.opacity(0.45))
+                                .frame(width: 18, height: 18)
+
+                            RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.xs, style: .continuous)
+                                .fill(DesignTokens.Colors.textQuaternary.opacity(0.4))
+                                .frame(width: 110, height: 16)
+
+                            Spacer()
+
+                            RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.xs, style: .continuous)
+                                .fill(DesignTokens.Colors.textQuaternary.opacity(0.4))
+                                .frame(width: 72, height: 16)
+                        }
+                        .padding(.horizontal, DesignTokens.Spacing.mdPlus)
+                        .padding(.vertical, DesignTokens.Spacing.md)
+
+                        if index < 4 {
+                            Divider()
+                                .padding(.leading, DesignTokens.Spacing.mdPlus)
+                        }
+                    }
+                }
+                .calmCard()
+            }
+            .padding(.horizontal, DesignTokens.Spacing.mdPlus)
+            .padding(.top, DesignTokens.Spacing.sm)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .tabBarAwareScrollContentBottomInset()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L10n.localized("Loading history...", comment: "Loading indicator text"))
     }
 
     private func errorState(message: String) -> some View {
@@ -387,53 +433,81 @@ struct HistoryView: View {
         let summaries = trackingService.weeklySummaries
         let goalReference = summaries.last?.goal ?? trackingService.currentGoal
         let maxSteps = max(summaries.maxStepsValue, goalReference, 1)
-        let goalRatio = min(CGFloat(goalReference) / CGFloat(maxSteps), 1.0)
 
-        return ZStack(alignment: .bottom) {
-            if goalReference > 0 {
-                GeometryReader { proxy in
-                    let barAreaHeight = DesignTokens.Sizing.chartBarMaxHeight
-                    let yOffset = max(0, barAreaHeight * (1 - goalRatio))
-                    Path { path in
-                        path.move(to: CGPoint(x: 0, y: yOffset))
-                        path.addLine(to: CGPoint(x: proxy.size.width, y: yOffset))
-                    }
-                    .stroke(
-                        DesignTokens.Colors.borderMuted,
-                        style: StrokeStyle(lineWidth: 1, dash: [4, 4])
-                    )
-                }
-                .frame(height: DesignTokens.Sizing.chartBarMaxHeight)
-                .padding(.bottom, 22)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+        return Chart {
+            ForEach(summaries) { summary in
+                let isSelected = selectedSummaryID == summary.date
+                let hasSelection = selectedSummaryID != nil
+                BarMark(
+                    x: .value(L10n.localized("Date", comment: "Chart axis label"), summary.date, unit: .day),
+                    y: .value(activityMode.unitName, animateChart ? summary.steps : 0),
+                    width: .ratio(0.52)
+                )
+                .foregroundStyle(
+                    summary.goalMet
+                        ? AnyShapeStyle(LinearGradient(
+                            colors: [DesignTokens.Colors.accent, DesignTokens.Colors.mint],
+                            startPoint: .bottom,
+                            endPoint: .top
+                        ))
+                        : AnyShapeStyle(LinearGradient(
+                            colors: [DesignTokens.Colors.accentSoft, DesignTokens.Colors.accentMuted],
+                            startPoint: .bottom,
+                            endPoint: .top
+                        ))
+                )
+                .opacity(!hasSelection || isSelected ? 1.0 : 0.45)
+                .cornerRadius(DesignTokens.CornerRadius.xs)
+                .accessibilityLabel(summary.dayName)
+                .accessibilityValue(
+                    "\(summary.steps.formattedSteps) \(activityMode.unitName), \(summary.goalMet ? L10n.localized("goal met") : L10n.localized("goal not met"))"
+                )
             }
 
-            HStack(alignment: .bottom, spacing: DesignTokens.Spacing.sm) {
-                ForEach(summaries.enumerated(), id: \.element.id) { index, summary in
-                    BarChartColumn(
-                        summary: summary,
-                        maxSteps: maxSteps,
-                        activityMode: activityMode,
-                        isSelected: selectedSummaryID == summary.date,
-                        animate: animateChart,
-                        delay: Double(index) * 0.04
-                    ) {
-                        HapticService.shared.selection()
-                        withAnimation(reduceMotion ? nil : DesignTokens.Animation.snappy) {
-                            selectedSummaryID = selectedSummaryID == summary.date ? nil : summary.date
-                        }
-                    }
-                }
+            if goalReference > 0 {
+                RuleMark(y: .value(L10n.localized("Goal", comment: "Chart goal line label"), goalReference))
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                    .foregroundStyle(DesignTokens.Colors.borderMuted)
+                    .accessibilityHidden(true)
             }
         }
-        .frame(minHeight: DesignTokens.Sizing.chartHeight)
+        .chartYScale(domain: 0...maxSteps)
+        .chartYAxis(.hidden)
+        .chartXAxis {
+            AxisMarks(values: .stride(by: .day)) { _ in
+                AxisValueLabel(format: .dateTime.weekday(.abbreviated), centered: true)
+                    .font(DesignTokens.Typography.caption2)
+            }
+        }
+        .chartOverlay { proxy in
+            GeometryReader { geometry in
+                Rectangle()
+                    .fill(.clear)
+                    .contentShape(Rectangle())
+                    .onTapGesture { location in
+                        guard let plotFrame = proxy.plotFrame else { return }
+                        let origin = geometry[plotFrame].origin
+                        let plotX = location.x - origin.x
+                        if let tappedDate: Date = proxy.value(atX: plotX),
+                           let nearest = summaries.min(by: {
+                               abs($0.date.timeIntervalSince(tappedDate)) < abs($1.date.timeIntervalSince(tappedDate))
+                           }) {
+                            HapticService.shared.selection()
+                            withAnimation(reduceMotion ? nil : DesignTokens.Animation.snappy) {
+                                selectedSummaryID = selectedSummaryID == nearest.date ? nil : nearest.date
+                            }
+                        }
+                    }
+            }
+        }
+        .frame(height: DesignTokens.Sizing.chartHeight)
+        .motionAwareAnimation(DesignTokens.Animation.smooth, value: animateChart)
     }
 
     private var dailyBreakdownCard: some View {
         let sorted = trackingService.weeklySummaries.sortedByDateDescending
         return VStack(spacing: DesignTokens.Spacing.none) {
-            ForEach(sorted.enumerated(), id: \.element.id) { index, summary in
+            ForEach(Array(sorted.enumerated()), id: \.element.id) { index, summary in
                 HistoryRow(summary: summary, activityMode: activityMode)
                 if index < sorted.count - 1 {
                     Divider()
@@ -445,107 +519,56 @@ struct HistoryView: View {
     }
 }
 
-struct BarChartColumn: View {
-    let summary: DailyStepSummary
-    let maxSteps: Int
-    let activityMode: ActivityTrackingMode
-    var isSelected: Bool = false
-    let animate: Bool
-    let delay: Double
-    var onSelect: (() -> Void)? = nil
-
-    private var heightRatio: CGFloat {
-        CGFloat(summary.steps) / CGFloat(max(maxSteps, 1))
-    }
-
-    private var barFill: LinearGradient {
-        if summary.goalMet {
-            LinearGradient(
-                colors: [DesignTokens.Colors.accent, DesignTokens.Colors.mint],
-                startPoint: .bottom,
-                endPoint: .top
-            )
-        } else {
-            LinearGradient(
-                colors: [DesignTokens.Colors.accentSoft, DesignTokens.Colors.accentMuted],
-                startPoint: .bottom,
-                endPoint: .top
-            )
-        }
-    }
-
-    var body: some View {
-        let minBarHeight: CGFloat = summary.steps > 0 ? 6 : 3
-        let barHeight = animate
-            ? max(DesignTokens.Sizing.chartBarMaxHeight * heightRatio, minBarHeight)
-            : minBarHeight
-
-        Button {
-            onSelect?()
-        } label: {
-            VStack(spacing: DesignTokens.Spacing.xsPlus) {
-                Spacer(minLength: 0)
-
-                Capsule()
-                    .fill(barFill)
-                    .frame(maxWidth: 26)
-                    .frame(height: barHeight)
-                    .opacity(isSelected ? 1 : 0.92)
-                    .overlay {
-                        if isSelected {
-                            Capsule()
-                                .strokeBorder(DesignTokens.Colors.textPrimary.opacity(0.45), lineWidth: 1.5)
-                        }
-                    }
-                    .motionAwareAnimation(
-                        DesignTokens.Animation.springy.delay(delay),
-                        value: animate
-                    )
-
-                Text(summary.dayName)
-                    .font(DesignTokens.Typography.caption2.weight(isSelected ? .bold : .medium))
-                    .foregroundStyle(isSelected ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
-            }
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
-        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
-        .accessibilityLabel("\(summary.dayName): \(summary.steps.formattedSteps) \(activityMode.unitName), \(summary.goalMet ? L10n.localized("goal met") : L10n.localized("goal not met"))")
-    }
-}
-
 struct HistoryRow: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let summary: DailyStepSummary
     let activityMode: ActivityTrackingMode
 
     var body: some View {
-        HStack(spacing: DesignTokens.Spacing.md) {
-            GoalStatusIndicator(met: summary.goalMet)
-
-            Text(summary.dateString)
-                .font(DesignTokens.Typography.body.weight(.medium))
-                .foregroundStyle(DesignTokens.Colors.textPrimary)
-
-            Spacer()
-
-            HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.xxs) {
-                Text(summary.steps.formattedSteps)
-                    .font(DesignTokens.Typography.headline.monospacedDigit())
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    .contentTransition(.numericText())
-                Text(activityMode.unitName)
-                    .font(DesignTokens.Typography.caption)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
+                    HStack(spacing: DesignTokens.Spacing.sm) {
+                        GoalStatusIndicator(met: summary.goalMet)
+                        dateText
+                    }
+                    stepCountRow
+                        .padding(.leading, DesignTokens.Spacing.lg)
+                }
+            } else {
+                HStack(spacing: DesignTokens.Spacing.md) {
+                    GoalStatusIndicator(met: summary.goalMet)
+                    dateText
+                    Spacer()
+                    stepCountRow
+                }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, DesignTokens.Spacing.mdPlus)
         .padding(.vertical, DesignTokens.Spacing.md)
         .accessibleCard(
             label: "\(summary.dateString), \(summary.steps.formattedSteps) \(activityMode.unitName)",
             hint: summary.goalMet ? L10n.localized("Goal achieved") : L10n.localized("Goal not achieved")
         )
+    }
+
+    private var dateText: some View {
+        Text(summary.dateString)
+            .font(DesignTokens.Typography.body.weight(.medium))
+            .foregroundStyle(DesignTokens.Colors.textPrimary)
+    }
+
+    private var stepCountRow: some View {
+        HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.xxs) {
+            Text(summary.steps.formattedSteps)
+                .font(DesignTokens.Typography.headline.monospacedDigit())
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .contentTransition(.numericText())
+            Text(activityMode.unitName)
+                .font(DesignTokens.Typography.caption)
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+        }
     }
 }
 
@@ -559,34 +582,6 @@ struct GoalStatusIndicator: View {
             .font(DesignTokens.Typography.callout.weight(.semibold))
             .foregroundStyle(met ? DesignTokens.Colors.success : DesignTokens.Colors.borderMuted)
             .accessibilityHidden(true)
-    }
-}
-
-/// Retained for previews and callers that render the explicit capsule status badge, with the
-/// decorative icon hidden from VoiceOver so it never reads as "Close"/"Fechar".
-struct GoalStatusBadge: View {
-    let met: Bool
-
-    var body: some View {
-        HStack(spacing: DesignTokens.Spacing.xxs) {
-            Image(systemName: met ? "checkmark.circle.fill" : "circle")
-                .accessibilityHidden(true)
-            Text(
-                met
-                    ? L10n.localized("Goal Met", comment: "Badge label for when daily goal was met")
-                    : L10n.localized("Goal Not Met", comment: "Badge label for when daily goal was not met")
-            )
-        }
-        .font(DesignTokens.Typography.caption.weight(.semibold))
-        .padding(.horizontal, DesignTokens.Spacing.sm)
-        .padding(.vertical, DesignTokens.Spacing.xxs)
-        .background(
-            met
-                ? DesignTokens.Colors.success.opacity(0.15)
-                : DesignTokens.Colors.surfaceQuaternary,
-            in: Capsule()
-        )
-        .foregroundStyle(met ? DesignTokens.Colors.success : DesignTokens.Colors.textSecondary)
     }
 }
 

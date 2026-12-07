@@ -65,6 +65,7 @@ struct DashboardView: View {
     // (automatically suppressed under Reduce Motion).
     @State private var secretTapCount = 0
     @State private var celebrateSecret = false
+    @State private var secretTapTask: Task<Void, Never>?
     private static let secretTapThreshold = 7
 
     private let progressRingSize: CGFloat = DesignTokens.Sizing.progressRing
@@ -106,8 +107,10 @@ struct DashboardView: View {
         withAnimation(reduceMotion ? nil : DesignTokens.Animation.smooth) {
             celebrateSecret = true
         }
-        Task {
+        secretTapTask?.cancel()
+        secretTapTask = Task {
             try? await Task.sleep(for: .seconds(2.4))
+            guard !Task.isCancelled else { return }
             withAnimation(reduceMotion ? nil : DesignTokens.Animation.smooth) {
                 celebrateSecret = false
             }
@@ -177,13 +180,13 @@ struct DashboardView: View {
         NavigationLink {
             SettingsView()
         } label: {
-            Image(systemName: "person.circle.fill")
+            Image(systemName: "gearshape")
                 .symbolRenderingMode(.hierarchical)
         }
         .accessibilityIdentifier("profile_button")
         .accessibleButton(
-            label: L10n.localized("Profile", comment: "Accessibility label for profile button"),
-            hint: L10n.localized("Opens your profile settings", comment: "Accessibility hint for profile button")
+            label: L10n.localized("Settings", comment: "Settings navigation title"),
+            hint: L10n.localized("Opens Settings", comment: "Accessibility hint for settings button")
         )
     }
 
@@ -284,7 +287,7 @@ struct DashboardView: View {
                 .font(.system(size: progressValueFontSize, weight: .bold, design: .rounded))
                 .monospacedDigit()
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .minimumScaleFactor(0.65)
                 .accessibilityIdentifier(A11yID.Dashboard.progressValue)
                 .contentTransition(.numericText())
 
@@ -298,7 +301,10 @@ struct DashboardView: View {
             )
             .font(DesignTokens.Typography.subheadline)
             .foregroundStyle(DesignTokens.Colors.textSecondary)
-            .fixedSize(horizontal: false, vertical: true)
+            .lineLimit(2)
+            .minimumScaleFactor(0.75)
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, DesignTokens.Spacing.md)
             .padding(.vertical, 2)
             .accessibilityIdentifier(A11yID.Dashboard.progressGoal)
 
@@ -338,7 +344,11 @@ struct DashboardView: View {
         }
         .padding(.horizontal, DesignTokens.Spacing.md)
         .padding(.vertical, DesignTokens.Spacing.sm)
-        .glassCapsuleSurface(interactive: false)
+        .background(DesignTokens.Colors.surfaceElevated, in: Capsule())
+        .overlay {
+            Capsule()
+                .strokeBorder(DesignTokens.Colors.borderMuted.opacity(0.45), lineWidth: 0.75)
+        }
         .accessibleStatistic(title: title, value: value)
         .accessibilityIdentifier(A11yID.Dashboard.streakStatCard)
     }
@@ -581,7 +591,7 @@ struct StatCard: View {
                     .accessibilityIdentifier(A11yID.Dashboard.statCardTitle(accessibilityIdentifier))
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(DesignTokens.Spacing.md)
         .calmCard()
         .accessibleStatistic(title: title, value: value, accessibilityValue: accessibilityValue)

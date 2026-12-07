@@ -1,5 +1,9 @@
 import SwiftUI
 
+private var shouldUseMaterialFallbackForUITesting: Bool {
+    LaunchConfiguration.isUITesting() && !LaunchConfiguration.shouldUseProductionGlass()
+}
+
 struct GlassCardModifier: ViewModifier {
     let cornerRadius: CGFloat
     let interactive: Bool
@@ -11,7 +15,7 @@ struct GlassCardModifier: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if LaunchConfiguration.isUITesting() && !LaunchConfiguration.shouldUseProductionGlass() {
+        if shouldUseMaterialFallbackForUITesting {
             content
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         } else if #available(iOS 26, *) {
@@ -55,17 +59,20 @@ struct CalmSurfaceCardModifier: ViewModifier {
 struct GlassButtonModifier: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
-        if LaunchConfiguration.isUITesting() && !LaunchConfiguration.shouldUseProductionGlass() {
+        if shouldUseMaterialFallbackForUITesting {
             content
                 .buttonStyle(.borderedProminent)
+                .tint(DesignTokens.Colors.accent)
                 .foregroundStyle(DesignTokens.Colors.onAccent)
         } else if #available(iOS 26, *) {
             content
                 .buttonStyle(.glassProminent)
+                .tint(DesignTokens.Colors.accent)
                 .foregroundStyle(DesignTokens.Colors.onAccent)
         } else {
             content
                 .buttonStyle(.borderedProminent)
+                .tint(DesignTokens.Colors.accent)
                 .foregroundStyle(DesignTokens.Colors.onAccent)
         }
     }
@@ -74,13 +81,14 @@ struct GlassButtonModifier: ViewModifier {
 struct GlassSecondaryButtonModifier: ViewModifier {
     @ViewBuilder
     func body(content: Content) -> some View {
-        if LaunchConfiguration.isUITesting() && !LaunchConfiguration.shouldUseProductionGlass() {
+        if shouldUseMaterialFallbackForUITesting {
             content
                 .buttonStyle(.bordered)
                 .tint(DesignTokens.Colors.textPrimary)
         } else if #available(iOS 26, *) {
             content
                 .buttonStyle(.glass)
+                .tint(DesignTokens.Colors.textPrimary)
         } else {
             content
                 .buttonStyle(.bordered)
@@ -136,7 +144,7 @@ extension View {
 
     @ViewBuilder
     func glassCapsuleSurface(interactive: Bool = true, tinted: Bool = false) -> some View {
-        if LaunchConfiguration.isUITesting() && !LaunchConfiguration.shouldUseProductionGlass() {
+        if shouldUseMaterialFallbackForUITesting {
             self.background(
                 tinted ? AnyShapeStyle(DesignTokens.Colors.accentSoft) : AnyShapeStyle(.ultraThinMaterial),
                 in: Capsule()
@@ -160,8 +168,21 @@ extension View {
     }
 
     @ViewBuilder
+    func selectableGlassCapsule(isSelected: Bool) -> some View {
+        if isSelected {
+            self
+                .background(DesignTokens.Colors.accent, in: Capsule())
+                .contentShape(Capsule())
+        } else {
+            self
+                .contentShape(Capsule())
+                .glassCapsuleSurface(interactive: true)
+        }
+    }
+
+    @ViewBuilder
     func glassContainer(spacing: CGFloat = DesignTokens.Spacing.md) -> some View {
-        if LaunchConfiguration.isUITesting() && !LaunchConfiguration.shouldUseProductionGlass() {
+        if shouldUseMaterialFallbackForUITesting {
             self
         } else if #available(iOS 26, *) {
             GlassEffectContainer(spacing: spacing) {

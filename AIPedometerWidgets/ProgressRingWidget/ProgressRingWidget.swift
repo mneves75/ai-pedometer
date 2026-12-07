@@ -81,7 +81,7 @@ struct ProgressRingContent: View {
                     data.goalSteps.formattedSteps
                 )
             )
-                .font(DesignTokens.Typography.caption2)
+                .font(DesignTokens.Typography.caption2.monospacedDigit())
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
@@ -96,9 +96,29 @@ struct ProgressRingContent: View {
 struct ProgressRingPlaceholder: View {
     var body: some View {
         VStack(spacing: DesignTokens.Spacing.smPlus) {
-            Circle()
-                .stroke(DesignTokens.Colors.textQuaternary, lineWidth: 10)
-                .frame(width: 80, height: 80)
+            ZStack {
+                Circle()
+                    .stroke(DesignTokens.Colors.textQuaternary, lineWidth: 10)
+
+                Circle()
+                    .trim(from: 0, to: 0.65)
+                    .stroke(
+                        AngularGradient(colors: [DesignTokens.Colors.mint, DesignTokens.Colors.cyan], center: .center),
+                        style: StrokeStyle(lineWidth: 10, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(-90))
+
+                VStack(spacing: DesignTokens.Spacing.xxs) {
+                    Text(6500.formattedSteps)
+                        .font(DesignTokens.Typography.headline.monospacedDigit())
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Text(L10n.localized("steps", comment: "Widget unit placeholder"))
+                        .font(DesignTokens.Typography.caption2)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        .lineLimit(1)
+                }
+            }
 
             Text(
                 Localization.format(
@@ -107,7 +127,7 @@ struct ProgressRingPlaceholder: View {
                     10_000.formattedSteps
                 )
             )
-                .font(DesignTokens.Typography.caption2)
+                .font(DesignTokens.Typography.caption2.monospacedDigit())
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)

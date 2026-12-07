@@ -20,6 +20,8 @@ struct OnboardingView: View {
     @State private var isRequestingPermissions = false
     @State private var showGoalSaveError = false
     @ScaledMetric(relativeTo: .largeTitle) private var goalValueFontSize = DesignTokens.FontSize.lg
+    @ScaledMetric(relativeTo: .largeTitle) private var welcomeIconSize = 42
+    @ScaledMetric(relativeTo: .title) private var heroIconSize = 38
 
     private static let pageCount = 3
     private var isLastPage: Bool { currentPage == Self.pageCount - 1 }
@@ -71,12 +73,15 @@ struct OnboardingView: View {
                     Circle()
                         .fill(DesignTokens.Colors.accent.opacity(0.14))
                         .frame(width: 96, height: 96)
+                        .overlay {
+                            Circle()
+                                .strokeBorder(DesignTokens.Colors.accent.opacity(0.22), lineWidth: 1)
+                        }
 
                     Image(systemName: "figure.walk")
-                        .font(.system(size: 42, weight: .semibold))
+                        .font(.system(size: min(welcomeIconSize, 56), weight: .semibold))
                         .foregroundStyle(DesignTokens.Colors.accent)
                 }
-                .glassCapsuleSurface(interactive: false)
                 .accessibilityHidden(true)
 
                 VStack(spacing: DesignTokens.Spacing.xs) {
@@ -147,12 +152,15 @@ struct OnboardingView: View {
                     Circle()
                         .fill(DesignTokens.Colors.accent.opacity(0.14))
                         .frame(width: 84, height: 84)
+                        .overlay {
+                            Circle()
+                                .strokeBorder(DesignTokens.Colors.accent.opacity(0.22), lineWidth: 1)
+                        }
 
                     Image(systemName: "target")
-                        .font(.system(size: 38, weight: .semibold))
+                        .font(.system(size: min(heroIconSize, 52), weight: .semibold))
                         .foregroundStyle(DesignTokens.Colors.accent)
                 }
-                .glassCapsuleSurface(interactive: false)
                 .accessibilityHidden(true)
 
                 VStack(spacing: DesignTokens.Spacing.sm) {
@@ -246,13 +254,10 @@ struct OnboardingView: View {
                     .monospacedDigit()
                     .foregroundStyle(isSelected ? DesignTokens.Colors.onAccent : DesignTokens.Colors.textPrimary)
                     .lineLimit(1)
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .contentShape(Capsule())
-                    .background(
-                        isSelected ? DesignTokens.Colors.accent : DesignTokens.Colors.surfaceQuaternary,
-                        in: Capsule()
-                    )
-                    .glassCapsuleSurface(interactive: true)
+                    .minimumScaleFactor(0.85)
+                    .frame(maxWidth: .infinity, minHeight: DesignTokens.TouchTarget.minimum)
+                    .padding(.horizontal, DesignTokens.Spacing.xs)
+                    .selectableGlassCapsule(isSelected: isSelected)
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier(A11yID.Onboarding.goalPreset(value))
@@ -268,12 +273,15 @@ struct OnboardingView: View {
                     Circle()
                         .fill(DesignTokens.Colors.accent.opacity(0.14))
                         .frame(width: 84, height: 84)
+                        .overlay {
+                            Circle()
+                                .strokeBorder(DesignTokens.Colors.accent.opacity(0.22), lineWidth: 1)
+                        }
 
                     Image(systemName: "heart.text.square.fill")
-                        .font(.system(size: 38, weight: .semibold))
+                        .font(.system(size: min(heroIconSize, 52), weight: .semibold))
                         .foregroundStyle(DesignTokens.Colors.accent)
                 }
-                .glassCapsuleSurface(interactive: false)
                 .accessibilityHidden(true)
 
                 VStack(spacing: DesignTokens.Spacing.xs) {
@@ -419,7 +427,7 @@ struct OnboardingView: View {
     }
 
     private var primaryButtonIdentifier: String {
-        isLastPage ? "onboarding_get_started_button" : "onboarding_next_button"
+        isLastPage ? A11yID.Onboarding.getStartedButton : A11yID.Onboarding.nextButton
     }
 
     private var pageIndicatorAccessibilityLabel: String {
@@ -446,7 +454,7 @@ struct OnboardingView: View {
         .glassCapsuleSurface(interactive: true)
         .padding(.horizontal, DesignTokens.Spacing.md)
         .padding(.top, DesignTokens.Spacing.sm)
-        .accessibilityIdentifier("onboarding_skip_button")
+        .accessibilityIdentifier(A11yID.Onboarding.skipButton)
         .accessibleButton(label: L10n.localized("Skip", comment: "Onboarding skip button"))
     }
 
@@ -538,13 +546,14 @@ private struct OnboardingFeatureRow: View {
     let symbol: String
     let title: String
     let detail: String
+    @ScaledMetric(relativeTo: .body) private var iconBoxSize: CGFloat = 32
 
     var body: some View {
         HStack(alignment: .top, spacing: DesignTokens.Spacing.sm) {
             Image(systemName: symbol)
-                .font(.system(size: 16, weight: .semibold))
+                .font(DesignTokens.Typography.callout.weight(.semibold))
                 .foregroundStyle(DesignTokens.Colors.accent)
-                .frame(width: 32, height: 32)
+                .frame(width: min(iconBoxSize, 44), height: min(iconBoxSize, 44))
                 .background(
                     DesignTokens.Colors.accent.opacity(0.12),
                     in: RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.xs, style: .continuous)

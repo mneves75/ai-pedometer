@@ -46,7 +46,8 @@ struct StepSummaryWatchView: View {
                             .minimumScaleFactor(0.75)
                     }
                 }
-                .frame(height: 110)
+                .frame(maxWidth: 132)
+                .aspectRatio(1, contentMode: .fit)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(L10n.localized("Daily goal progress", comment: "Accessibility label for watch daily progress ring"))
                 .accessibilityValue(progressAccessibilityValue)
@@ -60,31 +61,33 @@ struct StepSummaryWatchView: View {
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.75)
                             Text(distanceText)
-                                .font(DesignTokens.Typography.caption.weight(.semibold))
+                                .font(DesignTokens.Typography.caption.monospacedDigit().weight(.semibold))
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.7)
                         }
                         .accessibilityElement(children: .combine)
+
+                        Spacer(minLength: DesignTokens.Spacing.sm)
                     }
 
-                    Spacer(minLength: DesignTokens.Spacing.sm)
-
-                    VStack(alignment: .trailing, spacing: DesignTokens.Spacing.xxs) {
+                    VStack(alignment: distanceText == nil ? .center : .trailing, spacing: DesignTokens.Spacing.xxs) {
                         Label(L10n.localized("Streak", comment: "Watch streak label"), systemImage: "flame.fill")
                             .font(DesignTokens.Typography.caption2)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                             .lineLimit(1)
                             .minimumScaleFactor(0.75)
                         Text(Localization.streakDays(streak))
-                            .font(DesignTokens.Typography.caption.weight(.semibold))
+                            .font(DesignTokens.Typography.caption.monospacedDigit().weight(.semibold))
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
                     }
+                    .frame(maxWidth: distanceText == nil ? .infinity : nil)
                     .accessibilityElement(children: .combine)
                 }
             }
             .padding(DesignTokens.Spacing.md)
         }
+        .containerBackground(DesignTokens.Colors.accent.opacity(0.08).gradient, for: .navigation)
     }
 }
 

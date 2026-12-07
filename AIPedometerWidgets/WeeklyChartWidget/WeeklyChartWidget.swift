@@ -75,26 +75,30 @@ struct WeeklyChartContent: View {
                     .minimumScaleFactor(0.8)
                 Spacer()
                 Text(data.todaySteps.formattedSteps)
-                    .font(DesignTokens.Typography.caption.weight(.semibold))
+                    .font(DesignTokens.Typography.caption.monospacedDigit().weight(.semibold))
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
+                    .widgetAccentable()
             }
 
             HStack(alignment: .bottom, spacing: DesignTokens.Spacing.xsPlus) {
                 ForEach(data.weeklySteps.enumerated(), id: \.offset) { index, value in
                     Capsule()
                         .fill(index == data.weeklySteps.count - 1 ? DesignTokens.Colors.mint : DesignTokens.Colors.mint.opacity(0.4))
-                        .frame(width: 10, height: max(8, CGFloat(value) / CGFloat(maxSteps) * 70))
+                        .frame(maxWidth: 16)
+                        .frame(height: max(8, CGFloat(value) / CGFloat(maxSteps) * 70))
+                        .frame(maxWidth: .infinity)
                         .widgetAccentable()
                 }
             }
+            .frame(height: 74)
             .frame(maxWidth: .infinity, alignment: .bottom)
 
             Text(
                 Localization.widgetStreakLabel(data.currentStreak)
             )
-                .font(DesignTokens.Typography.caption2)
+                .font(DesignTokens.Typography.caption2.monospacedDigit())
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
@@ -107,26 +111,39 @@ struct WeeklyChartContent: View {
 }
 
 struct WeeklyChartPlaceholder: View {
+    private let sampleHeights: [CGFloat] = [34, 48, 42, 60, 52, 38, 66]
+
     var body: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.smPlus) {
-            Text(L10n.localized("Weekly Steps", comment: "Widget header for weekly steps summary"))
-                .font(DesignTokens.Typography.caption.weight(.semibold))
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+            HStack {
+                Text(L10n.localized("Weekly Steps", comment: "Widget header for weekly steps summary"))
+                    .font(DesignTokens.Typography.caption.weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Spacer()
+                Text(8420.formattedSteps)
+                    .font(DesignTokens.Typography.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    .lineLimit(1)
+            }
 
             HStack(alignment: .bottom, spacing: DesignTokens.Spacing.xsPlus) {
-                ForEach(0..<7, id: \.self) { _ in
+                ForEach(sampleHeights.indices, id: \.self) { index in
                     Capsule()
-                        .fill(DesignTokens.Colors.mint.opacity(0.4))
-                        .frame(width: 10, height: 40)
+                        .fill(index == sampleHeights.count - 1 ? DesignTokens.Colors.mint : DesignTokens.Colors.mint.opacity(0.4))
+                        .frame(maxWidth: 16)
+                        .frame(height: sampleHeights[index])
+                        .frame(maxWidth: .infinity)
                 }
             }
+            .frame(height: 74)
+            .frame(maxWidth: .infinity, alignment: .bottom)
 
             Text(
                 Localization.widgetStreakLabel(10)
             )
-                .font(DesignTokens.Typography.caption2)
+                .font(DesignTokens.Typography.caption2.monospacedDigit())
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)

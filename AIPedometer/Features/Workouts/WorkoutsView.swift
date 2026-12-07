@@ -228,11 +228,11 @@ struct WorkoutsView: View {
                                     .font(DesignTokens.Typography.subheadline.weight(isSelected ? .semibold : .medium))
                                     .lineLimit(1)
                             }
-                            .foregroundStyle(isSelected ? DesignTokens.Colors.accent : DesignTokens.Colors.textSecondary)
+                            .foregroundStyle(isSelected ? DesignTokens.Colors.onAccent : DesignTokens.Colors.textPrimary)
                             .padding(.horizontal, DesignTokens.Spacing.md)
                             .padding(.vertical, DesignTokens.Spacing.sm)
                             .frame(minHeight: DesignTokens.TouchTarget.minimum)
-                            .glassCapsuleSurface(interactive: true, tinted: isSelected)
+                            .selectableGlassCapsule(isSelected: isSelected)
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -346,10 +346,11 @@ struct WorkoutsView: View {
                     .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
+                .tint(DesignTokens.Colors.accent)
                 .foregroundStyle(DesignTokens.Colors.onAccent)
                 .accessibilityIdentifier(A11yID.Workouts.finishRecoveredWorkoutButton)
 
-                Button(role: .destructive) {
+                Button {
                     isConfirmingRecoveryDiscard = true
                 } label: {
                     Text(L10n.localized("Discard Workout", comment: "Discard recovered workout action"))
@@ -358,9 +359,8 @@ struct WorkoutsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(DesignTokens.Colors.red)
-                .foregroundStyle(DesignTokens.Colors.onAccent)
+                .buttonStyle(.bordered)
+                .tint(DesignTokens.Colors.textPrimary)
                 .accessibilityIdentifier(A11yID.Workouts.discardRecoveredWorkoutButton)
             }
             .controlSize(.large)
@@ -518,8 +518,6 @@ struct WorkoutsView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier(A11yID.Workouts.routeImportCard)
             }
 
             Button {
@@ -547,6 +545,8 @@ struct WorkoutsView: View {
         }
         .padding(DesignTokens.Spacing.md)
         .calmCard()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(A11yID.Workouts.routeImportCard)
     }
 
     private var expeditionModeRow: some View {
@@ -707,6 +707,7 @@ private struct RouteImportError: Identifiable {
 }
 
 private struct ImportedRouteSummary: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let route: ImportedRoute
     let onRemove: () -> Void
 
@@ -742,7 +743,12 @@ private struct ImportedRouteSummary: View {
                 .accessibilityIdentifier(A11yID.Workouts.routeRemoveButton)
             }
 
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: DesignTokens.Spacing.sm) {
+            LazyVGrid(
+                columns: dynamicTypeSize.isAccessibilitySize
+                    ? [GridItem(.flexible())]
+                    : [GridItem(.flexible()), GridItem(.flexible())],
+                spacing: DesignTokens.Spacing.sm
+            ) {
                 routeStat(icon: "point.topleft.down.curvedto.point.bottomright.up", value: route.distanceMeters.formattedDistance(), label: L10n.localized("Distance", comment: "Workout metric title"))
                 routeStat(icon: "clock", value: Formatters.durationString(seconds: route.estimatedDuration), label: L10n.localized("Estimated", comment: "Route estimate label"))
                 routeStat(icon: "mountain.2.fill", value: Formatters.elevationString(meters: route.elevationGainMeters), label: L10n.localized("Elevation Gain", comment: "Route elevation gain label"))
@@ -763,12 +769,12 @@ private struct ImportedRouteSummary: View {
                 Text(value)
                     .font(DesignTokens.Typography.subheadline.weight(.semibold).monospacedDigit())
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    .lineLimit(1)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                     .minimumScaleFactor(0.8)
                 Text(label)
                     .font(DesignTokens.Typography.caption)
                     .foregroundStyle(DesignTokens.Colors.textTertiary)
-                    .lineLimit(1)
+                    .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -923,6 +929,8 @@ struct WorkoutCard: View {
         return Formatters.durationString(seconds: duration)
     }
 
+    private static let abbreviatedDateStyle = Date.FormatStyle.dateTime.month(.abbreviated).day().year()
+
     private var formattedDate: String {
         let calendar = Calendar.current
         if calendar.isDateInToday(workout.startTime) {
@@ -930,7 +938,7 @@ struct WorkoutCard: View {
         } else if calendar.isDateInYesterday(workout.startTime) {
             return L10n.localized("Yesterday", comment: "Date label for yesterday")
         } else {
-            return workout.startTime.formatted(date: .abbreviated, time: .omitted)
+            return workout.startTime.formatted(Self.abbreviatedDateStyle)
         }
     }
 }

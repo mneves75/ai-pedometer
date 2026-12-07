@@ -6,6 +6,7 @@ struct HealthAccessHelpSheet: View {
     @State private var showError = false
     @State private var errorMessage = ""
     @State private var isRequesting = false
+    @ScaledMetric(relativeTo: .caption) private var stepNumberCircleSize: CGFloat = 24
 
     var body: some View {
         NavigationStack {
@@ -144,7 +145,7 @@ struct HealthAccessHelpSheet: View {
                 .font(DesignTokens.Typography.caption.weight(.bold))
                 .monospacedDigit()
                 .foregroundStyle(DesignTokens.Colors.accent)
-                .frame(width: 24, height: 24)
+                .frame(width: min(max(stepNumberCircleSize, 24), 40), height: min(max(stepNumberCircleSize, 24), 40))
                 .background(DesignTokens.Colors.accent.opacity(0.14), in: Circle())
             Text(text)
                 .font(DesignTokens.Typography.subheadline)

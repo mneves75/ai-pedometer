@@ -59,15 +59,23 @@ struct AIInsightCard: View {
     }
 
     private var loadingContent: some View {
-        HStack(spacing: DesignTokens.Spacing.sm) {
-            ProgressView()
-                .controlSize(.small)
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.smPlus) {
+            HStack(spacing: DesignTokens.Spacing.sm) {
+                ProgressView()
+                    .controlSize(.small)
 
-            Text(L10n.localized("Generating insight...", comment: "AI insight loading state"))
-                .font(DesignTokens.Typography.subheadline)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                Text(L10n.localized("Generating insight...", comment: "AI insight loading state"))
+                    .font(DesignTokens.Typography.subheadline)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+            }
+
+            RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.xs, style: .continuous)
+                .fill(DesignTokens.Colors.textQuaternary.opacity(0.45))
+                .frame(height: 14)
+                .frame(maxWidth: 220)
+                .accessibilityHidden(true)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 68, alignment: .topLeading)
         .padding(.vertical, DesignTokens.Spacing.xs)
     }
 
@@ -204,6 +212,7 @@ struct WeeklyTrendCard: View {
         .padding(DesignTokens.Spacing.mdPlus)
         .calmCard()
         .motionAwareAnimation(DesignTokens.Animation.smooth, value: isExpanded)
+        .motionAwareAnimation(DesignTokens.Animation.smooth, value: isLoading)
     }
 
     private var header: some View {
@@ -222,19 +231,32 @@ struct WeeklyTrendCard: View {
     }
 
     private var loadingContent: some View {
-        HStack(spacing: DesignTokens.Spacing.sm) {
-            ProgressView()
-                .controlSize(.small)
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.smPlus) {
+            HStack(spacing: DesignTokens.Spacing.sm) {
+                ProgressView()
+                    .controlSize(.small)
 
-            Text(L10n.localized("Analyzing week...", comment: "Weekly trend loading state"))
-                .font(DesignTokens.Typography.subheadline)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                Text(L10n.localized("Analyzing week...", comment: "Weekly trend loading state"))
+                    .font(DesignTokens.Typography.subheadline)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+            }
+
+            RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.xs, style: .continuous)
+                .fill(DesignTokens.Colors.textQuaternary.opacity(0.45))
+                .frame(height: 14)
+                .frame(maxWidth: 220)
+                .accessibilityHidden(true)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 68, alignment: .topLeading)
+        .padding(.vertical, DesignTokens.Spacing.xs)
     }
 
     private func errorContent(_ error: AIServiceError) -> some View {
         HStack(spacing: DesignTokens.Spacing.sm) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(DesignTokens.Colors.warning)
+                .accessibilityHidden(true)
+
             Text(error.localizedDescription)
                 .font(DesignTokens.Typography.subheadline)
                 .foregroundStyle(DesignTokens.Colors.textSecondary)

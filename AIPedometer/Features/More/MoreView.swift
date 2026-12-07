@@ -58,13 +58,14 @@ private struct MoreMenuRow: View {
     let title: String
     let symbol: String
     let tint: Color
+    @ScaledMetric(relativeTo: .body) private var iconBoxSize: CGFloat = 32
 
     var body: some View {
         HStack(spacing: DesignTokens.Spacing.sm) {
             Image(systemName: symbol)
-                .font(.system(size: 16, weight: .semibold))
+                .font(DesignTokens.Typography.callout.weight(.semibold))
                 .foregroundStyle(tint)
-                .frame(width: 32, height: 32)
+                .frame(width: min(iconBoxSize, 44), height: min(iconBoxSize, 44))
                 .background(
                     tint.opacity(0.14),
                     in: RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.xs, style: .continuous)

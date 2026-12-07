@@ -32,6 +32,7 @@ struct StepCountWidgetView: View {
 }
 
 struct StepCountContentView: View {
+    @Environment(\.widgetFamily) private var family
     let data: SharedStepData
 
     private var clampedProgress: Double {
@@ -49,98 +50,127 @@ struct StepCountContentView: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.smPlus) {
-                HStack {
-                    Label(countLabel, systemImage: data.activityMode.iconName)
-                        .font(DesignTokens.Typography.caption.weight(.semibold))
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-
-                    Spacer()
-
-                    Text("\(ProgressClamp.percent(data.goalProgress))%")
-                        .font(DesignTokens.Typography.caption.weight(.semibold))
-                        .foregroundStyle(DesignTokens.Colors.mint)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                }
-
-                Text(data.todaySteps.formattedSteps)
-                    .font(.system(size: geometry.size.height > 140 ? DesignTokens.FontSize.widgetLg : DesignTokens.FontSize.widgetSm, weight: .heavy, design: .rounded))
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    .monospacedDigit()
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.smPlus) {
+            HStack {
+                Label(countLabel, systemImage: data.activityMode.iconName)
+                    .font(DesignTokens.Typography.caption.weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+                    .minimumScaleFactor(0.8)
+
+                Spacer()
+
+                Text("\(ProgressClamp.percent(data.goalProgress))%")
+                    .font(DesignTokens.Typography.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.mint)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                     .widgetAccentable()
-
-                ProgressView(value: clampedProgress)
-                    .tint(DesignTokens.Colors.mint)
-                    .widgetAccentable()
-
-                HStack {
-                    Label(L10n.localized("Streak", comment: "Widget label for streak"), systemImage: "flame.fill")
-                        .font(DesignTokens.Typography.caption2)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-
-                    Text(Localization.streakDays(data.currentStreak))
-                        .font(DesignTokens.Typography.caption2.weight(.semibold))
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-
-                    Spacer()
-
-                    Text(
-                        Localization.format(
-                            "Goal %@",
-                            comment: "Widget label for daily goal",
-                            data.goalSteps.formattedSteps
-                        )
-                    )
-                        .font(DesignTokens.Typography.caption2)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                }
             }
-            .padding(DesignTokens.Spacing.md)
+
+            Text(data.todaySteps.formattedSteps)
+                .font(.system(size: family == .systemMedium ? DesignTokens.FontSize.widgetLg : DesignTokens.FontSize.widgetSm, weight: .heavy, design: .rounded))
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .widgetAccentable()
+
+            ProgressView(value: clampedProgress)
+                .tint(DesignTokens.Colors.mint)
+                .widgetAccentable()
+
+            Spacer(minLength: 0)
+
+            HStack {
+                Label(L10n.localized("Streak", comment: "Widget label for streak"), systemImage: "flame.fill")
+                    .font(DesignTokens.Typography.caption2)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+
+                Text(Localization.streakDays(data.currentStreak))
+                    .font(DesignTokens.Typography.caption2.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+
+                Spacer()
+
+                Text(
+                    Localization.format(
+                        "Goal %@",
+                        comment: "Widget label for daily goal",
+                        data.goalSteps.formattedSteps
+                    )
+                )
+                    .font(DesignTokens.Typography.caption2.monospacedDigit())
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
         }
+        .padding(DesignTokens.Spacing.md)
     }
 
 }
 
 struct StepCountPlaceholderView: View {
+    @Environment(\.widgetFamily) private var family
+
     var body: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.smPlus) {
-            Text(L10n.localized("Steps", comment: "Widget placeholder label for steps"))
-                .font(DesignTokens.Typography.caption.weight(.semibold))
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+            HStack {
+                Label(L10n.localized("Steps", comment: "Widget placeholder label for steps"), systemImage: "figure.walk")
+                    .font(DesignTokens.Typography.caption.weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+
+                Spacer()
+
+                Text("60%")
+                    .font(DesignTokens.Typography.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.mint)
+                    .lineLimit(1)
+            }
 
             Text(8888.formattedSteps)
-                .font(.system(size: DesignTokens.FontSize.widgetMd, weight: .heavy, design: .rounded))
+                .font(.system(size: family == .systemMedium ? DesignTokens.FontSize.widgetLg : DesignTokens.FontSize.widgetSm, weight: .heavy, design: .rounded))
+                .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
 
             ProgressView(value: 0.6)
                 .tint(DesignTokens.Colors.mint)
 
-            Text(
-                Localization.format(
-                    "Goal %@",
-                    comment: "Widget placeholder label for daily goal",
-                    10_000.formattedSteps
+            Spacer(minLength: 0)
+
+            HStack {
+                Label(L10n.localized("Streak", comment: "Widget label for streak"), systemImage: "flame.fill")
+                    .font(DesignTokens.Typography.caption2)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .lineLimit(1)
+
+                Text(Localization.streakDays(7))
+                    .font(DesignTokens.Typography.caption2.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    .lineLimit(1)
+
+                Spacer()
+
+                Text(
+                    Localization.format(
+                        "Goal %@",
+                        comment: "Widget placeholder label for daily goal",
+                        10_000.formattedSteps
+                    )
                 )
-            )
-                .font(DesignTokens.Typography.caption2)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
+                    .font(DesignTokens.Typography.caption2.monospacedDigit())
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
         }
         .padding(DesignTokens.Spacing.md)
         .redacted(reason: .placeholder)

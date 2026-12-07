@@ -84,6 +84,7 @@ struct AIAvailabilityBanner: View {
 /// Full-screen AI unavailable state with a valid SF Symbol medallion, clear explanation, and optional action.
 struct AIUnavailableStateView: View {
     let reason: AIUnavailabilityReason
+    @ScaledMetric(relativeTo: .title2) private var symbolSize = 30
 
     var body: some View {
         VStack(spacing: DesignTokens.Spacing.lg) {
@@ -91,12 +92,15 @@ struct AIUnavailableStateView: View {
                 Circle()
                     .fill(DesignTokens.Colors.accentSoft)
                     .frame(width: 72, height: 72)
+                    .overlay {
+                        Circle()
+                            .strokeBorder(DesignTokens.Colors.accent.opacity(0.22), lineWidth: 1)
+                    }
 
                 Image(systemName: symbolName)
-                    .font(.system(size: 30, weight: .semibold))
+                    .font(.system(size: min(symbolSize, 42), weight: .semibold))
                     .foregroundStyle(DesignTokens.Colors.accent)
             }
-            .glassCard(cornerRadius: 36)
             .accessibilityHidden(true)
 
             VStack(spacing: DesignTokens.Spacing.xs) {

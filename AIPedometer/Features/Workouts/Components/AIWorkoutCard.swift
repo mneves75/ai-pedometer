@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct AIWorkoutCard: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let recommendation: AIWorkoutRecommendation?
     let summary: String?
     let sourceTitle: String?
@@ -61,15 +62,23 @@ struct AIWorkoutCard: View {
     }
 
     private var loadingContent: some View {
-        HStack(spacing: DesignTokens.Spacing.sm) {
-            ProgressView()
-                .controlSize(.small)
+        VStack(alignment: .leading, spacing: DesignTokens.Spacing.md) {
+            HStack(spacing: DesignTokens.Spacing.sm) {
+                ProgressView()
+                    .controlSize(.small)
 
-            Text(L10n.localized("Generating plan...", comment: "AI workout loading state"))
-                .font(DesignTokens.Typography.subheadline)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                Text(L10n.localized("Generating plan...", comment: "AI workout loading state"))
+                    .font(DesignTokens.Typography.subheadline)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+            }
+
+            RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.md, style: .continuous)
+                .fill(DesignTokens.Colors.textQuaternary.opacity(0.35))
+                .frame(maxWidth: .infinity)
+                .frame(height: 54)
+                .accessibilityHidden(true)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
         .padding(.vertical, DesignTokens.Spacing.xs)
     }
 
@@ -138,27 +147,41 @@ struct AIWorkoutCard: View {
         }
     }
 
+    @ViewBuilder
     private func statsRow(_ recommendation: AIWorkoutRecommendation) -> some View {
-        HStack(spacing: DesignTokens.Spacing.sm) {
-            statItem(
-                icon: "figure.walk",
-                value: recommendation.targetSteps.formattedSteps,
-                label: unitName
-            )
-            statItem(
-                icon: "clock",
-                value: Formatters.stepCountString(recommendation.estimatedMinutes),
-                label: L10n.localized("min", comment: "Minutes abbreviation")
-            )
-            statItem(
-                icon: timeIcon(recommendation.suggestedTimeOfDay),
-                value: recommendation.suggestedTimeOfDay.localizedTitle,
-                label: L10n.localized("best time", comment: "Best time label")
-            )
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
+                    statsItems(recommendation)
+                }
+            } else {
+                HStack(spacing: DesignTokens.Spacing.sm) {
+                    statsItems(recommendation)
+                }
+            }
         }
         .padding(.vertical, DesignTokens.Spacing.smPlus)
         .padding(.horizontal, DesignTokens.Spacing.sm)
         .background(DesignTokens.Colors.surfaceQuaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.md, style: .continuous))
+    }
+
+    @ViewBuilder
+    private func statsItems(_ recommendation: AIWorkoutRecommendation) -> some View {
+        statItem(
+            icon: "figure.walk",
+            value: recommendation.targetSteps.formattedSteps,
+            label: unitName
+        )
+        statItem(
+            icon: "clock",
+            value: Formatters.stepCountString(recommendation.estimatedMinutes),
+            label: L10n.localized("min", comment: "Minutes abbreviation")
+        )
+        statItem(
+            icon: timeIcon(recommendation.suggestedTimeOfDay),
+            value: recommendation.suggestedTimeOfDay.localizedTitle,
+            label: L10n.localized("best time", comment: "Best time label")
+        )
     }
 
     private func statItem(icon: String, value: String, label: String) -> some View {
@@ -170,12 +193,12 @@ struct AIWorkoutCard: View {
             Text(value)
                 .font(DesignTokens.Typography.subheadline.weight(.semibold).monospacedDigit())
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
-                .lineLimit(1)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                 .minimumScaleFactor(0.8)
             Text(label)
                 .font(DesignTokens.Typography.caption2)
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
-                .lineLimit(1)
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
