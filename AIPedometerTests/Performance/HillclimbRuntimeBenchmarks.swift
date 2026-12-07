@@ -119,7 +119,12 @@ struct HillclimbRuntimeBenchmarks {
 
         // 3. TrainingPlanRecord weeklyTargets hot path
         let targets = (1...8).map { week in
-            WeeklyTarget(weekNumber: week, dailyStepTarget: 6_000 + week * 500, focusTip: "Week \(week) focus")
+            WeeklyTarget(
+                weekNumber: week,
+                dailyStepTarget: 6_000 + week * 500,
+                activeDaysRequired: 5,
+                focusTip: "Week \(week) focus"
+            )
         }
         let record = TrainingPlanRecord()
         record.status = TrainingPlanRecord.PlanStatus.active.rawValue
