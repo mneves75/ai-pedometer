@@ -26,6 +26,7 @@ enum WorkoutEvent: Sendable {
     case resume
     case finish(summary: WorkoutSummary)
     case discard
+    case reset
     case error(WorkoutError)
 }
 
@@ -60,6 +61,8 @@ final class WorkoutStateMachine {
             return .idle
         case (.active, .error(let error)), (.paused, .error(let error)):
             return .failed(error: error)
+        case (.idle, .reset), (.completed, .reset), (.failed, .reset):
+            return .idle
         default:
             return state
         }

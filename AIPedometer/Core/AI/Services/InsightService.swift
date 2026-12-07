@@ -44,10 +44,17 @@ final class InsightService {
 
     private(set) var isGeneratingDailyInsight = false
     private(set) var isGeneratingWeeklyAnalysis = false
-    private var isGeneratingWorkoutRecommendation = false
-    private var dailyInsightWaiters: [CheckedContinuation<Void, Never>] = []
-    private var workoutRecommendationWaiters: [CheckedContinuation<Void, Never>] = []
+    @ObservationIgnored private var isGeneratingWorkoutRecommendation = false
+    @ObservationIgnored private var dailyInsightWaiters: [UUID: CheckedContinuation<Void, any Error>] = [:]
+    @ObservationIgnored private var workoutRecommendationWaiters: [UUID: CheckedContinuation<Void, any Error>] = [:]
+    private enum GenerationWaiterQueue {
+        case dailyInsight
+        case workoutRecommendation
+    }
     private(set) var lastError: AIServiceError?
+    private(set) var dailyInsightError: AIServiceError?
+    private(set) var weeklyAnalysisError: AIServiceError?
+    private(set) var workoutRecommendationError: AIServiceError?
     
     init(
         foundationModelsService: any FoundationModelsServiceProtocol,
@@ -66,16 +73,11 @@ final class InsightService {
     }
     
     func generateDailyInsight(forceRefresh: Bool = false) async throws(AIServiceError) -> DailyInsight {
-        while isGeneratingDailyInsight {
-            await withCheckedContinuation { dailyInsightWaiters.append($0) }
-        }
-        try throwIfCancelled(.generationFailed(underlying: "Cancelled"))
+        try await waitForGenerationSlot(.dailyInsight)
         isGeneratingDailyInsight = true
         defer {
             isGeneratingDailyInsight = false
-            let waiters = dailyInsightWaiters
-            dailyInsightWaiters.removeAll()
-            for waiter in waiters { waiter.resume() }
+            resumeWaiters(in: .dailyInsight)
         }
         checkDayRolloverAndClearCache()
         let today = Calendar.current.startOfDay(for: now())
@@ -92,6 +94,7 @@ final class InsightService {
         }
 
         lastError = nil
+        dailyInsightError = nil
         
         let prompt = buildDailyInsightPrompt(data: todayData)
 
@@ -111,6 +114,7 @@ final class InsightService {
             // A caller that went away (a view's `.task` on disappear) is not a failure to show on return.
             if !Task.isCancelled {
                 lastError = error
+                dailyInsightError = error
             }
             Loggers.ai.error("ai.daily_insight_failed", metadata: ["error": error.logDescription])
             throw error
@@ -148,6 +152,7 @@ final class InsightService {
             let flightID = UUID()
             isGeneratingWeeklyAnalysis = true
             lastError = nil
+            weeklyAnalysisError = nil
             let task = Task { @MainActor in
                 await self.performWeeklyAnalysis(
                     weekStart: weekStart,
@@ -262,18 +267,14 @@ final class InsightService {
     }
     
     func generateWorkoutRecommendation(forceRefresh: Bool = false) async throws(AIServiceError) -> AIWorkoutRecommendation {
-        while isGeneratingWorkoutRecommendation {
-            await withCheckedContinuation { workoutRecommendationWaiters.append($0) }
-        }
-        try throwIfCancelled(.generationFailed(underlying: "Cancelled"))
+        try await waitForGenerationSlot(.workoutRecommendation)
         isGeneratingWorkoutRecommendation = true
         defer {
             isGeneratingWorkoutRecommendation = false
-            let waiters = workoutRecommendationWaiters
-            workoutRecommendationWaiters.removeAll()
-            for waiter in waiters { waiter.resume() }
+            resumeWaiters(in: .workoutRecommendation)
         }
         lastError = nil
+        workoutRecommendationError = nil
 
         checkDayRolloverAndClearCache()
         let calendar = Calendar.current
@@ -300,12 +301,12 @@ final class InsightService {
         } catch let error as AIServiceError {
             try throwIfCancelled(error)
             lastError = error
+            workoutRecommendationError = error
             let fallback = fallbackWorkoutRecommendation(
                 weekData: nil,
                 todayData: todayData,
                 currentGoal: currentGoal
             )
-            cachedWorkoutRecommendation = (today, todayData.steps, currentGoal, activityMode, fallback)
             Loggers.ai.warning("ai.workout_recommendation_fallback", metadata: [
                 "reason": "fetch_failed",
                 "error": error.logDescription
@@ -315,12 +316,12 @@ final class InsightService {
             let mappedError = AIServiceError.generationFailed(underlying: error.localizedDescription)
             try throwIfCancelled(mappedError)
             lastError = mappedError
+            workoutRecommendationError = mappedError
             let fallback = fallbackWorkoutRecommendation(
                 weekData: nil,
                 todayData: todayData,
                 currentGoal: currentGoal
             )
-            cachedWorkoutRecommendation = (today, todayData.steps, currentGoal, activityMode, fallback)
             Loggers.ai.warning("ai.workout_recommendation_fallback", metadata: [
                 "reason": "fetch_failed",
                 "error": mappedError.logDescription
@@ -350,12 +351,12 @@ final class InsightService {
         } catch let error {
             try throwIfCancelled(error)
             lastError = error
+            workoutRecommendationError = error
             let fallback = fallbackWorkoutRecommendation(
                 weekData: weekData,
                 todayData: todayData,
                 currentGoal: currentGoal
             )
-            cachedWorkoutRecommendation = (today, todayData.steps, currentGoal, activityMode, fallback)
             Loggers.ai.warning("ai.workout_recommendation_fallback", metadata: [
                 "reason": error.logDescription
             ])
@@ -363,6 +364,72 @@ final class InsightService {
         }
     }
     
+    private func isQueueBusy(_ queue: GenerationWaiterQueue) -> Bool {
+        switch queue {
+        case .dailyInsight: isGeneratingDailyInsight
+        case .workoutRecommendation: isGeneratingWorkoutRecommendation
+        }
+    }
+
+    private func storeWaiter(_ continuation: CheckedContinuation<Void, any Error>, id: UUID, in queue: GenerationWaiterQueue) {
+        switch queue {
+        case .dailyInsight: dailyInsightWaiters[id] = continuation
+        case .workoutRecommendation: workoutRecommendationWaiters[id] = continuation
+        }
+    }
+
+    private func takeWaiter(id: UUID, in queue: GenerationWaiterQueue) -> CheckedContinuation<Void, any Error>? {
+        switch queue {
+        case .dailyInsight: dailyInsightWaiters.removeValue(forKey: id)
+        case .workoutRecommendation: workoutRecommendationWaiters.removeValue(forKey: id)
+        }
+    }
+
+    private func waitForGenerationSlot(_ queue: GenerationWaiterQueue) async throws(AIServiceError) {
+        while isQueueBusy(queue) {
+            try throwIfCancelled(.generationFailed(underlying: "Cancelled"))
+            let waiterID = UUID()
+            do {
+                try await withTaskCancellationHandler {
+                    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                        if Task.isCancelled {
+                            continuation.resume(throwing: CancellationError())
+                            return
+                        }
+                        storeWaiter(continuation, id: waiterID, in: queue)
+                    }
+                } onCancel: {
+                    Task { @MainActor [weak self] in
+                        guard let self else { return }
+                        if let continuation = self.takeWaiter(id: waiterID, in: queue) {
+                            continuation.resume(throwing: CancellationError())
+                        }
+                    }
+                }
+            } catch is CancellationError {
+                throw .generationFailed(underlying: "Cancelled")
+            } catch {
+                throw .generationFailed(underlying: error.localizedDescription)
+            }
+        }
+        try throwIfCancelled(.generationFailed(underlying: "Cancelled"))
+    }
+
+    private func resumeWaiters(in queue: GenerationWaiterQueue) {
+        let pending: [UUID: CheckedContinuation<Void, any Error>]
+        switch queue {
+        case .dailyInsight:
+            pending = dailyInsightWaiters
+            dailyInsightWaiters.removeAll()
+        case .workoutRecommendation:
+            pending = workoutRecommendationWaiters
+            workoutRecommendationWaiters.removeAll()
+        }
+        for (_, continuation) in pending {
+            continuation.resume()
+        }
+    }
+
     /// A cancelled caller gets its error back instead of a fallback. The fallback would otherwise be cached
     /// for the rest of the day, so returning to the screen showed generic advice instead of generating.
     private func throwIfCancelled(_ error: AIServiceError) throws(AIServiceError) {
@@ -409,6 +476,7 @@ final class InsightService {
 
         cachedWeeklyAnalysis = (weekStart, activityMode, analysis)
         lastError = error
+        weeklyAnalysisError = error
     }
 
     private func isWeeklyAnalysisResultCurrent(

@@ -1,0 +1,353 @@
+import Foundation
+import SwiftData
+import Testing
+
+@testable import AIPedometer
+
+@Suite("Formal State Machine Race Reproducers", .serialized)
+@MainActor
+struct StateMachineRaceReproducerTests {
+    @Test("Concurrent startWorkout calls during orphan cleanup create at most one session")
+    func concurrentStartWorkoutCreatesAtMostOneSession() async throws {
+        let persistence = PersistenceController(inMemory: true)
+        let context = persistence.container.mainContext
+        let liveActivity = OrderedLiveActivityManager()
+        let controller = WorkoutSessionController(
+            modelContext: context,
+            healthKitService: WorkoutSessionHealthKitStub(),
+            metricsSource: MockMetricsSource(),
+            liveActivityManager: liveActivity
+        )
+
+        let firstStart = Task { await controller.startWorkout(type: .outdoorWalk, targetSteps: nil) }
+        await liveActivity.waitUntilOrphanCleanupBegins()
+        let secondStart = Task { await controller.startWorkout(type: .hike, targetSteps: nil) }
+        await Task.yield()
+
+        liveActivity.finishOrphanCleanup()
+        await firstStart.value
+        await secondStart.value
+
+        let sessions = try context.fetch(FetchDescriptor<WorkoutSession>())
+        #expect(sessions.count == 1)
+        #expect(liveActivity.events.filter { $0 == .started }.count == 1)
+        await controller.discardWorkout()
+    }
+
+    @Test("Pause during in-flight Live Activity update does not restore stale throttle watermark")
+    func pauseClearsThrottleEvenWhileUpdateInFlight() async {
+        let persistence = PersistenceController(inMemory: true)
+        let metricsSource = MockMetricsSource()
+        metricsSource.snapshotToReturn = PedometerSnapshot(steps: 100, distance: 80, floorsAscended: 0)
+        let liveActivity = SuspendingUpdateLiveActivityManager()
+        var currentDate = Date(timeIntervalSince1970: 1_000)
+        let controller = WorkoutSessionController(
+            modelContext: persistence.container.mainContext,
+            healthKitService: WorkoutSessionHealthKitStub(),
+            metricsSource: metricsSource,
+            liveActivityManager: liveActivity,
+            now: { currentDate }
+        )
+
+        await controller.startWorkout(type: .outdoorWalk, targetSteps: nil)
+        liveActivity.suspendNextUpdate = true
+        metricsSource.snapshotToReturn = PedometerSnapshot(steps: 140, distance: 112, floorsAscended: 0)
+        let inFlightRefresh = Task { await controller.refreshMetrics() }
+        await liveActivity.waitUntilUpdateEntered()
+
+        // User pauses while update(140) is still awaiting, and even resumes before the stale update returns.
+        controller.pauseWorkout()
+        currentDate = currentDate.addingTimeInterval(1)
+        controller.resumeWorkout()
+        liveActivity.resumeSuspendedUpdate()
+        await inFlightRefresh.value
+
+        // After resume, a 1s / 1-step refresh must publish immediately because resume reset throttle.
+        // Without throttle generation guard, the stale in-flight update(140) resumes after resumeWorkout()
+        // and writes lastLiveActivityUpdateAt=1000, lastLiveActivityUpdateSteps=140, suppressing this update
+        // (|141 - 140| < 25, 1s < 20s).
+        metricsSource.snapshotToReturn = PedometerSnapshot(steps: 1, distance: 1, floorsAscended: 0)
+        // Note: `pauseWorkout()` sets `accumulatedSteps = 140`, so snapshot(steps: 1) totals 141.
+        let countBeforePostResumeRefresh = liveActivity.updates.count
+        await controller.refreshMetrics()
+
+        #expect(liveActivity.updates.count > countBeforePostResumeRefresh)
+        await controller.discardWorkout()
+    }
+
+    @Test("Midnight rollover during StepTrackingService HealthKit await prevents yesterday's steps overwriting today")
+    func midnightRolloverDuringRefreshDoesNotOverwriteNewDay() async {
+        let testDefaults = TestUserDefaults()
+        defer { testDefaults.reset() }
+        let calendar = Calendar(identifier: .gregorian)
+        var now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 23, minute: 59, second: 58))!
+        let healthKit = MockHealthKitService()
+        let motion = MockMotionService()
+        let fetchEntered = ReproLatch()
+        let releaseFetch = ReproLatch()
+
+        healthKit.fetchStepsHandler = { _, _ in
+            fetchEntered.signal()
+            await releaseFetch.wait()
+            return 8_765
+        }
+
+        let service = StepTrackingService(
+            healthKitService: healthKit,
+            motionService: motion,
+            healthAuthorization: HealthKitAuthorization(),
+            goalService: GoalService(persistence: PersistenceController(inMemory: true)),
+            badgeService: BadgeService(persistence: PersistenceController(inMemory: true)),
+            dataStore: SharedDataStore(userDefaults: testDefaults.defaults),
+            streakCalculator: MockStreakCalculator(result: StreakResult(count: 0, todayIncluded: false, streakStartDate: nil)),
+            userDefaults: testDefaults.defaults,
+            calculator: DailyStepCalculator(calendar: calendar),
+            now: { now },
+            sendToWatch: { _ in }
+        )
+
+        let refreshTask = Task { await service.refreshTodayData() }
+        await fetchEntered.wait()
+
+        // Cross midnight while Day 1's fetchSteps(8_765) is still suspended.
+        now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 0, minute: 0, second: 2))!
+        releaseFetch.signal()
+        await refreshTask.value
+
+        #expect(service.todaySteps == 0)
+    }
+
+    @Test("TipJar reconcilePurchaseAttempt never clobbers a verified transaction settled mid-await")
+    func tipJarReconcileDoesNotClobberMidFlightSuccess() async throws {
+        let suiteName = "TipJarRaceRepro.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(true, forKey: "TipJarStore.pendingPurchase")
+        defaults.set("attempting", forKey: "TipJarStore.pendingPurchasePhase")
+
+        let driver = SuspendingReconcileTipJarDriver()
+        let probe = TipJarRaceProbe()
+        let store = TipJarStore(
+            driver: driver,
+            maxRetryAttempts: 1,
+            initialRetryDelay: .nanoseconds(1),
+            pendingPurchaseDefaults: defaults,
+            onTransactionEventHandled: { probe.events.append($0) }
+        )
+
+        let loadTask = Task { await store.loadProduct() }
+        await driver.waitUntilReconcileCheckEntered()
+
+        // StoreKit delivers the verified tip while reconcilePurchaseAttempt is suspended.
+        await driver.yield(.tipDelivered(transactionID: "tx-race-1"))
+        try await waitForRaceCondition { probe.events.contains(.tipDelivered(transactionID: "tx-race-1")) }
+        #expect(store.purchaseState == .success)
+
+        // Old reconcile resumes with stale `false` result — must NOT clobber `.success` to `.idle`!
+        await driver.resumeReconcile(hasUnfinished: false)
+        await loadTask.value
+
+        #expect(store.purchaseState == .success)
+    }
+
+    @Test("Cancelled waiter in InsightService unblocks immediately without waiting for active generation")
+    func insightServiceCancelledWaiterUnblocksPromptly() async {
+        let testDefaults = TestUserDefaults()
+        defer { testDefaults.reset() }
+        let model = MockFoundationModelsService()
+        let generationEntered = ReproLatch()
+        let releaseGeneration = ReproLatch()
+        model.respondResult = .success(DailyInsight(
+            greeting: "Hi",
+            highlight: "Active",
+            suggestion: "Walk",
+            encouragement: "Go"
+        ))
+        model.beforeRespond = {
+            if model.respondCallCount == 1 {
+                generationEntered.signal()
+                await releaseGeneration.wait()
+            }
+        }
+        let service = InsightService(
+            foundationModelsService: model,
+            healthKitService: MockHealthKitService(),
+            goalService: GoalService(persistence: PersistenceController(inMemory: true)),
+            dataStore: SharedDataStore(userDefaults: testDefaults.defaults),
+            userDefaults: testDefaults.defaults
+        )
+
+        let first = Task { try await service.generateDailyInsight(forceRefresh: true) }
+        await generationEntered.wait()
+
+        let waiterStarted = ReproLatch()
+        let waiterExited = ReproLatch()
+        let second = Task {
+            waiterStarted.signal()
+            defer { waiterExited.signal() }
+            return try await service.generateDailyInsight(forceRefresh: true)
+        }
+        await waiterStarted.wait()
+        await Task.yield()
+        second.cancel()
+
+        // Waiter MUST exit while `first` is still blocked in `releaseGeneration`.
+        let unblockedBeforeFirstFinished = await waiterExited.wait(timeout: .milliseconds(400))
+        releaseGeneration.signal()
+        _ = await first.result
+        _ = await second.result
+
+        #expect(unblockedBeforeFirstFinished)
+    }
+
+    @Test("Transient model failure on workout recommendation returns fallback without poisoning cache")
+    func insightServiceTransientErrorFallbackDoesNotPoisonCache() async throws {
+        let testDefaults = TestUserDefaults()
+        defer { testDefaults.reset() }
+        let model = MockFoundationModelsService()
+        model.respondResult = .failure(.generationFailed(underlying: "Transient busy error"))
+        let healthKit = MockHealthKitService()
+        healthKit.dailySummariesToReturn = [
+            DailyStepSummary(date: .now, steps: 3_000, distance: 2_100, floors: 2, calories: 120, goal: 10_000)
+        ]
+        let service = InsightService(
+            foundationModelsService: model,
+            healthKitService: healthKit,
+            goalService: GoalService(persistence: PersistenceController(inMemory: true)),
+            dataStore: SharedDataStore(userDefaults: testDefaults.defaults),
+            userDefaults: testDefaults.defaults
+        )
+
+        _ = try await service.generateWorkoutRecommendation(forceRefresh: true)
+        #expect(model.respondCallCount == 1)
+
+        model.respondResult = .success(AIWorkoutRecommendation(
+            intent: .build,
+            difficulty: 4,
+            rationale: "Fresh AI session available",
+            targetSteps: 5_500,
+            estimatedMinutes: 45,
+            suggestedTimeOfDay: .afternoon
+        ))
+
+        let recovered = try await service.generateWorkoutRecommendation(forceRefresh: false)
+        #expect(model.respondCallCount == 2)
+        #expect(recovered.rationale == "Fresh AI session available")
+        #expect(recovered.targetSteps == 5_500)
+    }
+}
+
+@MainActor
+private final class SuspendingUpdateLiveActivityManager: LiveActivityManaging {
+    var suspendNextUpdate = false
+    private(set) var updates: [(steps: Int, distance: Double, calories: Double)] = []
+    private var updateEnteredContinuation: CheckedContinuation<Void, Never>?
+    private var updateGate: CheckedContinuation<Void, Never>?
+    private var entered = false
+
+    func start(type _: WorkoutType) {}
+
+    func update(steps: Int, distance: Double, calories: Double) async {
+        updates.append((steps, distance, calories))
+        if suspendNextUpdate {
+            suspendNextUpdate = false
+            entered = true
+            updateEnteredContinuation?.resume()
+            updateEnteredContinuation = nil
+            await withCheckedContinuation { updateGate = $0 }
+        }
+    }
+
+    func end(discarded _: Bool) async {}
+
+    func waitUntilUpdateEntered() async {
+        if entered { return }
+        await withCheckedContinuation { updateEnteredContinuation = $0 }
+    }
+
+    func resumeSuspendedUpdate() {
+        updateGate?.resume()
+        updateGate = nil
+    }
+}
+
+private actor SuspendingReconcileTipJarDriver: TipJarDriver {
+    nonisolated let canMakePayments = true
+    private var continuation: AsyncStream<TipJarTransactionEvent>.Continuation?
+    private var reconcileEnteredContinuation: CheckedContinuation<Void, Never>?
+    private var reconcileGate: CheckedContinuation<Bool, Never>?
+    private var enteredReconcile = false
+
+    func loadProduct() async throws -> TipJarStore.TipJarProduct? {
+        TipJarStore.TipJarProduct(id: AppConstants.TipJar.productID, displayPrice: "$1.99")
+    }
+
+    func purchase() async throws -> TipJarPurchaseOutcome { .cancelled }
+
+    func finish(transactionID _: String) async {}
+
+    func hasVerifiedUnfinishedTransaction(productID _: String) async -> Bool {
+        enteredReconcile = true
+        reconcileEnteredContinuation?.resume()
+        reconcileEnteredContinuation = nil
+        return await withCheckedContinuation { reconcileGate = $0 }
+    }
+
+    func transactionEvents() -> AsyncStream<TipJarTransactionEvent> {
+        AsyncStream { continuation in
+            self.continuation = continuation
+        }
+    }
+
+    func yield(_ event: TipJarTransactionEvent) {
+        continuation?.yield(event)
+    }
+
+    func waitUntilReconcileCheckEntered() async {
+        if enteredReconcile { return }
+        await withCheckedContinuation { reconcileEnteredContinuation = $0 }
+    }
+
+    func resumeReconcile(hasUnfinished: Bool) {
+        reconcileGate?.resume(returning: hasUnfinished)
+        reconcileGate = nil
+    }
+}
+
+@MainActor
+private final class TipJarRaceProbe {
+    var events: [TipJarTransactionEvent] = []
+}
+
+@MainActor
+private final class ReproLatch {
+    private var signaled = false
+
+    func signal() {
+        signaled = true
+    }
+
+    @discardableResult
+    func wait(timeout: Duration = .seconds(5)) async -> Bool {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while !signaled {
+            if clock.now >= deadline { return false }
+            await Task.yield()
+        }
+        return true
+    }
+}
+
+@MainActor
+private func waitForRaceCondition(condition: @MainActor () -> Bool) async throws {
+    let clock = ContinuousClock()
+    let deadline = clock.now.advanced(by: .seconds(2))
+    while !condition() {
+        if clock.now >= deadline {
+            Issue.record("Timed out waiting for condition")
+            return
+        }
+        await Task.yield()
+    }
+}

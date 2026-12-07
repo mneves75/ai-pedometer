@@ -2833,6 +2833,23 @@
         }
       }
     },
+    "Failed" : {
+      "comment" : "Workout failed status subtitle",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Failed"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Falhou"
+          }
+        }
+      }
+    },
     "Fake Data uses synthetic HealthKit data for testing." : {
       "comment" : "Debug section footer explaining demo options",
       "localizations" : {
@@ -5217,6 +5234,23 @@
         }
       }
     },
+    "Ready" : {
+      "comment" : "Workout idle status subtitle",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ready"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pronto"
+          }
+        }
+      }
+    },
     "Ready to start?" : {
       "comment" : "Workouts view prompt",
       "localizations" : {
@@ -5881,6 +5915,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Iniciado: %@"
+          }
+        }
+      }
+    },
+    "Starting" : {
+      "comment" : "Workout preparing status subtitle",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Starting"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Iniciando"
           }
         }
       }

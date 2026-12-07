@@ -34,6 +34,7 @@ struct WorkoutsView: View {
     @State private var routeImportError: RouteImportError?
     @State private var isHandlingRecovery = false
     @State private var isConfirmingRecoveryDiscard = false
+    @State private var isStartingWorkout = false
 
     private var activityMode: ActivityTrackingMode {
         ActivityTrackingMode(rawValue: activityModeRaw) ?? .steps
@@ -635,8 +636,11 @@ struct WorkoutsView: View {
             workoutController.isPresenting = true
             return
         }
+        guard !isStartingWorkout else { return }
+        isStartingWorkout = true
 
         Task {
+            defer { isStartingWorkout = false }
             await workoutController.startWorkout(type: type, targetSteps: targetSteps)
         }
     }

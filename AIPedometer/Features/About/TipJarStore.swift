@@ -41,6 +41,11 @@ final class TipJarStore {
     private let pendingPurchaseDefaults: UserDefaults
     private let onTransactionEventHandled: @MainActor @Sendable (TipJarTransactionEvent) -> Void
     private var hasPersistedPendingPurchase: Bool
+    private var settlementGeneration: UInt64 = 0
+    private var reconcileActive = false
+    private var reconcileCapturedGeneration: UInt64 = 0
+    private var everSettledSuccess = false
+    @ObservationIgnored var formalTraceObserver: (@MainActor @Sendable (FormalTraceObservation) -> Void)?
 
     private static let pendingPurchaseKey = "TipJarStore.pendingPurchase"
     private static let pendingPurchasePhaseKey = "TipJarStore.pendingPurchasePhase"
@@ -323,14 +328,32 @@ final class TipJarStore {
     }
 
     private func reconcilePurchaseAttempt() async {
-        guard Self.purchaseMarkerPhase(in: pendingPurchaseDefaults) == .attempting else { return }
-        if await driver.hasVerifiedUnfinishedTransaction(productID: AppConstants.TipJar.productID) {
+        guard Self.purchaseMarkerPhase(in: pendingPurchaseDefaults) == .attempting else {
+            emitTipJarFormalTrace(action: "LoadProductComplete")
+            return
+        }
+        let gen = settlementGeneration
+        reconcileActive = true
+        reconcileCapturedGeneration = gen
+        emitTipJarFormalTrace(action: "LoadProductComplete")
+        defer { reconcileActive = false }
+
+        let hasUnfinished = await driver.hasVerifiedUnfinishedTransaction(productID: AppConstants.TipJar.productID)
+        reconcileActive = false
+        guard gen == settlementGeneration,
+              purchaseState != .success,
+              Self.purchaseMarkerPhase(in: pendingPurchaseDefaults) == .attempting else {
+            emitTipJarFormalTrace(action: "CommitReconcile")
+            return
+        }
+        if hasUnfinished {
             setPurchaseMarker(.pending)
             purchaseState = .pending
         } else {
             setPendingPurchase(false)
             purchaseState = .idle
         }
+        emitTipJarFormalTrace(action: "CommitReconcile")
     }
 
     private static func purchaseMarkerPhase(in defaults: UserDefaults) -> PurchaseMarkerPhase? {
@@ -345,17 +368,53 @@ final class TipJarStore {
         _ transactionID: String,
         surfaceSuccess: Bool
     ) async {
+        settlementGeneration &+= 1
         // Persist the verified handoff before the irreversible StoreKit finish.
         // If the process ends first, StoreKit redelivers the unfinished transaction.
         pendingPurchaseDefaults.set(transactionID, forKey: Self.verifiedSettlementKey)
         setPendingPurchase(false)
         if surfaceSuccess {
             purchaseState = .success
+            everSettledSuccess = true
         }
+        emitTipJarFormalTrace(action: "SettleVerifiedTransaction")
         await driver.finish(transactionID: transactionID)
         if pendingPurchaseDefaults.string(forKey: Self.verifiedSettlementKey) == transactionID {
             pendingPurchaseDefaults.removeObject(forKey: Self.verifiedSettlementKey)
         }
+    }
+
+    func emitTipJarFormalTrace(action: String?) {
+        guard let formalTraceObserver else { return }
+        let loadString = switch loadState {
+        case .idle: "idle"
+        case .loading: "loading"
+        case .loaded: "loaded"
+        case .failed: "idle"
+        }
+        let purchaseString = switch purchaseState {
+        case .idle, .cancelled, .failed: "idle"
+        case .purchasing: "purchasing"
+        case .pending: "pending"
+        case .success: "success"
+        }
+        let markerString = switch Self.purchaseMarkerPhase(in: pendingPurchaseDefaults) {
+        case nil: "none"
+        case .attempting: "attempting"
+        case .pending: "pending"
+        }
+        formalTraceObserver(FormalTraceObservation(
+            action: action,
+            state: [
+                "loadState": .string(loadString),
+                "purchaseState": .string(purchaseString),
+                "marker": .string(markerString),
+                "settlementGen": .int(Int(settlementGeneration % 4) + 1),
+                "reconcileActive": .bool(reconcileActive),
+                "reconcileCapturedGen": .int(Int(reconcileCapturedGeneration % 4) + 1),
+                "everSettledSuccess": .bool(everSettledSuccess)
+            ]
+        ))
     }
 }
 

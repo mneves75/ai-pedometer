@@ -64,8 +64,13 @@ final class WorkoutSessionController {
     private var accumulatedDistance: Double = 0
     private var lastLiveActivityUpdateAt: Date?
     private var lastLiveActivityUpdateSteps: Int?
+    private var liveActivityThrottleGeneration: UInt64 = 0
+    private var inFlightThrottleGeneration: UInt64 = 0
+    private var isStartingSession = false
     private var isTerminatingSession = false
+    private var orphanCleanupCompleted = false
     @ObservationIgnored private var orphanedActivityCleanup: Task<Void, Never>?
+    @ObservationIgnored var formalTraceObserver: (@MainActor @Sendable (FormalTraceObservation) -> Void)?
     private var recoveryLookupSucceeded = false
 
     private(set) var state: WorkoutState = .idle
@@ -106,8 +111,12 @@ final class WorkoutSessionController {
         // launch and is showing frozen metrics. Clear it here rather than waiting for the user to act on
         // the recovered session, which they may never do. `startWorkout` awaits this task before requesting
         // a new activity, so a late-running cleanup can never end the activity this process just started.
-        orphanedActivityCleanup = Task { [liveActivityManager] in
+        orphanedActivityCleanup = Task { [weak self, liveActivityManager] in
             await liveActivityManager.endOrphanedActivities()
+            await MainActor.run {
+                self?.orphanCleanupCompleted = true
+                self?.emitFormalTrace(action: "FinishCleanup")
+            }
         }
     }
 
@@ -136,9 +145,31 @@ final class WorkoutSessionController {
     }
 
     func startWorkout(type: WorkoutType, targetSteps: Int?) async {
+        guard !isStartingSession else {
+            if activeSession != nil {
+                isPresenting = true
+            }
+            return
+        }
+        guard activeSession == nil else {
+            isPresenting = true
+            return
+        }
+
+        let awaitedOrphanCleanup: Bool
         if let orphanedActivityCleanup {
+            let needsWait = !orphanCleanupCompleted
+            awaitedOrphanCleanup = needsWait
+            if needsWait {
+                isStartingSession = true
+                emitFormalTrace(action: "StartWorkoutEnter")
+            }
             await orphanedActivityCleanup.value
             self.orphanedActivityCleanup = nil
+            isStartingSession = false
+        } else {
+            awaitedOrphanCleanup = false
+            orphanCleanupCompleted = true
         }
         if !recoveryLookupSucceeded {
             loadRecoverableSession()
@@ -170,6 +201,7 @@ final class WorkoutSessionController {
         accumulatedSteps = 0
         accumulatedDistance = 0
         transition(.start)
+        emitFormalTrace(action: awaitedOrphanCleanup ? "StartWorkoutResume" : "StartWorkoutEnter")
         isPresenting = true
 
         do {
@@ -201,6 +233,7 @@ final class WorkoutSessionController {
             metricsSource.stop()
             return
         }
+        emitFormalTrace(action: "PromotePreparingToActive")
         liveActivityManager.start(type: type)
         await refreshMetrics()
         guard !isTerminatingSession, case .active = state, activeSession?.id == session.id else {
@@ -222,6 +255,7 @@ final class WorkoutSessionController {
         updateTask?.cancel()
         transition(.pause)
         resetLiveActivityThrottle()
+        emitFormalTrace(action: "PauseWorkout")
     }
 
     func resumeWorkout() {
@@ -243,6 +277,7 @@ final class WorkoutSessionController {
         lastError = nil
         transition(.resume)
         resetLiveActivityThrottle()
+        emitFormalTrace(action: "ResumeWorkout")
         startMetricsLoop()
     }
 
@@ -299,6 +334,8 @@ final class WorkoutSessionController {
         await endLiveMetrics(discarded: false)
         pauseStartedAt = nil
         lastError = nil
+        resetLiveActivityThrottle()
+        emitFormalTrace(action: "FinishWorkoutBegin")
 
         await reconcileHealthKitExport(for: session)
 
@@ -312,6 +349,8 @@ final class WorkoutSessionController {
         )
         transition(.finish(summary: summary))
         resetSession()
+        isTerminatingSession = false
+        emitFormalTrace(action: "FinishWorkoutCommit")
     }
 
     func finishRecoverableWorkout() async {
@@ -439,6 +478,38 @@ final class WorkoutSessionController {
             lastError = .metricsUnavailable
         }
     }
+
+    func emitFormalTrace(action: String?) {
+        guard let formalTraceObserver else { return }
+        let phaseString = switch state {
+        case .idle: "idle"
+        case .preparing: "preparing"
+        case .active: "active"
+        case .paused: "paused"
+        case .completed: "completed"
+        case .failed: "failed"
+        }
+        let settledCompleted: Bool = if case .completed = state {
+            true
+        } else {
+            isTerminatingSession
+        }
+        let activeSessionsCount = (!isTerminatingSession && activeSession != nil) ? 1 : 0
+        formalTraceObserver(FormalTraceObservation(
+            action: action,
+            state: [
+                "cleanupDone": .bool(orphanCleanupCompleted),
+                "isStarting": .bool(isStartingSession),
+                "phase": .string(phaseString),
+                "activeSessions": .int(activeSessionsCount),
+                "isTerminating": .bool(isTerminatingSession),
+                "inFlightThrottleGen": .int(Int(inFlightThrottleGeneration)),
+                "throttleGen": .int(Int(liveActivityThrottleGeneration % 3) + 1),
+                "throttleSet": .bool(lastLiveActivityUpdateAt != nil),
+                "settledCompleted": .bool(settledCompleted)
+            ]
+        ))
+    }
 }
 
 private extension WorkoutSessionController {
@@ -547,14 +618,24 @@ private extension WorkoutSessionController {
         }
 
         if shouldUpdateLiveActivity(steps: metrics.steps, at: updateDate) {
+            let throttleGen = liveActivityThrottleGeneration
+            inFlightThrottleGeneration = (throttleGen % 3) + 1
+            emitFormalTrace(action: "BeginLiveActivityUpdate")
             let distanceKilometers = metrics.distance / 1000
             await liveActivityManager.update(
                 steps: metrics.steps,
                 distance: distanceKilometers,
                 calories: metrics.calories
             )
-            lastLiveActivityUpdateAt = updateDate
-            lastLiveActivityUpdateSteps = metrics.steps
+            inFlightThrottleGeneration = 0
+            // Ignore a stalled pre-pause update that completes after throttle reset or state change.
+            if throttleGen == liveActivityThrottleGeneration,
+               !isTerminatingSession,
+               case .active = state {
+                lastLiveActivityUpdateAt = updateDate
+                lastLiveActivityUpdateSteps = metrics.steps
+            }
+            emitFormalTrace(action: "CommitLiveActivityUpdate")
         }
     }
 
@@ -599,6 +680,7 @@ private extension WorkoutSessionController {
     func resetLiveActivityThrottle() {
         lastLiveActivityUpdateAt = nil
         lastLiveActivityUpdateSteps = nil
+        liveActivityThrottleGeneration &+= 1
     }
 
     func endLiveMetrics(discarded: Bool) async {
@@ -617,16 +699,28 @@ private extension WorkoutSessionController {
     }
 
     func resetState() {
+        let wasResettableTerminalState: Bool = switch state {
+        case .completed, .failed: true
+        default: false
+        }
         lastError = nil
         pauseStartedAt = nil
         totalPausedDuration = 0
         lastPersistedAt = nil
         accumulatedSteps = 0
         accumulatedDistance = 0
-        resetLiveActivityThrottle()
+        lastLiveActivityUpdateAt = nil
+        lastLiveActivityUpdateSteps = nil
+        inFlightThrottleGeneration = 0
         isExpeditionModeActive = false
-        stateMachine = WorkoutStateMachine()
-        state = .idle
+        transition(.reset)
+        if state != .idle {
+            stateMachine = WorkoutStateMachine()
+            state = .idle
+        }
+        if wasResettableTerminalState {
+            emitFormalTrace(action: "ResetCompleted")
+        }
     }
 
     func resetSession() {
@@ -641,7 +735,12 @@ private extension WorkoutSessionController {
         lastPersistedAt = nil
         accumulatedSteps = 0
         accumulatedDistance = 0
-        resetLiveActivityThrottle()
+        if case .completed = state {
+            lastLiveActivityUpdateAt = nil
+            lastLiveActivityUpdateSteps = nil
+        } else {
+            resetLiveActivityThrottle()
+        }
         isExpeditionModeActive = false
         isPresenting = false
     }
@@ -666,6 +765,7 @@ private extension WorkoutSessionController {
     func isCurrentPreparingSession(_ session: WorkoutSession) -> Bool {
         guard !isTerminatingSession else { return false }
         guard activeSession === session else { return false }
+        guard session.endTime == nil, session.deletedAt == nil else { return false }
         guard case .preparing = state else { return false }
         return true
     }

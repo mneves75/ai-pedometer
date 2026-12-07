@@ -229,19 +229,35 @@ struct ActiveWorkoutView: View {
 
     private var statusSubtitle: String {
         switch workoutController.state {
+        case .idle:
+            L10n.localized("Ready", comment: "Workout idle status subtitle")
+        case .preparing:
+            L10n.localized("Starting", comment: "Workout preparing status subtitle")
+        case .active:
+            L10n.localized("In Progress", comment: "Workout status subtitle")
         case .paused:
             L10n.localized("Paused", comment: "Workout status subtitle")
-        default:
-            L10n.localized("In Progress", comment: "Workout status subtitle")
+        case .completed:
+            L10n.localized("Completed", comment: "Workout completed status subtitle")
+        case .failed:
+            L10n.localized("Failed", comment: "Workout failed status subtitle")
         }
     }
 
     private var statusTint: Color {
         switch workoutController.state {
+        case .idle:
+            DesignTokens.Colors.textSecondary
+        case .preparing:
+            DesignTokens.Colors.accent
+        case .active:
+            DesignTokens.Colors.success
         case .paused:
             DesignTokens.Colors.warning
-        default:
-            DesignTokens.Colors.success
+        case .completed:
+            DesignTokens.Colors.accent
+        case .failed:
+            DesignTokens.Colors.red
         }
     }
 
