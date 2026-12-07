@@ -135,6 +135,8 @@ final class StepTrackingService: StepTrackingServiceProtocol {
 
         if activitySettings.activityMode != previousSettings.activityMode {
             let startOfDay = calculator.startOfDay(for: now())
+            weeklyRefreshGeneration += 1
+            streakRefreshGeneration += 1
             configureLiveUpdates(for: activitySettings.activityMode, startOfDay: startOfDay)
             if previousSettings.activityMode == .steps, activitySettings.activityMode == .wheelchairPushes {
                 emitStepTrackingFormalTrace(action: "SwitchToWheelchair", capturedStartOfDay: startOfDay, refreshInFlight: isRefreshInFlight)
@@ -368,6 +370,8 @@ final class StepTrackingService: StepTrackingServiceProtocol {
     func refreshStreak() async {
         invalidateStreakRefresh()
         let generation = streakRefreshGeneration
+        let capturedStartOfDay = calculator.startOfDay(for: now())
+        let capturedMode = ActivitySettings.current(userDefaults: userDefaults).activityMode
         guard HealthKitSyncSettings.isEnabled(userDefaults: userDefaults) else {
             if currentStreak != 0 {
                 currentStreak = 0
@@ -378,12 +382,16 @@ final class StepTrackingService: StepTrackingServiceProtocol {
         do {
             let result = try await streakCalculator.calculateCurrentStreak()
             guard generation == streakRefreshGeneration,
+                  !calculator.didCrossMidnight(previousDate: capturedStartOfDay, currentDate: now()),
+                  ActivitySettings.current(userDefaults: userDefaults).activityMode == capturedMode,
                   HealthKitSyncSettings.isEnabled(userDefaults: userDefaults) else { return }
             currentStreak = result.count
             updateSharedData()
             evaluateBadges(steps: nil, streak: result.count)
         } catch {
             guard generation == streakRefreshGeneration,
+                  !calculator.didCrossMidnight(previousDate: capturedStartOfDay, currentDate: now()),
+                  ActivitySettings.current(userDefaults: userDefaults).activityMode == capturedMode,
                   HealthKitSyncSettings.isEnabled(userDefaults: userDefaults) else { return }
             Loggers.tracking.error("streak.refresh_failed", metadata: ["error": String(describing: error)])
         }
@@ -393,6 +401,7 @@ final class StepTrackingService: StepTrackingServiceProtocol {
     func refreshWeeklySummaries() async -> Result<Void, any Error> {
         weeklyRefreshGeneration += 1
         let generation = weeklyRefreshGeneration
+        let capturedStartOfDay = calculator.startOfDay(for: now())
         guard HealthKitSyncSettings.isEnabled(userDefaults: userDefaults) else {
             weeklySummaries = []
             updateSharedData()
@@ -401,7 +410,10 @@ final class StepTrackingService: StepTrackingServiceProtocol {
         }
         if !LaunchConfiguration.isUITesting() {
             let healthAvailable = await ensureHealthAuthorizationIfNeeded()
-            guard generation == weeklyRefreshGeneration else { return .success(()) }
+            guard generation == weeklyRefreshGeneration,
+                  !calculator.didCrossMidnight(previousDate: capturedStartOfDay, currentDate: now()) else {
+                return .success(())
+            }
             guard healthAvailable else {
                 weeklySummaries = []
                 updateSharedData()
@@ -425,7 +437,11 @@ final class StepTrackingService: StepTrackingServiceProtocol {
                 manualStepLength: settings.manualStepLength,
                 dailyGoal: effectiveGoal
             )
-            guard generation == weeklyRefreshGeneration else { return .success(()) }
+            guard generation == weeklyRefreshGeneration,
+                  !calculator.didCrossMidnight(previousDate: capturedStartOfDay, currentDate: now()),
+                  ActivitySettings.current(userDefaults: userDefaults).activityMode == settings.activityMode else {
+                return .success(())
+            }
             weeklySummaries = summaries.map { summary in
                 let resolvedGoal = goalService.goal(forDayContaining: summary.date) ?? effectiveGoal
                 let mergedSummary = mergeCurrentDaySummaryIfNeeded(summary, activityMode: settings.activityMode)
@@ -445,7 +461,10 @@ final class StepTrackingService: StepTrackingServiceProtocol {
             Loggers.tracking.info("weekly.refresh_success", metadata: ["count": "\(summaries.count)"])
             return .success(())
         } catch {
-            guard generation == weeklyRefreshGeneration else { return .success(()) }
+            guard generation == weeklyRefreshGeneration,
+                  !calculator.didCrossMidnight(previousDate: capturedStartOfDay, currentDate: now()) else {
+                return .success(())
+            }
             Loggers.tracking.error("weekly.refresh_failed", metadata: ["error": String(describing: error)])
             return .failure(error)
         }
@@ -591,6 +610,8 @@ final class StepTrackingService: StepTrackingServiceProtocol {
     }
 
     private func resetTodayForRollover(at date: Date) {
+        weeklyRefreshGeneration += 1
+        streakRefreshGeneration += 1
         todaySteps = 0
         todayDistance = 0
         todayFloors = 0

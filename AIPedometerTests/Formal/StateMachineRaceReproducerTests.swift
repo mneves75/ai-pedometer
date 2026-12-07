@@ -422,6 +422,82 @@ struct StateMachineRaceReproducerTests {
         #expect(testDefaults.defaults.sharedStepData?.weeklySteps == [4_200, 0])
     }
 
+    @Test("Pre-midnight weekly refresh returning after midnight rollover never overwrites rolled weekly snapshot")
+    func preMidnightWeeklySummaryDoesNotOverwriteMidnightRollover() async throws {
+        let testDefaults = TestUserDefaults()
+        defer { testDefaults.reset() }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(secondsFromGMT: 0))
+        let day0Start = try #require(
+            calendar.date(from: DateComponents(year: 2026, month: 12, day: 6, hour: 0, minute: 0, second: 0))
+        )
+        let day1Now = try #require(
+            calendar.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 23, minute: 59, second: 58))
+        )
+        let day1Start = calendar.startOfDay(for: day1Now)
+        let day2Now = try #require(
+            calendar.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 0, minute: 5, second: 0))
+        )
+        var currentNow = day1Now
+        let healthKit = MockHealthKitService()
+        healthKit.stepsToReturn = 4_200
+        let motion = MockMotionService()
+
+        let service = StepTrackingService(
+            healthKitService: healthKit,
+            motionService: motion,
+            healthAuthorization: HealthKitAuthorization(),
+            goalService: GoalService(persistence: PersistenceController(inMemory: true)),
+            badgeService: BadgeService(persistence: PersistenceController(inMemory: true)),
+            dataStore: SharedDataStore(userDefaults: testDefaults.defaults),
+            streakCalculator: MockStreakCalculator(result: StreakResult(count: 0, todayIncluded: false, streakStartDate: nil)),
+            userDefaults: testDefaults.defaults,
+            calculator: DailyStepCalculator(calendar: calendar),
+            now: { currentNow },
+            sendToWatch: { _ in }
+        )
+
+        await service.start()
+        let initialSummaries = [
+            DailyStepSummary(date: day0Start, steps: 6_000, distance: 4_500, floors: 4, calories: 240, goal: 10_000),
+            DailyStepSummary(date: day1Start, steps: 4_200, distance: 3_150, floors: 2, calories: 168, goal: 10_000)
+        ]
+        healthKit.dailySummariesToReturn = initialSummaries
+        await service.refreshWeeklySummaries()
+        #expect(testDefaults.defaults.sharedStepData?.weeklySteps == [6_000, 4_200])
+
+        // Suspend a pre-midnight weekly query on Day 1.
+        let weeklyEntered = ReproLatch()
+        let releaseWeekly = ReproLatch()
+        healthKit.fetchDailySummariesHandler = { _ in
+            weeklyEntered.signal()
+            await releaseWeekly.wait()
+            return initialSummaries
+        }
+
+        let staleWeeklyTask = Task { await service.refreshWeeklySummaries() }
+        await weeklyEntered.wait()
+
+        // Cross midnight and roll Today forward before the suspended weekly query completes.
+        currentNow = day2Now
+        healthKit.stepsToReturn = 25
+        await service.refreshTodayData()
+
+        #expect(service.weeklySummaries.map(\.steps) == [4_200, 0])
+        #expect(testDefaults.defaults.sharedStepData?.weeklySteps == [4_200, 0])
+
+        releaseWeekly.signal()
+        _ = await staleWeeklyTask.value
+
+        #expect(service.weeklySummaries.map(\.steps) == [4_200, 0])
+        #expect(testDefaults.defaults.sharedStepData?.weeklySteps == [4_200, 0])
+        #expect(
+            testDefaults.defaults.sharedStepData?
+                .normalizedForRendering(at: day2Now, calendar: calendar)
+                .weeklySteps == [4_200, 0]
+        )
+    }
+
     @Test("TipJar reconcilePurchaseAttempt never clobbers a verified transaction settled mid-await")
     func tipJarReconcileDoesNotClobberMidFlightSuccess() async throws {
         let suiteName = "TipJarRaceRepro.\(UUID().uuidString)"
