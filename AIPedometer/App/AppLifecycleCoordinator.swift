@@ -72,6 +72,9 @@ final class AppLifecycleCoordinator {
         guard scenePhase == .active else {
             flushSharedData()
             lastPhase = scenePhase
+            if scenePhase == .background {
+                hasHandledInitialActive = true
+            }
             if let activeRefresh {
                 activeRefresh.task.cancel()
                 await waitForActiveRefresh(activeRefresh)
@@ -115,7 +118,11 @@ final class AppLifecycleCoordinator {
         // The SwiftUI task may have captured an older Environment value before startup awaited.
         // Prefer the latest phase observed by this coordinator and use the supplied value only
         // when no scene transition has reached us yet.
-        await handle(scenePhase: currentPhase ?? initialPhase)
+        let resolvedPhase = currentPhase ?? initialPhase
+        if resolvedPhase != .active {
+            hasHandledInitialActive = true
+        }
+        await handle(scenePhase: resolvedPhase)
     }
 
     private func performActiveRefresh(generation: Int) async {

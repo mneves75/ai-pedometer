@@ -223,6 +223,7 @@ final class MockMotionService: MotionServiceProtocol {
     var snapshotToReturn = PedometerSnapshot(steps: 0, distance: 0, floorsAscended: 0)
     var errorToThrow: (any Error)?
     var queryCallCount = 0
+    private(set) var stopLiveUpdatesCallCount = 0
 
     func startLiveUpdates(
         from startDate: Date,
@@ -237,6 +238,7 @@ final class MockMotionService: MotionServiceProtocol {
     }
 
     func stopLiveUpdates() {
+        stopLiveUpdatesCallCount += 1
         liveUpdateHandler = nil
     }
 

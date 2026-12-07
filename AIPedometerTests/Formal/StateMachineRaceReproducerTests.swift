@@ -129,7 +129,7 @@ struct StateMachineRaceReproducerTests {
     }
 
     @Test("Switching to wheelchair mode while a steps refresh is suspended aborts the steps commit")
-    func modeSwitchToWheelchairDuringRefreshAbortsStepsCommit() async {
+    func modeSwitchToWheelchairDuringRefreshAbortsStepsCommit() async throws {
         let testDefaults = TestUserDefaults()
         defer { testDefaults.reset() }
         let healthKit = MockHealthKitService()
@@ -165,7 +165,7 @@ struct StateMachineRaceReproducerTests {
             forKey: AppConstants.UserDefaultsKeys.activityTrackingMode
         )
         let settingsRefresh = Task { await service.applySettingsChange() }
-        await Task.yield()
+        try await waitForRaceCondition { motion.stopLiveUpdatesCallCount == 1 }
 
         releaseFetch.signal()
         await staleStepsRefresh.value
@@ -280,6 +280,73 @@ struct StateMachineRaceReproducerTests {
 
         day1LiveHandler(PedometerSnapshot(steps: 9_999, distance: 7_500, floorsAscended: 10))
         #expect(service.todaySteps == 350)
+    }
+
+    @Test("Post-midnight weekly summary never merges yesterday's in-memory steps before or during daily refresh")
+    func postMidnightWeeklySummaryDoesNotMergeYesterdaySteps() async throws {
+        let testDefaults = TestUserDefaults()
+        defer { testDefaults.reset() }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(secondsFromGMT: 0))
+        let day1Now = try #require(
+            calendar.date(from: DateComponents(year: 2026, month: 12, day: 7, hour: 23, minute: 59, second: 58))
+        )
+        let day2Now = try #require(
+            calendar.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 0, minute: 5, second: 0))
+        )
+        let day2Start = calendar.startOfDay(for: day2Now)
+        var currentNow = day1Now
+        let healthKit = MockHealthKitService()
+        healthKit.stepsToReturn = 4_200
+        let motion = MockMotionService()
+
+        let service = StepTrackingService(
+            healthKitService: healthKit,
+            motionService: motion,
+            healthAuthorization: HealthKitAuthorization(),
+            goalService: GoalService(persistence: PersistenceController(inMemory: true)),
+            badgeService: BadgeService(persistence: PersistenceController(inMemory: true)),
+            dataStore: SharedDataStore(userDefaults: testDefaults.defaults),
+            streakCalculator: MockStreakCalculator(result: StreakResult(count: 0, todayIncluded: false, streakStartDate: nil)),
+            userDefaults: testDefaults.defaults,
+            calculator: DailyStepCalculator(calendar: calendar),
+            now: { currentNow },
+            sendToWatch: { _ in }
+        )
+
+        await service.start()
+        #expect(service.todaySteps == 4_200)
+
+        currentNow = day2Now
+        healthKit.dailySummariesToReturn = [
+            DailyStepSummary(date: day2Start, steps: 0, distance: 0, floors: 0, calories: 0, goal: 10_000)
+        ]
+
+        // Sub-case A: weekly refresh runs on Day 2 before daily refresh resets yesterday's totals.
+        await service.refreshWeeklySummaries()
+        #expect(service.weeklySummaries.first?.steps == 0)
+        #expect(testDefaults.defaults.sharedStepData?.weeklySteps == [0])
+
+        // Sub-case B: daily refresh starts on Day 2 and suspends on HealthKit while weekly refresh completes.
+        let fetchEntered = ReproLatch()
+        let releaseFetch = ReproLatch()
+        healthKit.fetchStepsHandler = { _, _ in
+            fetchEntered.signal()
+            await releaseFetch.wait()
+            return 25
+        }
+
+        let dailyRefresh = Task { await service.refreshTodayData() }
+        await fetchEntered.wait()
+        #expect(service.todaySteps == 0)
+
+        await service.refreshWeeklySummaries()
+        #expect(service.weeklySummaries.first?.steps == 0)
+        #expect(testDefaults.defaults.sharedStepData?.weeklySteps == [0])
+
+        releaseFetch.signal()
+        await dailyRefresh.value
+        #expect(service.todaySteps == 25)
     }
 
     @Test("TipJar reconcilePurchaseAttempt never clobbers a verified transaction settled mid-await")

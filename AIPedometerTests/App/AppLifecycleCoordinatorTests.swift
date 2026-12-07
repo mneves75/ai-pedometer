@@ -432,6 +432,87 @@ struct AppLifecycleCoordinatorTests {
         #expect(todayRefreshes == 2)
         #expect(foregroundRefreshes == 1)
     }
+
+    @Test("Backgrounding during startup ensures first active return runs full refresh")
+    func backgroundDuringStartupRefreshesOnFirstActiveReturn() async {
+        var startupComplete = false
+        var healthAuthRefreshes = 0
+        var todayRefreshes = 0
+        var streakRefreshes = 0
+        var foregroundRefreshes = 0
+
+        let coordinator = AppLifecycleCoordinator(
+            isTesting: { false },
+            isOnboardingCompleted: { true },
+            isStartupComplete: { startupComplete },
+            refreshHealthAuthorization: { healthAuthRefreshes += 1 },
+            refreshMotionAuthorization: {},
+            refreshAIAvailability: {},
+            refreshCoachSession: {},
+            clearInsightCacheIfNeeded: {},
+            refreshTodayData: { todayRefreshes += 1 },
+            refreshStreak: { streakRefreshes += 1 },
+            performForegroundRefresh: { foregroundRefreshes += 1 },
+            skipDataRefreshOnInitialActive: true
+        )
+
+        await coordinator.handle(scenePhase: .active)
+        await coordinator.handle(scenePhase: .background)
+        startupComplete = true
+        await coordinator.handleStartupCompletion(scenePhase: .active)
+
+        #expect(healthAuthRefreshes == 0)
+        #expect(todayRefreshes == 0)
+        #expect(streakRefreshes == 0)
+        #expect(foregroundRefreshes == 0)
+
+        await coordinator.handle(scenePhase: .active)
+
+        #expect(healthAuthRefreshes == 1)
+        #expect(todayRefreshes == 1)
+        #expect(streakRefreshes == 1)
+        #expect(foregroundRefreshes == 1)
+    }
+
+    @Test("Startup completion while inactive refreshes on next active transition")
+    func inactiveAtStartupCompletionRefreshesOnNextActiveReturn() async {
+        var startupComplete = false
+        var healthAuthRefreshes = 0
+        var todayRefreshes = 0
+        var streakRefreshes = 0
+        var foregroundRefreshes = 0
+
+        let coordinator = AppLifecycleCoordinator(
+            isTesting: { false },
+            isOnboardingCompleted: { true },
+            isStartupComplete: { startupComplete },
+            refreshHealthAuthorization: { healthAuthRefreshes += 1 },
+            refreshMotionAuthorization: {},
+            refreshAIAvailability: {},
+            refreshCoachSession: {},
+            clearInsightCacheIfNeeded: {},
+            refreshTodayData: { todayRefreshes += 1 },
+            refreshStreak: { streakRefreshes += 1 },
+            performForegroundRefresh: { foregroundRefreshes += 1 },
+            skipDataRefreshOnInitialActive: true
+        )
+
+        await coordinator.handle(scenePhase: .inactive)
+        startupComplete = true
+        await coordinator.handleStartupCompletion(scenePhase: .inactive)
+
+        #expect(healthAuthRefreshes == 0)
+        #expect(todayRefreshes == 0)
+        #expect(streakRefreshes == 0)
+        #expect(foregroundRefreshes == 0)
+
+        await coordinator.handle(scenePhase: .active)
+
+        #expect(healthAuthRefreshes == 1)
+        #expect(todayRefreshes == 1)
+        #expect(streakRefreshes == 1)
+        #expect(foregroundRefreshes == 1)
+    }
 }
 
 @MainActor

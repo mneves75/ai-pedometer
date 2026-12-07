@@ -189,6 +189,15 @@ final class StepTrackingService: StepTrackingServiceProtocol {
         let currentDate = now()
         let startOfDay = calculator.startOfDay(for: currentDate)
         let capturedMode = activitySettings.activityMode
+        let hasStalePreviousDayTotals = (
+            todaySteps > 0
+                || todayDistance > 0
+                || todayFloors > 0
+                || todayHeartRateSample != nil
+        ) && calculator.didCrossMidnight(previousDate: lastUpdated, currentDate: currentDate)
+        if hasStalePreviousDayTotals {
+            resetTodayForRollover(at: currentDate)
+        }
         restartLiveUpdatesIfStaleDay(for: capturedMode, startOfDay: startOfDay, currentDate: currentDate)
         isRefreshInFlight = true
         refreshInFlightActivityMode = capturedMode
@@ -923,7 +932,11 @@ final class StepTrackingService: StepTrackingServiceProtocol {
         // decision here) instead of a one-off `Calendar.current`, so the current-day merge stays
         // consistent with `seedLiveBaseline`/`currentBaseline` and is exercisable under a fixed
         // test calendar.
-        guard !calculator.didCrossMidnight(previousDate: summary.date, currentDate: now()) else {
+        let currentDate = now()
+        guard !calculator.didCrossMidnight(previousDate: summary.date, currentDate: currentDate) else {
+            return summary
+        }
+        guard !calculator.didCrossMidnight(previousDate: lastUpdated, currentDate: currentDate) else {
             return summary
         }
 
