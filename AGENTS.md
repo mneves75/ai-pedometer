@@ -22,22 +22,12 @@ green while the toolchain is unusable.
 
 ## Apple platform references
 
-The maintainer's global contract owns the general Apple documentation rule (bundled Xcode docs,
-developer.apple.com pages fetched as Markdown); it is not repeated here and does not load in CI
-or a fresh clone. What is specific to this repository, and holds without it:
-
-- Check API behavior against the docs bundled with the Xcode `preflight.sh` actually
-  resolved, never an assumed one. Append
-  `../PlugIns/IDEIntelligenceChat.framework/Versions/A/Resources/AdditionalDocumentation`
-  to that resolved Developer directory. `xcode-select -p` can differ from an explicit
-  pin; see [toolchain selection](docs/agents/build-and-dev.md#xcode).
-- Skills live in `~/dev/Skills`: `swiftui-specialist`,
-  `swiftui-whats-new-27`, `audit-xcode-security-settings`, `modernize-tests`,
-  `device-interaction`. Load one when its subject matches the change; do not preload them.
-- Deployment target is iOS/watchOS 26 while the build toolchain may be 26.x or 27.x (CI selects
-  the newest installed stable supported toolchain), so an API introduced in 27 needs `#available` for the runtime and `#if compiler(>=6.3)`
-  for the 26 SDK, where the symbol does not exist. Confirm the target in `project.yml` before
-  adopting anything new.
+Verify APIs against the Xcode docs resolved by `Scripts/preflight.sh`
+(`../PlugIns/IDEIntelligenceChat.framework/Versions/A/Resources/AdditionalDocumentation`;
+see [toolchain selection](docs/agents/build-and-dev.md#xcode)). The deployment target is
+iOS/watchOS 26 while CI/local toolchains may be 26.x or 27.x, so iOS/watchOS 27 APIs
+require both `#available` and `#if compiler(>=6.3)`. Load matching `~/dev/Skills`
+on demand without preloading; see [reference details](docs/agents/reference.md).
 
 ## Working agreement
 
@@ -74,6 +64,7 @@ Read only the references relevant to the work:
 | Issue-linked acceptance and Spec review | [issue tracker](docs/agents/issue-tracker.md) |
 | App Store listing, price or Tip Jar | [store listing](store/app-store/README.md), [StoreKit](docs/appstore/howto-storekit.md) |
 | Security review | [SECURITY.md](SECURITY.md), [security guidelines](SECURITY-GUIDELINES.md) |
+| Deep delegation, delivery & Xcode ref | [reference details](docs/agents/reference.md) |
 | Significant feature or refactor | Maintain an ExecPlan under `agent_planning/`; use the installed ExecPlan guidance when available. |
 
 For engineering choices these references do not settle, consult the installed
@@ -134,24 +125,9 @@ session. Delegate substantial independent work with disjoint file ownership and
 falsifiable acceptance checks. Tell workers to preserve other changes, avoid
 nested delegation and leave cross-session memory to the primary.
 
-Model selection belongs to the runtime, not hardcoded rankings in this file.
-Honor an explicit Sol-with-Astra request: Sol executes; Astra advises on difficult
-decisions or reviews independently with fresh context. Define observable
-completion criteria up front and execute authorized follow-through. Batch
-independent reads; keep dependent edits and shared-device jobs sequential.
-Preserve the original objective, user steering, rejected approaches, artifact
-paths and open gates across compaction. Report meaningful progress and
-prefer targeted edits. Revalidate model availability and effort in the tool schema.
-Current prompting sources and task-specific verification belong in the ExecPlan,
-so a model release does not add another copied instruction catalog here.
-
-Review the actual final diff against the task and repository standards. When
-autoreview is requested or required by a release, use the installed skill on a
-frozen candidate, with P3 coverage and outputs outside the repository. Resolve
-justified findings and recheck affected evidence. One initial review and one
-post-fix rerun is the normal bound; repeated defects require simplifying the
-design. Do not treat a reviewer claim as proof or a bound as permission to ship
-a known material defect.
+Review the final diff against task and repository standards; see
+[reference details](docs/agents/reference.md) for model routing, autoreview cadence, and
+handoff rules.
 
 ## Verification
 
@@ -166,7 +142,7 @@ ast-grep ignore sources disabled, then validates agent instructions and tracked
 device identifiers. Missing tools or configuration fail the gate. Enable the
 tracked hook through `git config core.hooksPath .githooks`; never bypass it.
 
-For mobile interaction use the installed Argent instructions and matching skill.
+For mobile automation, enable `skillctl pack on argent-extra` if needed.
 List devices first, avoid a simulator another session owns, use accessibility
 trees for targets and serialize simulator test jobs. Only stop servers used by
 this session. HealthKit, motion, notification delivery and payment checks that
@@ -189,14 +165,10 @@ staged path for secrets and unrelated content. Use Conventional Commits and
 explicit paths; never clear unrelated staging or switch branches implicitly.
 Keep builds, traces, credentials and local configuration out of Git.
 
-Before beta delivery, bump the numeric version/build in `project.yml`, rename the
-`store/app-store/version/` folder to match (the App Store listing), regenerate,
-update [CHANGELOG.md](CHANGELOG.md) and relevant docs, then freeze and review.
-Inspect actual archive and IPA versions, products, entitlements and Release
-configuration. A beta tag identifies the immutable shipped commit and uses
-`v<version>-beta<count>`; never move a pushed tag. TestFlight upload, processing,
-group availability and App Store production release are distinct actions.
-Deployment does not authorize tester invitations.
+Follow the [beta delivery checklist](docs/agents/reference.md#beta-and-app-store-delivery)
+(`project.yml` bump, `store/app-store/version/`, [CHANGELOG.md](CHANGELOG.md),
+archive/IPA/entitlement inspection, `v<version>-beta<count>` tags, and distinct
+TestFlight vs App Store steps).
 
 Update the daily journal for important evidence, decisions and mistakes.
 Curate durable project facts in MEMORY.md and lessons in FOR_YOU_KNOW.md; mark
