@@ -82,53 +82,31 @@ struct HealthKitDataTool: Tool, Sendable {
             )
         }
         
+        let activity = unitName.capitalized
+        let met = L10n.localized("Goal Met", comment: "AI tool goal status when met")
+        let missed = L10n.localized("Goal Not Met", comment: "AI tool goal status when not met")
         let lines = summaries.map { summary in
-            let goalStatus = summary.steps >= summary.goal
-                ? L10n.localized("Goal Met", comment: "AI tool goal status when met")
-                : L10n.localized("Goal Not Met", comment: "AI tool goal status when not met")
-            let distanceText = Formatters.distanceString(meters: summary.distance)
-            let caloriesText = Formatters.caloriesString(summary.calories)
-            return """
-            \(Localization.format(
-                "Date: %@",
-                comment: "AI tool summary line for date",
-                summary.date.formatted(date: .abbreviated, time: .omitted)
-            ))
-            \(Localization.format(
-                "%@: %@",
-                comment: "AI tool summary line for activity unit and value",
-                unitName.capitalized,
-                Formatters.stepCountString(summary.steps)
-            ))
-            \(Localization.format(
-                "Distance: %@",
-                comment: "AI tool summary line for distance",
-                distanceText
-            ))
-            \(Localization.format(
-                "Floors: %lld",
-                comment: "AI tool summary line for floors climbed",
-                Int64(summary.floors)
-            ))
-            \(Localization.format(
-                "Calories: %@",
-                comment: "AI tool summary line for calories burned",
-                caloriesText
-            ))
-            \(Localization.format(
-                "Goal: %@ %@",
-                comment: "AI tool summary line for daily goal with unit",
-                Formatters.stepCountString(summary.goal),
-                unitName
-            ))
-            \(Localization.format(
-                "Status: %@",
-                comment: "AI tool summary line for goal status",
-                goalStatus
-            ))
-            """
+            Localization.format(
+                """
+                Date: %@
+                %@: %@
+                Distance: %@
+                Floors: %lld
+                Calories: %@
+                Goal: %@ %@
+                Status: %@
+                """,
+                comment: "One day of activity for the on-device coach",
+                summary.dateString,
+                activity, Formatters.stepCountString(summary.steps),
+                Formatters.distanceString(meters: summary.distance),
+                Int64(summary.floors),
+                Formatters.caloriesString(summary.calories),
+                Formatters.stepCountString(summary.goal), unitName,
+                summary.goalMet ? met : missed
+            )
         }
-        
+
         // The on-device model miscalculates sums and averages, so the app states them.
         let total = summaries.reduce(0) { $0 + $1.steps }
         let summaryLine = Localization.format(

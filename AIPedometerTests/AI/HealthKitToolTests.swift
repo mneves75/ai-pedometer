@@ -39,7 +39,7 @@ struct HealthKitToolTests {
         let response = try await tool.call(arguments: .init(days: 7))
 
         let unitName = ActivityTrackingMode.wheelchairPushes.unitName
-        let goalPrefix = localizedPrefix(for: "Goal: %@ %@")
+        let goalPrefix = AppLanguage.defaultLanguageCode == "pt-BR" ? "Meta:" : "Goal:"
 
         #expect(healthKit.lastFetchDailySummariesArgs?.activityMode == .wheelchairPushes)
         #expect(healthKit.lastFetchDailySummariesArgs?.days == 7)
@@ -90,8 +90,8 @@ struct HealthKitToolTests {
         )
 
         let response = try await tool.call(arguments: .init(days: 7))
-        let goalPrefix = localizedPrefix(for: "Goal: %@ %@")
-        let statusPrefix = localizedPrefix(for: "Status: %@")
+        let goalPrefix = AppLanguage.defaultLanguageCode == "pt-BR" ? "Meta:" : "Goal:"
+        let statusPrefix = "Status:"
         let goalMet = L10n.localized("Goal Met", comment: "AI tool goal status when met")
 
         #expect(goalService.currentGoal == 12_000)

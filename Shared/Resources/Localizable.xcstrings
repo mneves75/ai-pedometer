@@ -1834,23 +1834,6 @@
         }
       }
     },
-    "Calories: %@" : {
-      "comment" : "Linha de resumo para calorias",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Calories: %@"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Calorias: %@"
-          }
-        }
-      }
-    },
     "Cancel" : {
       "comment" : "Button to cancel action\nCancel button",
       "localizations" : {
@@ -2496,19 +2479,19 @@
         }
       }
     },
-    "Date: %@" : {
-      "comment" : "Linha de resumo para data",
+    "Date: %@\n%@: %@\nDistance: %@\nFloors: %lld\nCalories: %@\nGoal: %@ %@\nStatus: %@" : {
+      "comment" : "One day of activity for the on-device coach",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Date: %@"
+            "value" : "Date: %@\n%@: %@\nDistance: %@\nFloors: %lld\nCalories: %@\nGoal: %@ %@\nStatus: %@"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Data: %@"
+            "value" : "Data: %@\n%@: %@\nDistância: %@\nAndares: %lld\nCalorias: %@\nMeta: %@ %@\nStatus: %@"
           }
         }
       }
@@ -2663,23 +2646,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "A distância é calculada multiplicando sua contagem de passos pelo comprimento do seu passo."
-          }
-        }
-      }
-    },
-    "Distance: %@" : {
-      "comment" : "Linha de resumo para distância",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Distance: %@"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Distância: %@"
           }
         }
       }
@@ -3059,23 +3025,6 @@
         }
       }
     },
-    "Floors: %lld" : {
-      "comment" : "Linha de resumo para andares",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Floors: %lld"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Andares: %lld"
-          }
-        }
-      }
-    },
     "Focus on meeting your goals more days per week" : {
       "comment" : "Training goal description",
       "localizations" : {
@@ -3395,23 +3344,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Anel de Meta"
-          }
-        }
-      }
-    },
-    "Goal: %@ %@" : {
-      "comment" : "Linha de resumo para meta diária",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Goal: %@ %@"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Meta: %@ %@"
           }
         }
       }
@@ -5966,23 +5898,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Iniciando"
-          }
-        }
-      }
-    },
-    "Status: %@" : {
-      "comment" : "Linha de resumo para status da meta",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Status: %@"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Status: %@"
           }
         }
       }
