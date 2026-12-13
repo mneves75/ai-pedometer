@@ -9,11 +9,12 @@ VARIABLES
     cacheErrorPoisoned,
     flightActive,
     flightGen,
-    waiterState
+    waiterState,
+    cancellationHandled
 
 vars == <<
     cacheGen, cachePopulatedGen, cacheErrorPoisoned,
-    flightActive, flightGen, waiterState
+    flightActive, flightGen, waiterState, cancellationHandled
 >>
 
 TypeOK ==
@@ -22,6 +23,7 @@ TypeOK ==
     /\ cacheErrorPoisoned \in BOOLEAN
     /\ flightActive \in BOOLEAN
     /\ flightGen \in 1..3
+    /\ cancellationHandled \in BOOLEAN
     /\ waiterState \in {"none", "waiting", "cancelled", "done"}
 
 Init ==
@@ -31,21 +33,23 @@ Init ==
     /\ flightActive = FALSE
     /\ flightGen = 1
     /\ waiterState = "none"
+    /\ cancellationHandled = FALSE
 
 StartFlight ==
     /\ ~flightActive
     /\ flightActive' = TRUE
     /\ flightGen' = cacheGen
-    /\ UNCHANGED <<cacheGen, cachePopulatedGen, cacheErrorPoisoned, waiterState>>
+    /\ UNCHANGED <<cacheGen, cachePopulatedGen, cacheErrorPoisoned, waiterState, cancellationHandled>>
 
 EnqueueWaiter ==
     /\ flightActive
     /\ waiterState = "none"
     /\ waiterState' = "waiting"
-    /\ UNCHANGED <<cacheGen, cachePopulatedGen, cacheErrorPoisoned, flightActive, flightGen>>
+    /\ UNCHANGED <<cacheGen, cachePopulatedGen, cacheErrorPoisoned, flightActive, flightGen, cancellationHandled>>
 
 CancelWaiter ==
     /\ waiterState = "waiting"
+    /\ cancellationHandled' = TRUE
     /\ IF FIX_CANCELLABLE_WAITERS THEN
            waiterState' = "cancelled"
        ELSE
@@ -57,7 +61,7 @@ ClearCache ==
     /\ cacheGen' = cacheGen + 1
     /\ cachePopulatedGen' = 0
     /\ cacheErrorPoisoned' = FALSE
-    /\ UNCHANGED <<flightActive, flightGen, waiterState>>
+    /\ UNCHANGED <<flightActive, flightGen, waiterState, cancellationHandled>>
 
 CompleteSuccess ==
     /\ flightActive
@@ -67,7 +71,7 @@ CompleteSuccess ==
            cachePopulatedGen' = flightGen
        ELSE
            cachePopulatedGen' = cachePopulatedGen
-    /\ UNCHANGED <<cacheGen, cacheErrorPoisoned, flightGen>>
+    /\ UNCHANGED <<cacheGen, cacheErrorPoisoned, flightGen, cancellationHandled>>
 
 CompleteTransientError ==
     /\ flightActive
@@ -79,7 +83,7 @@ CompleteTransientError ==
        ELSE
            /\ cachePopulatedGen' = IF ~FIX_GEN_GUARD \/ flightGen = cacheGen THEN flightGen ELSE cachePopulatedGen
            /\ cacheErrorPoisoned' = TRUE
-    /\ UNCHANGED <<cacheGen, flightGen>>
+    /\ UNCHANGED <<cacheGen, flightGen, cancellationHandled>>
 
 Next ==
     \/ StartFlight
@@ -95,7 +99,7 @@ ObsoleteGenNeverCaches ==
     (cachePopulatedGen /= 0) => (cachePopulatedGen = cacheGen)
 
 CancelledNeverBlocked ==
-    ~(waiterState = "waiting" /\ ~flightActive)
+    waiterState = "waiting" => (flightActive /\ ~cancellationHandled)
 
 TransientErrorNotCached == ~cacheErrorPoisoned
 ====

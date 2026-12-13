@@ -1,7 +1,7 @@
 ---- MODULE StepTrackingRefresh ----
 EXTENDS Naturals
 
-CONSTANTS FIX_DAY_GUARD, FIX_WHEELCHAIR_RESET
+CONSTANTS FIX_DAY_GUARD, FIX_MODE_GUARD, FIX_WHEELCHAIR_RESET
 
 VARIABLES
     day,
@@ -55,7 +55,7 @@ CommitRefresh ==
     /\ refreshInFlight
     /\ refreshInFlight' = FALSE
     /\ concurrentFetches' = concurrentFetches - 1
-    /\ IF FIX_DAY_GUARD /\ (capturedDay /= day \/ capturedMode /= mode) THEN
+    /\ IF (FIX_DAY_GUARD /\ capturedDay /= day) \/ (FIX_MODE_GUARD /\ capturedMode /= mode) THEN
            UNCHANGED <<day, displayedDay, displayedSteps, capturedDay, capturedMode, mode, hasLiveBaseline>>
        ELSE
            /\ displayedDay' = capturedDay
@@ -89,7 +89,7 @@ Spec == Init /\ [][Next]_vars
 
 SingleFlightFetch == concurrentFetches <= 1
 
-NoStaleDayOverwrite == (day = 2 /\ displayedDay = 2) => (displayedSteps /= 100)
+NoStaleDayOverwrite == displayedDay = day /\ (day = 2 => displayedSteps /= 100)
 
 WheelchairNoBaseline == (mode = "wheelchair") => ~hasLiveBaseline
 ====

@@ -29,7 +29,8 @@ if [[ ! -d "${TLA_DIR}" ]]; then
 fi
 
 TMP_LOG="$(mktemp -t aip-everystate)"
-trap 'rm -f "${TMP_LOG}"' EXIT
+mutant_cfg="${TMP_LOG}.cfg"
+trap 'rm -f "${TMP_LOG}" "${mutant_cfg}"' EXIT
 
 checked=0
 mutants=0
@@ -38,14 +39,13 @@ for spec in "${TLA_DIR}"/*.tla; do
   base="${spec%.tla}"
   name="$(basename "${base}")"
   cfg="${base}.cfg"
-  mutant_cfg="${base}_mutant.cfg"
 
   if [[ ! -f "${cfg}" ]]; then
     echo "ERRO: configuracao ausente para ${name}: ${cfg}" >&2
     exit 1
   fi
 
-  if everystate -workers auto -config "${cfg}" "${spec}" >"${TMP_LOG}" 2>&1; then
+  if everystate -config "${cfg}" "${spec}" >"${TMP_LOG}" 2>&1; then
     echo "OK    ${name} (${cfg##*/})"
     checked=$((checked + 1))
   else
@@ -55,18 +55,29 @@ for spec in "${TLA_DIR}"/*.tla; do
     exit 1
   fi
 
-  if [[ -f "${mutant_cfg}" ]]; then
-    set +e
-    everystate -workers auto -config "${mutant_cfg}" "${spec}" >"${TMP_LOG}" 2>&1
-    mutant_status=$?
-    set -e
-    if [[ "${mutant_status}" -ne 12 ]]; then
-      echo "FAIL  ${name} mutant esperado exit 12 (invariant violation), recebeu ${mutant_status}" >&2
+  # Disable one guard at a time. A faster counterexample can otherwise hide a broken check.
+  previous_mutants=${mutants}
+  while IFS= read -r line; do
+    [[ "${line}" == *"="* ]] || continue
+    read -r guard operator value comment invariant <<<"${line}"
+    if [[ ! "${guard}" =~ ^[A-Z_]+$ || "${operator}" != "=" || "${value}" != TRUE || "${comment}" != '\*' || -z "${invariant}" ]]; then
+      echo "FAIL  ${name}: expected GUARD = TRUE \* InvariantName" >&2
+      exit 1
+    fi
+    sed -E "s/^([[:space:]]*${guard}[[:space:]]*=[[:space:]]*)TRUE/\\1FALSE/" "${cfg}" >"${mutant_cfg}"
+    mutant_status=0
+    everystate -config "${mutant_cfg}" "${spec}" >"${TMP_LOG}" 2>&1 || mutant_status=$?
+    if [[ "${mutant_status}" -ne 12 ]] || ! grep -Fq "Error: Invariant ${invariant} is violated." "${TMP_LOG}"; then
+      echo "FAIL  ${name} ${guard}: expected ${invariant} (exit 12), got exit ${mutant_status}" >&2
       cat "${TMP_LOG}" >&2
       exit 1
     fi
-    echo "OK    ${name} mutant (exit 12 counterexample confirmed)"
+    echo "OK    ${name} ${guard}=FALSE violates ${invariant}"
     mutants=$((mutants + 1))
+  done <<<"$(<"${cfg}")"
+  if [[ "${previous_mutants}" -eq "${mutants}" ]]; then
+    echo "FAIL  ${name}: missing negative control" >&2
+    exit 1
   fi
 done
 

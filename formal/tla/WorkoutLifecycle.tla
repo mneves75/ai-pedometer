@@ -94,10 +94,11 @@ StartWorkoutResume ==
 \* startWorkout completes auth + metricsSource.start and transitions .preparing -> .active
 PromotePreparingToActive ==
     /\ phase = "preparing"
-    /\ activeSessions = 1
+    \* The session is still attached during finish, but the trace counts only live owners.
     /\ IF FIX_TERMINATION_GUARD THEN ~isTerminating /\ ~settledCompleted ELSE TRUE
     /\ phase' = "active"
-    /\ UNCHANGED <<cleanupDone, startWaiters, isStarting, activeSessions, isTerminating, inFlightThrottleGen, throttleGen, throttleSet, settledCompleted, hkExports>>
+    /\ activeSessions' = 1
+    /\ UNCHANGED <<cleanupDone, startWaiters, isStarting, isTerminating, inFlightThrottleGen, throttleGen, throttleSet, settledCompleted, hkExports>>
 
 \* updateMetrics begins async liveActivityManager.update
 BeginLiveActivityUpdate ==
@@ -185,7 +186,7 @@ AtMostOneActiveSession == activeSessions <= 1
 
 ThrottleResetNeverClobbered == (phase = "paused") => ~throttleSet
 
-CompletedNeverRevertsToActive == (settledCompleted /\ ~isTerminating) => (phase /= "active" /\ activeSessions = 0)
+CompletedNeverRevertsToActive == settledCompleted => (activeSessions = 0 /\ (isTerminating \/ phase /= "active"))
 
 NoDuplicateHealthKitExport == hkExports <= 1
 ====
