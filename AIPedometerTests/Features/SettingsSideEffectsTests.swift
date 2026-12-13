@@ -130,6 +130,20 @@ struct SettingsSideEffectsTests {
         ) == .keep)
     }
 
+    @Test("A denied permission from an obsolete request cannot roll back a newer reminder")
+    func staleDenialCannotRollBackANewerReminder() async {
+        var current = true
+        let result = await SettingsSideEffects.scheduleSmartReminderIfCurrent(
+            isCurrent: { current },
+            isEnabled: { true },
+            aiAvailability: { .available },
+            ensureAuthorization: { current = false; return false },
+            scheduleReminder: { Issue.record("Unexpected scheduling"); return false },
+            cancelReminders: {}
+        )
+        #expect(result == .stale)
+    }
+
     @Test("Unavailable AI blocks smart reminder scheduling")
     func unavailableAIBlocksReminder() async {
         var scheduleCalls = 0

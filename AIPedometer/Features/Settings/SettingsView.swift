@@ -542,20 +542,21 @@ struct SettingsView: View {
             smartEnabled: smartRemindersEnabled,
             aiAvailability: aiService.availability
         )
+        if smartRemindersEnabled { smartRemindersSuspended = true }
         if plan.daily {
-            await updateDailyReminder(enabled: true)
+            await updateDailyReminder(enabled: true, restoringSaved: true)
         }
         if plan.smart {
-            await updateSmartReminders(enabled: true)
+            await resumeSavedSmartReminder()
         }
     }
 
-    private func updateDailyReminder(enabled: Bool) async {
+    private func updateDailyReminder(enabled: Bool, restoringSaved: Bool = false) async {
         isUpdatingNotifications = true
         defer { isUpdatingNotifications = false }
 
         if enabled {
-            guard await ensureNotificationAuthorization() else {
+            if !restoringSaved, !(await ensureNotificationAuthorization()) {
                 notificationsEnabled = false
                 return
             }
@@ -566,7 +567,7 @@ struct SettingsView: View {
                 )
                 Loggers.app.info("notifications.daily_goal_enabled")
             } catch {
-                notificationsEnabled = false
+                if !restoringSaved { notificationsEnabled = false }
                 showNotificationAlert(
                     message: L10n.localized("Unable to schedule notifications. Please try again.", comment: "Alert when scheduling notifications fails"),
                     offersSettings: false
@@ -580,6 +581,7 @@ struct SettingsView: View {
     }
 
     private func updateSmartReminders(enabled: Bool) async {
+        guard enabled == smartRemindersEnabled else { return }
         smartRemindersSuspended = false
         smartReminderUpdateGeneration &+= 1
         let updateGeneration = smartReminderUpdateGeneration
@@ -591,7 +593,7 @@ struct SettingsView: View {
         }
 
         guard !enabled || aiService.availability.isAvailable else {
-            smartRemindersEnabled = false
+            smartRemindersSuspended = true
             if case .unavailable(let reason) = aiService.availability {
                 showNotificationAlert(message: reason.userFacingMessage, offersSettings: false)
             }
@@ -617,7 +619,10 @@ struct SettingsView: View {
             case .scheduled:
                 Loggers.ai.info("notifications.smart_enabled")
             case .stale:
-                break
+                if smartReminderUpdateGeneration == updateGeneration,
+                   smartRemindersEnabled, !aiService.availability.isAvailable {
+                    smartRemindersSuspended = true
+                }
             case .authorizationDenied:
                 smartNotificationService.cancelAllSmartNotifications()
                 smartRemindersEnabled = false
@@ -635,6 +640,12 @@ struct SettingsView: View {
         }
     }
 
+    private func resumeSavedSmartReminder() async {
+        await smartNotificationService.resumeSuspendedReminderIfNeeded(isNotificationAuthorized: {
+            await notificationService.authorizationStatus().allowsDelivery
+        })
+    }
+
     private func enforceSmartReminderAccessIfNeeded() async {
         switch SettingsSideEffects.smartReminderAccessDecision(
             isEnabled: smartRemindersEnabled,
@@ -643,9 +654,7 @@ struct SettingsView: View {
         case .keep:
             // Recovery only: a reminder that is already scheduled is left alone, so opening Settings does
             // not regenerate it with the model. Nobody asked for this, so it never prompts or alerts.
-            await smartNotificationService.resumeSuspendedReminderIfNeeded(isNotificationAuthorized: {
-                await notificationService.authorizationStatus().allowsDelivery
-            })
+            await resumeSavedSmartReminder()
         case .disableUnavailableAI:
             // Suspend rather than erase: unavailability is often transient (the model can still be
             // downloading), and only the user clears the preference.

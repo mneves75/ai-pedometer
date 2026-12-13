@@ -563,6 +563,42 @@ struct SmartNotificationServiceTests {
         #expect(notifications.addedRequests.count == 1)
     }
 
+    @Test("Losing AI during generation preserves the saved reminder for the next recovery")
+    func resumeRetainsIntentWhenAIDisappears() async {
+        let (testDefaults, models, notifications, service) = makeResumeFixture()
+        defer { testDefaults.reset() }
+        models.beforeRespond = { [weak models] in
+            models?.availability = .unavailable(reason: .modelNotReady)
+        }
+
+        await service.resumeSuspendedReminderIfNeeded(isNotificationAuthorized: { true })
+
+        #expect(notifications.addedRequests.isEmpty)
+        #expect(testDefaults.defaults.bool(forKey: AppConstants.UserDefaultsKeys.smartRemindersSuspended))
+        #expect(testDefaults.defaults.bool(forKey: AppConstants.UserDefaultsKeys.smartRemindersEnabled))
+
+        models.beforeRespond = nil
+        models.availability = .available
+        await service.resumeSuspendedReminderIfNeeded(isNotificationAuthorized: { true })
+        #expect(models.respondCallCount == 2)
+        #expect(notifications.addedRequests.count == 1)
+        #expect(!testDefaults.defaults.bool(forKey: AppConstants.UserDefaultsKeys.smartRemindersSuspended))
+    }
+
+    @Test("Failed generation or revoked permission leaves a saved reminder ready to retry", arguments: [false, true])
+    func resumeRetriesAfterFailure(generationFails: Bool) async {
+        let (testDefaults, models, notifications, service) = makeResumeFixture()
+        defer { testDefaults.reset() }
+        if generationFails { models.respondResult = .failure(.invalidResponse) }
+        await service.resumeSuspendedReminderIfNeeded(isNotificationAuthorized: { models.respondCallCount == 0 })
+
+        #expect(models.respondCallCount == 1)
+        #expect(testDefaults.defaults.bool(forKey: AppConstants.UserDefaultsKeys.smartRemindersEnabled))
+        #expect(testDefaults.defaults.bool(forKey: AppConstants.UserDefaultsKeys.smartRemindersSuspended))
+        #expect(notifications.addedRequests.count == (generationFails ? 0 : 1))
+        #expect(notifications.addedRequests.allSatisfy { notifications.removedIdentifiers.contains($0.identifier) })
+    }
+
     @Test("Turning reminders off during generation cancels the resumed reminder")
     func resumeHonorsPreferenceTurnedOffMidGeneration() async {
         let (testDefaults, models, notifications, service) = makeResumeFixture()
