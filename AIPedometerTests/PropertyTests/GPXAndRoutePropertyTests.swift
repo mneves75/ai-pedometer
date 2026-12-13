@@ -5,6 +5,35 @@ import Testing
 
 @Suite("Property: GPX and Routes")
 struct GPXAndRoutePropertyTests {
+    @Test("Joining disconnected segments adds only the distances and climbs within each segment")
+    func disconnectedSegmentMetricsAreAdditive() throws {
+        func parse(_ segments: String) throws -> ImportedRoute {
+            let xml = "<gpx version=\"1.1\"><trk>\(segments)</trk></gpx>"
+            return try GPXRouteParser.parse(data: Data(xml.utf8), sourceFilename: "segments.gpx")
+        }
+
+        for seed: UInt64 in 1...24 {
+            var rng = SeededGenerator(seed: seed)
+            let segments = (0..<rng.nextInt(in: 2...6)).map { index in
+                let latitude = rng.nextInt(in: -70...70)
+                let elevation = index * 100
+                let change = rng.nextInt(in: -50...50)
+                return """
+                <trkseg>
+                  <trkpt lat="\(latitude)" lon="0"><ele>\(elevation)</ele></trkpt>
+                  <trkpt lat="\(latitude)" lon="0.01"><ele>\(elevation + change)</ele></trkpt>
+                </trkseg>
+                """
+            }
+            let parts = try segments.map(parse)
+            let joined = try parse(segments.joined())
+            #expect(joined.distanceMeters == parts.reduce(0) { $0 + $1.distanceMeters })
+            #expect(joined.elevationGainMeters == parts.reduce(0) { $0 + $1.elevationGainMeters })
+            #expect(joined.elevationLossMeters == parts.reduce(0) { $0 + $1.elevationLossMeters })
+            #expect(joined.previewSegments.count == segments.count)
+        }
+    }
+
     @Test("Valid multi-segment GPX inputs produce finite non-negative route metrics and ignore extension tracks")
     func validGeneratedGPXProducesFiniteNonNegativeMetrics() throws {
         for seed: UInt64 in 1...80 {
