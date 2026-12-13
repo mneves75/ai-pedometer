@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly AIPEDOMETER_XCODEGEN_VERSION="2.46.0"
-readonly AIPEDOMETER_AST_GREP_VERSION="0.44.1"
-readonly AIPEDOMETER_RIPGREP_VERSION="15.2.0"
+readonly AIPEDOMETER_XCODEGEN_VERSION="2.49.1"
+readonly AIPEDOMETER_AST_GREP_VERSION="0.51.4"
+readonly AIPEDOMETER_RIPGREP_VERSION="16.0.0"
 readonly AIPEDOMETER_ACTIONLINT_VERSION="1.7.12"
-readonly AIPEDOMETER_SHELLCHECK_VERSION="0.11.0"
+readonly AIPEDOMETER_SHELLCHECK_VERSION="0.12.0"
 
 aipedometer_ci_tool_asset() {
   local tool="$1"
@@ -21,19 +21,19 @@ aipedometer_ci_tool_asset() {
 
   case "${tool}:${arch}" in
     xcodegen:arm64 | xcodegen:x86_64)
-      printf '%s\n' "https://github.com/yonaskolb/XcodeGen/releases/download/${AIPEDOMETER_XCODEGEN_VERSION}/xcodegen.zip|4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806|zip|xcodegen/bin/xcodegen"
+      printf '%s\n' "https://github.com/yonaskolb/XcodeGen/releases/download/${AIPEDOMETER_XCODEGEN_VERSION}/xcodegen.zip|85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b|zip|xcodegen/bin/xcodegen"
       ;;
     ast-grep:arm64)
-      printf '%s\n' "https://github.com/ast-grep/ast-grep/releases/download/${AIPEDOMETER_AST_GREP_VERSION}/app-aarch64-apple-darwin.zip|0a2fef273b0ff1238b8307add911714f92021d25b919fa3ec9b6b2e046bb29cf|zip|ast-grep"
+      printf '%s\n' "https://github.com/ast-grep/ast-grep/releases/download/${AIPEDOMETER_AST_GREP_VERSION}/app-aarch64-apple-darwin.zip|84f40ecf1732d4c3adf62a1a5e4b4d02f825f05cf82acdfcd71a85e7100fea2c|zip|ast-grep"
       ;;
     ast-grep:x86_64)
-      printf '%s\n' "https://github.com/ast-grep/ast-grep/releases/download/${AIPEDOMETER_AST_GREP_VERSION}/app-x86_64-apple-darwin.zip|46584f3e4f67e9ae482de69e71e4e4aa88e68da322316fdd25ad73f2621ddbc5|zip|ast-grep"
+      printf '%s\n' "https://github.com/ast-grep/ast-grep/releases/download/${AIPEDOMETER_AST_GREP_VERSION}/app-x86_64-apple-darwin.zip|ac58607739258f84bcfa3ca1dac5cfff91f264135a9ade70893f4d2bae826ff3|zip|ast-grep"
       ;;
     ripgrep:arm64)
-      printf '%s\n' "https://github.com/BurntSushi/ripgrep/releases/download/${AIPEDOMETER_RIPGREP_VERSION}/ripgrep-${AIPEDOMETER_RIPGREP_VERSION}-aarch64-apple-darwin.tar.gz|3750b2e93f37e0c692657da574d7019a101c0084da05a790c83fd335bad973e4|tar.gz|ripgrep-${AIPEDOMETER_RIPGREP_VERSION}-aarch64-apple-darwin/rg"
+      printf '%s\n' "https://github.com/BurntSushi/ripgrep/releases/download/${AIPEDOMETER_RIPGREP_VERSION}/ripgrep-${AIPEDOMETER_RIPGREP_VERSION}-aarch64-apple-darwin.tar.gz|5a145656d5067144001bfce6648767fd3254599aa736f1ffdb7fb907760b8ca1|tar.gz|ripgrep-${AIPEDOMETER_RIPGREP_VERSION}-aarch64-apple-darwin/rg"
       ;;
     ripgrep:x86_64)
-      printf '%s\n' "https://github.com/BurntSushi/ripgrep/releases/download/${AIPEDOMETER_RIPGREP_VERSION}/ripgrep-${AIPEDOMETER_RIPGREP_VERSION}-x86_64-apple-darwin.tar.gz|af7825fcc69a2afc7a7aea55fc9af90e26421d8f20fe59df32e233c0b8a231c1|tar.gz|ripgrep-${AIPEDOMETER_RIPGREP_VERSION}-x86_64-apple-darwin/rg"
+      printf '%s\n' "https://github.com/BurntSushi/ripgrep/releases/download/${AIPEDOMETER_RIPGREP_VERSION}/ripgrep-${AIPEDOMETER_RIPGREP_VERSION}-x86_64-apple-darwin.tar.gz|aa9183b0e0bfac03c5818895ad18b75001c402d230063898abfe5a58cd413caa|tar.gz|ripgrep-${AIPEDOMETER_RIPGREP_VERSION}-x86_64-apple-darwin/rg"
       ;;
     actionlint:arm64)
       printf '%s\n' "https://github.com/rhysd/actionlint/releases/download/v${AIPEDOMETER_ACTIONLINT_VERSION}/actionlint_${AIPEDOMETER_ACTIONLINT_VERSION}_darwin_arm64.tar.gz|aba9ced2dee8d27fecca3dc7feb1a7f9a52caefa1eb46f3271ea66b6e0e6953f|tar.gz|actionlint"
@@ -42,10 +42,10 @@ aipedometer_ci_tool_asset() {
       printf '%s\n' "https://github.com/rhysd/actionlint/releases/download/v${AIPEDOMETER_ACTIONLINT_VERSION}/actionlint_${AIPEDOMETER_ACTIONLINT_VERSION}_darwin_amd64.tar.gz|5b44c3bc2255115c9b69e30efc0fecdf498fdb63c5d58e17084fd5f16324c644|tar.gz|actionlint"
       ;;
     shellcheck:arm64)
-      printf '%s\n' "https://github.com/koalaman/shellcheck/releases/download/v${AIPEDOMETER_SHELLCHECK_VERSION}/shellcheck-v${AIPEDOMETER_SHELLCHECK_VERSION}.darwin.aarch64.tar.gz|339b930feb1ea764467013cc1f72d09cd6b869ebf1013296ba9055ab2ffbd26f|tar.gz|shellcheck-v${AIPEDOMETER_SHELLCHECK_VERSION}/shellcheck"
+      printf '%s\n' "https://github.com/koalaman/shellcheck/releases/download/v${AIPEDOMETER_SHELLCHECK_VERSION}/shellcheck-v${AIPEDOMETER_SHELLCHECK_VERSION}.darwin.aarch64.tar.gz|c014f7e5f766d68c9ce6f2cd322f8c2b7e531dc7ad7f008b30ec76b6d606a307|tar.gz|shellcheck-v${AIPEDOMETER_SHELLCHECK_VERSION}/shellcheck"
       ;;
     shellcheck:x86_64)
-      printf '%s\n' "https://github.com/koalaman/shellcheck/releases/download/v${AIPEDOMETER_SHELLCHECK_VERSION}/shellcheck-v${AIPEDOMETER_SHELLCHECK_VERSION}.darwin.x86_64.tar.gz|c2c15e08df0e8fbc374c335b230a7ee958c313fa5714817a59aa59f1aa594f51|tar.gz|shellcheck-v${AIPEDOMETER_SHELLCHECK_VERSION}/shellcheck"
+      printf '%s\n' "https://github.com/koalaman/shellcheck/releases/download/v${AIPEDOMETER_SHELLCHECK_VERSION}/shellcheck-v${AIPEDOMETER_SHELLCHECK_VERSION}.darwin.x86_64.tar.gz|5d7d970bb3b1f4bbc085bb832931732628969873df9e13678cd0204ab540fc65|tar.gz|shellcheck-v${AIPEDOMETER_SHELLCHECK_VERSION}/shellcheck"
       ;;
     *)
       echo "ERRO: ferramenta de CI nao suportada: ${tool}" >&2
@@ -106,7 +106,7 @@ aipedometer_assert_tool_version() {
 
   output="${output%%$'\n'*}"
 
-  if [[ "${tool}" == "ripgrep" && "${output}" =~ ^ripgrep[[:space:]]15\.2\.0([[:space:]]\(rev[[:space:]][0-9a-f]+\))?$ ]]; then
+  if [[ "${tool}" == "ripgrep" && "${output}" =~ ^"${expected}"[[:space:]]\(rev[[:space:]][0-9a-f]+\)$ ]]; then
     return 0
   fi
   if [[ "${output}" != "${expected}" ]]; then

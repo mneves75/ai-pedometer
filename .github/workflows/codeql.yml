@@ -37,30 +37,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Select a supported Xcode (26.x or 27.x)
-        run: |
-          # Must track Scripts/lib/xcode-toolchain.sh. A hard 26-only pin silently diverged from
-          # local hosts once they moved to 27, and the runner image rotating off 26 would have
-          # killed CI outright. Newest supported wins; the resolved build is recorded as evidence.
-          XCODE_PATH=""
-          for candidate in $(printf '%s\n' /Applications/Xcode_27*.app /Applications/Xcode_26*.app | sort -rV); do
-            [[ -d "${candidate}" ]] || continue
-            # A runner image can ship a beta or release candidate beside the stable build, and
-            # `sort -rV` ranks it first. Release evidence must come from a released toolchain.
-            case "${candidate}" in *[Bb]eta*|*_RC*|*Release_Candidate*) continue ;; esac
-            XCODE_PATH="${candidate}"
-            break
-          done
-          if [[ -z "${XCODE_PATH}" ]]; then
-            echo "No supported Xcode (26.x or 27.x) found under /Applications" >&2
-            ls -d /Applications/Xcode* 2>/dev/null >&2 || true
-            exit 1
-          fi
-          sudo xcode-select -s "${XCODE_PATH}"
-          xcodebuild -version | tee -a "$GITHUB_STEP_SUMMARY"
-
-      - name: Install XcodeGen
-        run: bash Scripts/install-ci-tools.sh xcodegen
+      - uses: ./.github/actions/apple-tools
 
       - name: Generate Xcode project
         run: |
@@ -68,7 +45,7 @@ jobs:
           bash Scripts/verify-entitlements.sh
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@2892aa5e19bbd11bc0cff5427e3b750a04d9e3c2 # v4.38.2
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           languages: ${{ matrix.language }}
 
@@ -84,6 +61,6 @@ jobs:
             build
 
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@2892aa5e19bbd11bc0cff5427e3b750a04d9e3c2 # v4.38.2
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           category: "/language:${{ matrix.language }}"

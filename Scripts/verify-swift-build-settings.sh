@@ -36,25 +36,13 @@ if ! aipedometer_select_xcode >/dev/null; then
 fi
 developer_dir="${DEVELOPER_DIR:?}"
 
-# SWIFT_* settings are defined in Swift.xcspec, plus a few (SWIFT_EMIT_LOC_STRINGS) in
-# CoreBuildSystem.xcspec. Both files moved between Xcode versions; accept any copy under the
-# selected Developer dir. Built with a read loop, not `mapfile`: macOS ships bash 3.2 as /bin/bash
-# and GitHub's macOS runners use it, so a bash 4 builtin passes locally and dies in CI.
-spec_files=()
-while IFS= read -r spec_path; do
-  [[ -n "${spec_path}" ]] && spec_files+=("${spec_path}")
-done < <(find "${developer_dir}/.." \( -name 'Swift.xcspec' -o -name 'CoreBuildSystem.xcspec' \) -type f 2>/dev/null)
-if [[ "${#spec_files[@]}" -eq 0 ]]; then
-  echo "ERRO: Swift.xcspec nao encontrado sob ${developer_dir}; nao da para validar." >&2
-  echo "      Uma verificacao que nao encontra sua fonte deve falhar, nunca passar vazia." >&2
-  exit 1
-fi
-
-# Only DEFINITIONS count (`Name = "SWIFT_X";`). A name that merely appears in a spec — SWIFT_FLAGS
-# inside OTHER_SWIFT_FLAGS, or a setting referenced from a condition — is not something Xcode reads.
-known="$(rg -o --no-filename --replace '$1' '^\s*Name\s*=\s*"?(SWIFT_[A-Z0-9_]+)"?\s*;' "${spec_files[@]}" 2>/dev/null | sort -u)"
-if [[ -z "${known}" ]]; then
-  echo "ERRO: nenhum nome SWIFT_* extraido de Swift.xcspec; extracao quebrada." >&2
+# The specs move between Xcode releases. Search all copies in the selected bundle,
+# including hidden and ignored paths. Only Name definitions count, never references.
+if ! known="$(rg --no-config --hidden --no-ignore --no-filename -o \
+  -g 'Swift.xcspec' -g 'CoreBuildSystem.xcspec' \
+  --replace '$1' '^\s*Name\s*=\s*"?(SWIFT_[A-Z0-9_]+)"?\s*;' \
+  "${developer_dir}/.." | sort -u)" || [[ -z "${known}" ]]; then
+  echo "ERRO: falha ao extrair as definicoes SWIFT_* dos arquivos .xcspec de ${developer_dir}." >&2
   exit 1
 fi
 
