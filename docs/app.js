@@ -29,60 +29,51 @@ const flowSteps = {
   },
 };
 
-const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-const flowButtons = [...document.querySelectorAll("[data-flow]")];
-const flowImage = document.querySelector("#flow-image");
+const flowButtons = document.querySelectorAll("[data-flow]");
+const flowFrame = document.querySelector(".device-frame");
 const flowLabel = document.querySelector("#flow-label");
 const flowHeading = document.querySelector("#flow-heading");
 const flowCopy = document.querySelector("#flow-copy");
 
+flowSteps.start.preview = document.querySelector("#flow-image");
 let activeFlowToken = 0;
 
-async function preloadImage(src) {
-  const loader = new Image();
-  loader.src = src;
-  if (typeof loader.decode === "function") {
-    try {
-      await loader.decode();
-    } catch {
-      await new Promise((resolve) => {
-        loader.addEventListener("load", resolve, { once: true });
-        loader.addEventListener("error", resolve, { once: true });
-      });
-    }
-  }
-}
-
 async function showFlowStep(key) {
-  const step = flowSteps[key];
-  if (!step || !flowImage || !flowLabel || !flowHeading || !flowCopy) return;
-
   const token = ++activeFlowToken;
-  for (const button of flowButtons) {
-    const isActive = button.dataset.flow === key;
-    button.classList.toggle("is-active", isActive);
-    button.setAttribute("aria-pressed", String(isActive));
+  const step = flowSteps[key];
+  if (!step.preview) {
+    step.preview = new Image(300, 652);
+    step.preview.src = step.image;
+    step.preview.alt = step.alt;
+    step.preview.id = "flow-image";
   }
 
-  if (!reduceMotion) flowImage.classList.add("is-changing");
-  await preloadImage(step.image);
+  const preview = step.preview;
+  preview.loading = "eager";
+  flowFrame.setAttribute("aria-busy", "true");
+  try {
+    await preview.decode();
+  } catch {
+    if (step.preview === preview) step.preview = null;
+    return;
+  } finally {
+    if (token === activeFlowToken) flowFrame.removeAttribute("aria-busy");
+  }
   if (token !== activeFlowToken) return;
 
-  flowImage.src = step.image;
-  flowImage.alt = step.alt;
+  flowFrame.replaceChildren(preview);
   flowLabel.textContent = step.label;
   flowHeading.textContent = step.heading;
   flowCopy.textContent = step.copy;
-  flowImage.classList.remove("is-changing");
+  for (const button of flowButtons) {
+    button.setAttribute("aria-pressed", String(button.dataset.flow === key));
+  }
 }
 
 for (const button of flowButtons) {
-  button.addEventListener("click", () => {
-    void showFlowStep(button.dataset.flow);
-  });
+  button.addEventListener("click", () => showFlowStep(button.dataset.flow));
 }
 
-// Color theme toggle (honors OS prefers-color-scheme, overrides cleanly when toggled)
 const themeToggle = document.querySelector("#theme-toggle");
 const themeLabel = themeToggle?.querySelector(".theme-label");
 const themeColorMeta = document.querySelector('meta[name="theme-color"]');
@@ -130,7 +121,6 @@ darkQuery.addEventListener("change", () => {
   applyTheme(darkQuery.matches ? "dark" : "light");
 });
 
-// Accessible responsive navigation drawer below 66rem
 const navToggle = document.querySelector("#nav-toggle");
 const primaryNav = document.querySelector("#primary-nav");
 
@@ -143,6 +133,7 @@ function setNavOpen(open) {
 navToggle?.addEventListener("click", () => {
   const expanded = navToggle.getAttribute("aria-expanded") === "true";
   setNavOpen(!expanded);
+  if (!expanded) primaryNav.querySelector("a").focus({ preventScroll: true });
 });
 
 primaryNav?.addEventListener("click", (event) => {
@@ -150,5 +141,8 @@ primaryNav?.addEventListener("click", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") setNavOpen(false);
+  if (event.key === "Escape" && navToggle.getAttribute("aria-expanded") === "true") {
+    setNavOpen(false);
+    navToggle.focus({ preventScroll: true });
+  }
 });
