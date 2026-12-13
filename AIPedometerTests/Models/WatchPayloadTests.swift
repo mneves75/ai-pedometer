@@ -328,13 +328,65 @@ struct WatchPayloadTests {
             sentAt: now,
             activityMode: .steps
         )
-        let encoded = try JSONEncoder().encode(original)
+        let encoded = try original.encoded(for: [:], encoder: JSONEncoder())
         let decodedByPreviousWatch = try JSONDecoder().decode(PreviousWatchReceiverPayload.self, from: encoded)
         #expect(decodedByPreviousWatch.senderID == sender)
         #expect(decodedByPreviousWatch.revision == 42)
         #expect(decodedByPreviousWatch.todaySteps == 8_765)
         #expect(decodedByPreviousWatch.goalSteps == 10_000)
         #expect(decodedByPreviousWatch.weeklySteps == original.weeklySteps)
+    }
+
+    private var fullWeek: WatchPayload {
+        WatchPayload(
+            senderID: UUID(uuid: (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15)),
+            revision: 0x1234_5678_90AB_CDEF, todaySteps: 12_500, goalSteps: 10_000,
+            goalProgress: 1.25, currentStreak: 4, lastUpdated: Date(timeIntervalSinceReferenceDate: 42.5),
+            weeklySteps: [2_000, 10_000, 1_200, 13_000, 4_000, 6_000, 12_500],
+            sentAt: Date(timeIntervalSinceReferenceDate: 43.25), activityMode: .wheelchairPushes
+        )
+    }
+
+    @Test("Compact V1 has a stable byte layout and shares the JSON delivery order")
+    func compactWireFormat() throws {
+        let encoder = JSONEncoder()
+        let legacy = try fullWeek.encoded(for: ["snapshot": "unknown"], encoder: encoder)
+        let compact = try fullWeek.encoded(for: WatchPayload.capabilities, encoder: encoder)
+        #expect(compact == Data([
+            1, 1, 7, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+            239, 205, 171, 144, 120, 86, 52, 18, 0, 0, 0, 0, 0, 0, 244, 63,
+            0, 0, 0, 0, 0, 64, 69, 64, 0, 0, 0, 0, 0, 160, 69, 64,
+            212, 48, 0, 0, 16, 39, 0, 0, 4, 0, 0, 0, 208, 7, 0, 0,
+            16, 39, 0, 0, 176, 4, 0, 0, 200, 50, 0, 0, 160, 15, 0, 0, 112, 23, 0, 0, 212, 48, 0, 0
+        ]))
+        #expect(compact.count * 2 <= legacy.count)
+        let decoded = try #require(WatchPayload.decode(from: compact))
+        #expect(decoded == fullWeek)
+        var state = WatchPayloadAcceptanceState()
+        let accepted = state.accept(decoded)
+        #expect(accepted)
+        let duplicate = try JSONDecoder().decode(WatchPayload.self, from: legacy)
+        let acceptedDuplicate = state.accept(duplicate)
+        #expect(!acceptedDuplicate)
+    }
+
+    @Test("Compact V1 rejects truncation, surplus bytes, invalid modes, lengths and non-finite values")
+    func invalidCompactFrames() throws {
+        let valid = try fullWeek.encoded(for: WatchPayload.capabilities, encoder: JSONEncoder())
+        for length in 0..<valid.count {
+            #expect(WatchPayload.decode(from: valid.prefix(length)) == nil)
+        }
+        #expect(WatchPayload.decode(from: valid + Data([0])) == nil)
+        for (offset, value) in [(1, UInt8(2)), (2, 8), (2, 6)] {
+            var corrupt = valid
+            corrupt[offset] = value
+            #expect(WatchPayload.decode(from: corrupt) == nil)
+        }
+        for offset in [27, 35, 43] {
+            var corrupt = valid
+            corrupt.replaceSubrange(offset..<(offset + 8), with: repeatElement(UInt8.max, count: 8))
+            #expect(WatchPayload.decode(from: corrupt) == nil)
+        }
     }
 
     @Test("A retired phone installation cannot overwrite its replacement")

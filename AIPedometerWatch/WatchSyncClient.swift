@@ -39,6 +39,14 @@ final class WatchSyncClient: NSObject, WCSessionDelegate {
         // of the placeholder until the phone happens to send again. The acceptance state still rejects it if
         // a newer payload has already landed.
         handlePayload(from: session.receivedApplicationContext)
+        // The outgoing context persists independently of the phone's latest snapshot.
+        if !WatchPayload.supportsCompact(session.applicationContext) {
+            do {
+                try session.updateApplicationContext(WatchPayload.capabilities)
+            } catch {
+                Loggers.sync.warning("watch.capability_advertisement_failed")
+            }
+        }
     }
 
     nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) {

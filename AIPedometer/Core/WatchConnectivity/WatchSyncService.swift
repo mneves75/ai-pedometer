@@ -95,7 +95,8 @@ final class WatchSyncService: NSObject, WCSessionDelegate {
                 stepData: stepData,
                 now: now,
                 userDefaults: userDefaults,
-                currentSenderID: &senderID
+                currentSenderID: &senderID,
+                watchContext: session.receivedApplicationContext
             )
             Signposts.sync.event("WatchPayloadEncoded")
             var contextUpdateSucceeded = false
@@ -169,7 +170,8 @@ final class WatchSyncService: NSObject, WCSessionDelegate {
         stepData: SharedStepData,
         now: Date,
         userDefaults: UserDefaults,
-        currentSenderID: inout UUID
+        currentSenderID: inout UUID,
+        watchContext: [String: Any] = [:]
     ) throws -> Data {
         let revision = advanceRevision(userDefaults: userDefaults, currentSenderID: &currentSenderID)
         let payload = WatchPayload(
@@ -184,7 +186,7 @@ final class WatchSyncService: NSObject, WCSessionDelegate {
             sentAt: now,
             activityMode: stepData.activityMode
         )
-        return try payloadEncoder.encode(payload)
+        return try payload.encoded(for: watchContext, encoder: payloadEncoder)
     }
 
     /// `transferUserInfo` is only needed as a durability fallback when neither

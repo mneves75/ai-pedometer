@@ -1,6 +1,6 @@
 import Foundation
 
-struct WatchPayload: Codable, Sendable {
+struct WatchPayload: Codable, Equatable, Sendable {
     let senderID: UUID?
     let revision: UInt64?
     let todaySteps: Int
@@ -106,6 +106,7 @@ struct WatchPayload: Codable, Sendable {
 
     static func decode(from data: Data?) -> WatchPayload? {
         guard let data, data.count <= maxEncodedPayloadBytes else { return nil }
+        if data.first == compactVersion { return decodeCompact(data) }
         do {
             return try JSONDecoder().decode(WatchPayload.self, from: data)
         } catch {
@@ -113,6 +114,79 @@ struct WatchPayload: Codable, Sendable {
                 "error": error.localizedDescription
             ])
             return nil
+        }
+    }
+}
+
+extension WatchPayload {
+    private static let compactVersion: UInt8 = 1
+    static let capabilities = ["snapshot": "v1"]
+
+    static func supportsCompact(_ context: [String: Any]) -> Bool {
+        context["snapshot"] as? String == "v1"
+    }
+
+    // V1 is 63 bytes plus four per day. Integers and Double bit patterns are little-endian.
+    // Only a Watch advertising this version can read it. Keep the original JSON for other peers.
+    private static let fixedSize = 63
+
+    func encoded(for context: [String: Any], encoder: JSONEncoder) throws -> Data {
+        guard Self.supportsCompact(context), let senderID, let revision, let sentAt,
+              goalProgress.isFinite, lastUpdated.timeIntervalSinceReferenceDate.isFinite,
+              sentAt.timeIntervalSinceReferenceDate.isFinite,
+              weeklySteps.count <= SharedStepData.maxWeeklyEntries,
+              let today = UInt32(exactly: todaySteps), let goal = UInt32(exactly: goalSteps),
+              let streak = UInt32(exactly: currentStreak),
+              weeklySteps.allSatisfy({ UInt32(exactly: $0) != nil }) else {
+            return try encoder.encode(self)
+        }
+
+        var data = Data(capacity: Self.fixedSize + 4 * weeklySteps.count)
+        func append<T: FixedWidthInteger>(_ value: T) {
+            withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) }
+        }
+        data.append(Self.compactVersion)
+        data.append(activityMode == .steps ? 0 : 1)
+        data.append(UInt8(weeklySteps.count))
+        withUnsafeBytes(of: senderID.uuid) { data.append(contentsOf: $0) }
+        append(revision)
+        append(goalProgress.bitPattern)
+        append(lastUpdated.timeIntervalSinceReferenceDate.bitPattern)
+        append(sentAt.timeIntervalSinceReferenceDate.bitPattern)
+        append(today)
+        append(goal)
+        append(streak)
+        for day in weeklySteps { append(UInt32(day)) }
+        return data
+    }
+
+    private static func decodeCompact(_ data: Data) -> WatchPayload? {
+        data.withUnsafeBytes { bytes in
+            guard bytes.count >= fixedSize, bytes[1] <= 1 else { return nil }
+            let days = Int(bytes[2])
+            guard days <= SharedStepData.maxWeeklyEntries, bytes.count == fixedSize + 4 * days else { return nil }
+
+            func word(_ offset: Int) -> UInt64 {
+                UInt64(littleEndian: bytes.loadUnaligned(fromByteOffset: offset, as: UInt64.self))
+            }
+            func count(_ offset: Int) -> Int {
+                let value = UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: offset, as: UInt32.self))
+                return SharedStepData.clampDecodedCount(Int(clamping: value))
+            }
+            let progress = Double(bitPattern: word(27))
+            let updated = Double(bitPattern: word(35))
+            let sent = Double(bitPattern: word(43))
+            guard progress.isFinite, updated.isFinite, sent.isFinite else { return nil }
+            return WatchPayload(
+                senderID: UUID(uuid: bytes.loadUnaligned(fromByteOffset: 3, as: uuid_t.self)),
+                revision: word(19),
+                todaySteps: count(51), goalSteps: count(55),
+                goalProgress: SharedStepData.clampDecodedProgress(progress), currentStreak: count(59),
+                lastUpdated: Date(timeIntervalSinceReferenceDate: updated),
+                weeklySteps: (0..<days).map { count(fixedSize + 4 * $0) },
+                sentAt: Date(timeIntervalSinceReferenceDate: sent),
+                activityMode: bytes[1] == 0 ? .steps : .wheelchairPushes
+            )
         }
     }
 }
