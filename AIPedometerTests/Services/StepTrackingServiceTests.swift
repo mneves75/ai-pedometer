@@ -1731,6 +1731,46 @@ struct DependencyInjectionTests {
 
 @Suite("Refresh Ordering Tests")
 struct RefreshOrderingTests {
+    @Test("Changing HealthKit sync retires pending Today and weekly results", arguments: [false, true])
+    @MainActor
+    func syncChangeRetiresPendingResults(reenable: Bool) async {
+        let defaults = TestUserDefaults()
+        defer { defaults.reset() }
+        let key = AppConstants.UserDefaultsKeys.healthKitSyncEnabled
+        defaults.defaults.set(true, forKey: key)
+        let healthKit = MockHealthKitService()
+        let steps = ControlledAsyncResults<Int>()
+        let week = ControlledAsyncResults<[DailyStepSummary]>()
+        healthKit.fetchStepsHandler = { _, _ in try await steps.value(for: 1) }
+        healthKit.fetchDailySummariesHandler = { call in try await week.value(for: call) }
+        let persistence = PersistenceController(inMemory: true)
+        let (service, _) = makeService(
+            healthKit: healthKit, motion: MockMotionService(),
+            userDefaults: defaults.defaults, persistence: persistence
+        )
+
+        let todayTask = Task { await service.refreshTodayData() }
+        let weeklyTask = Task { await service.refreshWeeklySummaries() }
+        await steps.waitUntilEntered(1)
+        await week.waitUntilEntered(1)
+        defaults.defaults.set(false, forKey: key)
+        if reenable {
+            service.invalidatePendingRefreshes()
+            defaults.defaults.set(true, forKey: key)
+        }
+        await steps.succeed(1, with: 12_000)
+        await todayTask.value
+        await week.succeed(1, with: [
+            DailyStepSummary(date: .now, steps: 12_000, distance: 9_000, floors: 3, calories: 480, goal: 10_000)
+        ])
+        _ = await weeklyTask.value
+
+        #expect(service.todaySteps == 0)
+        #expect(service.weeklySummaries.isEmpty)
+        #expect(defaults.defaults.sharedStepData == nil)
+        #expect(BadgeService(persistence: persistence).earnedBadgeTypes().isEmpty)
+    }
+
     @Test("Newest weekly refresh wins when an older request finishes last")
     @MainActor
     func newestWeeklyRefreshWins() async {
@@ -1852,7 +1892,7 @@ struct RefreshOrderingTests {
         await results.waitUntilEntered(1)
         testDefaults.defaults.set(false, forKey: AppConstants.UserDefaultsKeys.healthKitSyncEnabled)
         if reenableBeforeCompletion {
-            service.invalidateStreakRefresh()
+            service.invalidatePendingRefreshes()
             testDefaults.defaults.set(true, forKey: AppConstants.UserDefaultsKeys.healthKitSyncEnabled)
         }
         await results.succeed(

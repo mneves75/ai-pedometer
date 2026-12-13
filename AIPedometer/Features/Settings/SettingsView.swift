@@ -322,12 +322,18 @@ struct SettingsView: View {
             .accessibilityValue(healthAccessStatusText)
             .accessibilityIdentifier(A11yID.Settings.healthAccessRow)
 
-            Toggle(isOn: $healthKitEnabled) {
+            Toggle(isOn: Binding(
+                get: { healthKitEnabled },
+                set: { enabled in
+                    guard healthKitEnabled != enabled else { return }
+                    healthKitEnabled = enabled
+                    trackingService.invalidatePendingRefreshes()
+                }
+            )) {
                 Label(L10n.localized("HealthKit Sync", comment: "Settings toggle for HealthKit synchronization"), systemImage: "heart.fill")
                     .foregroundStyle(DesignTokens.Colors.pink)
             }
             .onChange(of: healthKitEnabled) {
-                trackingService.invalidateStreakRefresh()
                 HapticService.shared.selection()
                 Loggers.sync.info(
                     "sync.toggle_updated",
