@@ -4,5 +4,5 @@
   "marketingUrl": "https://mneves75.github.io/ai-pedometer/",
   "promotionalText": "Acompanhe passos, metas e treinos com IA no próprio aparelho. Compra única, sem assinatura. O app nunca envia seus dados de saúde a nós nem a terceiros.",
   "supportUrl": "https://www.conhecendotudo.com.br/pt/apps/suporte/aipedometer/",
-  "whatsNew": "• Interface refinada no iOS 26 e watchOS com gráficos nativos em Swift Charts no Histórico, melhor contraste no Modo Claro e widgets atualizados.\n• Abertura mais rápida e até 85% menos tráfego de sincronização com o Apple Watch.\n• Validação reforçada em rotas GPX, links do Coach IA e melhorias internas de segurança e estabilidade."
+  "whatsNew": "• A sincronização com o Apple Watch atualizado usa menos dados.\n• Resumos de distância e atividade mais rápidos.\n• Ao desativar a sincronização com o app Saúde, as atualizações pendentes deixam de alterar seu progresso."
 }

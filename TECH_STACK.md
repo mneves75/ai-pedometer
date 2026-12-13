@@ -5,7 +5,7 @@ Derived from current code and documentation.
 ## Language and Tooling
 - Swift 6.2
 - Xcode 26.x or 27.x
-- XcodeGen (project.yml)
+- XcodeGen (project.yml), with CI tool versions and checksums in Scripts/install-ci-tools.sh
 
 ## UI
 - SwiftUI
@@ -28,7 +28,7 @@ Derived from current code and documentation.
 - UserNotifications
 
 ## Watch and Widgets
-- watchOS app (WatchConnectivity)
+- watchOS app (WatchConnectivity). The Watch advertises snapshot v1 through its outgoing application context. The phone sends 63 bytes plus four per day when supported, or legacy JSON. Both transports share the same sender and revision ordering.
 - WidgetKit (Home Screen + Lock Screen)
 - Live Activities
 
@@ -39,6 +39,7 @@ Derived from current code and documentation.
 - MetricKit
 
 ## Testing
-- Swift Testing (AIPedometerTests)
+- Swift Testing (AIPedometerTests) with deterministic property tests and trace capture
+- EveryState for bounded TLA+ checks and trace conformance
 - XCUITest (AIPedometerUITests)
 - App Store Connect CLI (`asc`) for release-readiness checks when credentials are configured

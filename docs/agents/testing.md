@@ -19,7 +19,9 @@ List devices with Argent and select an available simulator whose runtime the pro
 - Unit suite: `xcodebuild -scheme AIPedometer -destination 'platform=iOS Simulator,name=<SimName>,OS=<OSVersion>' -parallel-testing-enabled NO -only-testing:AIPedometerTests test`.
 - UI suite: the same command with `-only-testing:AIPedometerUITests`.
 - Static analysis: `xcodebuild -scheme AIPedometer -destination 'platform=iOS Simulator,name=<SimName>,OS=<OSVersion>' analyze`.
-- Script regressions: `bash -c 'set -euo pipefail; for test_script in Scripts/tests/*.sh; do bash "$test_script"; done'`.
+- Script regressions run through `python3 Scripts/run-script-tests.py` locally and in CI. Four workers share all fixtures. Failure output identifies the script. An empty suite fails.
+- Model checks use [EveryState](../../formal/README.md). Keep one failing variant per guard and check its specific invariant.
+- To repeat the public walkthrough, set `PLAYWRIGHT_MODULE` to an installed Playwright entry point and run `node Scripts/check-site.mjs`. Set `PLAYWRIGHT_EXECUTABLE_PATH` for system Chromium. The loopback test uses cold caches, a throttled connection, both viewports, failed-image recovery and recent-input shifts.
 - Shell/workflow lint: `shellcheck Scripts/*.sh Scripts/tests/*.sh Scripts/tests/fixtures/*.sh Scripts/lib/*.sh .githooks/pre-commit` and `actionlint`.
 - Development dependency audit: `pnpm audit --audit-level moderate`. Include dev dependencies (never pass `--prod`).
 - Renderer request boundary: `node --test brag-output/work/static-handler.test.mjs`. The real localhost handler must serve valid files, reject traversal and escaping symlinks, and remain available after malformed URL requests.
@@ -97,6 +99,8 @@ extraction diagnostics against the prior successful analysis. Nonzero query cove
 and a published analysis for the exact SHA are required; zero alerts alone is insufficient.
 
 ## Performance evidence
+
+Use the complete `AIPedometerTests` target or select `AIPedometerTests/HillclimbRuntimeBenchmarks`. Compare the median of three runs with the same simulator, build configuration and 15 internal samples per CPU workload. Count both directions for the Watch. The three-offer fixture compares serialized application dictionaries plus one reverse capability advertisement. Transport retries, protocol overhead and physical radio traffic require device instrumentation.
 
 Measure an identified hot path before changing it. Keep the baseline and candidate inputs, compiler optimization, host and iterations identical; use interleaved runs where feasible. Include ASCII, pt-BR and emoji for text processing. Report the distribution and workload, not just the best run.
 

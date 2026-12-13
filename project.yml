@@ -20,8 +20,8 @@ settings:
     SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     ENABLE_SWIFT_TESTING: YES
-    MARKETING_VERSION: "1.1.2"
-    CURRENT_PROJECT_VERSION: 74
+    MARKETING_VERSION: "1.1.3"
+    CURRENT_PROJECT_VERSION: 75
     ENABLE_PREVIEWS: YES
     SWIFT_EMIT_LOC_STRINGS: YES
     SWIFT_STRICT_CONCURRENCY: complete
@@ -44,7 +44,6 @@ settings:
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: ""
 schemes:
   AIPedometer:
-    shared: true
     build:
       targets:
         AIPedometer:
@@ -69,7 +68,6 @@ schemes:
   # from the real App Store sandbox, so an empty price can be diagnosed against App Store Connect
   # instead of against StoreKit/TipJar.storekit. Simulators cannot reach the sandbox; use a device.
   AIPedometer-Sandbox:
-    shared: true
     build:
       targets:
         AIPedometer:
@@ -89,9 +87,6 @@ targets:
       - path: Shared
       - path: StoreKit
         buildPhase: none
-    resources:
-      - path: AIPedometer/Resources
-      - path: Shared/Resources
     entitlements:
       path: AIPedometer/Resources/AIPedometer.entitlements
     settings:
@@ -116,8 +111,6 @@ targets:
     sources:
       - path: AIPedometerWidgets
       - path: Shared
-    resources:
-      - path: AIPedometerWidgets/Resources
     entitlements:
       path: AIPedometerWidgets/Resources/AIPedometerWidgets.entitlements
     settings:
@@ -134,8 +127,6 @@ targets:
     sources:
       - path: AIPedometerWatch
       - path: Shared
-    resources:
-      - path: AIPedometerWatch/Resources
     entitlements:
       path: AIPedometerWatch/Resources/AIPedometerWatch.entitlements
     settings:

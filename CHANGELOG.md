@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.3] - 2026-12-12
+
+Build 75.
+
+### Fixed
+
+- Retire pending Today, Motion, week and streak reads when sync or activity mode changes. Stale results can no longer update badges after an off/on toggle.
+- Preserve saved reminder preferences when restoring authorization. Retry suspended smart reminders when AI returns and ignore obsolete permission responses.
+- Keep mobile navigation above the page, reserve the theme control width and return focus on Escape. Failed and superseded preview requests leave the selected image and text together.
+
+### Changed
+
+- Reuse each measurement style and its last rendered value. Resolve historical goals in one place and format each day of a Coach response with one localized template.
+- Use compact Watch snapshots only after capability negotiation. The three-update fixture measured 859 → 418 bytes including binary property-list envelopes and one capability message. Older peers continue using JSON.
+- Reuse decoded previews and serve smaller images. The cold local HTTP walkthrough measured 119,806 → 58,859 bytes including headers. Smaller previews trade some high-density detail for transfer size. The privacy redirect no longer downloads the home stylesheet.
+- Refresh pinned Actions, XcodeGen, ast-grep, ripgrep, ShellCheck and pnpm. Share the tool setup, cache installed files only and run shell fixtures from one worker queue.
+- Expand the [bounded state checks](formal/README.md) and [historical regression properties](docs/agents/regression-properties.md).
+
 ## [1.1.2] - 2026-12-07
 
 Build 74. Seven-PR engineering overhaul across CI toolchain parity, formal state-machine & property verification, launch/runtime/wire performance optimization, iOS 26 & watchOS Liquid Glass UI/HIG polish, GitHub Pages modernization (`0` CLS, `-54.7%` Slow 3G initial payload), 6-phase security audit/hardening, dead-code pruning, and TestFlight staging preparation.
