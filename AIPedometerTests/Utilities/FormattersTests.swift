@@ -54,6 +54,23 @@ struct FormattersTests {
     }
 
     @Test
+    func repeatedLengthsFollowLocaleAndUsageAfterSwitchingBack() {
+        let metric = Locale(identifier: "en_US@measure=metric")
+        let imperial = Locale(identifier: "en_GB")
+        for locale in [metric, imperial, metric] {
+            for _ in 0..<2 {
+                let labels = [
+                    Formatters.distanceString(meters: 5_000, locale: locale),
+                    Formatters.elevationString(meters: 30, locale: locale),
+                    Formatters.stepLengthString(meters: 0.75, locale: locale),
+                ].map(normalized)
+                let expected = locale == metric ? ["5 km", "30 m", "75 cm"] : ["3.11 mi", "98 ft", "29.5 in"]
+                #expect(labels == expected)
+            }
+        }
+    }
+
+    @Test
     func unitFollowsTheUsageNotOneSystemWideChoice() {
         let canada = Locale(identifier: "en_CA")
         #expect(Formatters.distanceString(meters: 5_000, locale: canada).hasSuffix("km"))

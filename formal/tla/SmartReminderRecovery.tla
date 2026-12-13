@@ -1,7 +1,11 @@
 ---- MODULE SmartReminderRecovery ----
 EXTENDS Naturals
 
-CONSTANTS PERM_READ_PURE
+CONSTANTS PERM_READ_PURE, RECHECK_AI
+
+\* SmartNotificationService owns automatic resumption separately from the
+\* three bounded SettingsView generations. It checks availability on return.
+AutomaticResume == 4
 
 VARIABLES
     enabled,
@@ -26,7 +30,7 @@ TypeOK ==
     /\ notifAuth \in {"notDetermined", "denied", "authorized"}
     /\ scheduled \in BOOLEAN
     /\ gen \in 1..3
-    /\ inFlightGen \in 0..3
+    /\ inFlightGen \in 0..AutomaticResume
 
 Init ==
     /\ enabled = TRUE
@@ -74,7 +78,7 @@ AIBecomesAvailable ==
     /\ aiAvailable' = TRUE
     /\ IF enabled /\ suspended THEN
            /\ gen' = IF gen < 3 THEN gen + 1 ELSE 1
-           /\ inFlightGen' = gen'
+           /\ inFlightGen' = AutomaticResume
        ELSE
            /\ gen' = gen
            /\ inFlightGen' = inFlightGen
@@ -98,7 +102,9 @@ RefreshPermissionStatus ==
 FinishSchedule ==
     /\ inFlightGen > 0
     /\ inFlightGen' = 0
-    /\ IF inFlightGen = gen /\ enabled /\ aiAvailable /\ notifAuth = "authorized" THEN
+    /\ IF enabled /\ notifAuth = "authorized" /\
+           (IF inFlightGen = AutomaticResume THEN (~RECHECK_AI \/ aiAvailable)
+            ELSE inFlightGen = gen /\ aiAvailable) THEN
            /\ scheduled' = TRUE
            /\ suspended' = FALSE
        ELSE IF inFlightGen = gen THEN

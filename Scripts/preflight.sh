@@ -11,7 +11,7 @@ set -uo pipefail
 #
 # Usage:
 #   bash Scripts/preflight.sh              environment checks + the ~2s fast gate tier
-#   bash Scripts/preflight.sh --with-tests also run the shell regression suite (~25s)
+#   bash Scripts/preflight.sh --with-tests also run the shell regression suite in parallel
 #   bash Scripts/preflight.sh --quiet      only failures and the summary
 #
 # Exit 0 = everything required is present. Exit 1 = at least one REQUIRED check failed.
@@ -147,9 +147,12 @@ gate "verify-swift-build-settings.sh" /bin/bash Scripts/verify-swift-build-setti
 if [[ "${WITH_TESTS}" -eq 1 ]]; then
   say ""
   say "== Suite de scripts =="
-  for test_script in Scripts/tests/*.sh; do
-    gate "$(basename "${test_script}")" /bin/bash "${test_script}"
-  done
+  if python3 Scripts/run-script-tests.py >"${GATE_LOG}" 2>&1; then
+    [[ "${QUIET}" -eq 1 ]] || cat "${GATE_LOG}"
+  else
+    fail "Suite de scripts"
+    cat "${GATE_LOG}"
+  fi
 fi
 
 say ""

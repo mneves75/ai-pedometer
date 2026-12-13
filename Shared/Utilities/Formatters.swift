@@ -17,22 +17,21 @@ enum Formatters {
         return formatter
     }()
 
-    private struct MeasurementFormatterKey: Hashable {
+    private struct LengthPreferences: Equatable {
         let identifier: String
         let measurementSystem: String
         let decimalSeparator: String
         let groupingSeparator: String
-        let maximumFractionDigits: Int
     }
 
-    private static var cachedMeasurementFormatters: [MeasurementFormatterKey: MeasurementFormatter] = [:]
+    private static var cachedLengths: LengthFormatters?
     private static let localeObserver: any NSObjectProtocol = NotificationCenter.default.addObserver(
         forName: NSLocale.currentLocaleDidChangeNotification,
         object: nil,
         queue: .main
     ) { _ in
         Task { @MainActor in
-            Formatters.cachedMeasurementFormatters.removeAll()
+            Formatters.cachedLengths = nil
         }
     }
 
@@ -53,26 +52,22 @@ enum Formatters {
     /// Walking or route distance: meters until the value rounds to 1 km, then kilometers, or miles, as the
     /// region and the Settings > Measurement System preference choose.
     static func distanceString(meters: Double, locale: Locale = .autoupdatingCurrent) -> String {
-        let measurement = Measurement(value: meters, unit: UnitLength.meters)
-        let unit = UnitLength(forLocale: locale, usage: .road)
+        let lengths = lengths(for: locale)
         // Compared after rounding, so 999.6 m reads "1 km" rather than "1,000 m".
-        if unit == .kilometers, meters < 999.5 {
-            return lengthString(measurement, maximumFractionDigits: 0, locale: locale)
+        if lengths.road.unit == .kilometers, meters < 999.5 {
+            return lengths.meters.string(meters)
         }
-        return lengthString(measurement.converted(to: unit), maximumFractionDigits: 2, locale: locale)
+        return lengths.road.string(meters)
     }
 
     /// Elevation gain: meters or feet.
     static func elevationString(meters: Double, locale: Locale = .autoupdatingCurrent) -> String {
-        let measurement = Measurement(value: meters, unit: UnitLength.meters)
-        return lengthString(measurement.converted(to: UnitLength(forLocale: locale, usage: .general)), maximumFractionDigits: 0, locale: locale)
+        lengths(for: locale).elevation.string(meters)
     }
 
     /// Step length: centimeters or inches.
     static func stepLengthString(meters: Double, locale: Locale = .autoupdatingCurrent) -> String {
-        let unit = UnitLength(forLocale: locale, usage: .person)
-        let measurement = Measurement(value: meters, unit: UnitLength.meters).converted(to: unit)
-        return lengthString(measurement, maximumFractionDigits: unit == .centimeters ? 0 : 1, locale: locale)
+        lengths(for: locale).step.string(meters)
     }
 
     static func caloriesString(_ value: Double) -> String {
@@ -83,39 +78,60 @@ enum Formatters {
         durationFormatter.string(from: max(seconds, 0)) ?? "0m"
     }
 
-    // The unit comes from `UnitLength(forLocale:usage:)`, not `MeasurementFormatter.naturalScale`: iOS keeps
-    // the Measurement System preference outside the locale identifier (a US-region phone set to Metric
-    // reports `en_US`), and natural scale picked yards and miles from the identifier. `FormatStyle` honors
-    // that preference but ignores Settings > Number Format, which `MeasurementFormatter` honors, so the
-    // number is formatted here in the provided unit and cached per locale/preference signature.
-    private static func lengthString(
-        _ measurement: Measurement<UnitLength>,
-        maximumFractionDigits: Int,
-        locale: Locale
-    ) -> String {
+    // iOS keeps Measurement System and Number Format preferences outside the locale identifier.
+    private static func lengths(for locale: Locale) -> LengthFormatters {
         _ = localeObserver
-        let key = MeasurementFormatterKey(
+        let preferences = LengthPreferences(
             identifier: locale.identifier,
             measurementSystem: locale.measurementSystem.identifier,
             decimalSeparator: locale.decimalSeparator ?? "",
-            groupingSeparator: locale.groupingSeparator ?? "",
-            maximumFractionDigits: maximumFractionDigits
+            groupingSeparator: locale.groupingSeparator ?? ""
         )
-        let formatter: MeasurementFormatter
-        if let cached = cachedMeasurementFormatters[key] {
-            formatter = cached
-        } else {
-            let created = MeasurementFormatter()
-            created.locale = locale
-            // `.medium` keeps a space before the unit in English ("5.98 km", "98 ft"); `.short` glued it on
-            // ("5.98km") and used primes for feet and inches.
-            created.unitStyle = .medium
-            created.unitOptions = .providedUnit
-            created.numberFormatter.maximumFractionDigits = maximumFractionDigits
-            cachedMeasurementFormatters[key] = created
-            formatter = created
+        if let cachedLengths, cachedLengths.preferences == preferences { return cachedLengths }
+        let lengths = LengthFormatters(locale: locale, preferences: preferences)
+        cachedLengths = lengths
+        return lengths
+    }
+
+    private final class LengthFormatters {
+        let locale: Locale
+        let preferences: LengthPreferences
+        lazy var meters = style(.meters, digits: 0)
+        lazy var road = style(UnitLength(forLocale: locale, usage: .road), digits: 2)
+        lazy var elevation = style(UnitLength(forLocale: locale, usage: .general), digits: 0)
+        lazy var step: LengthStyle = {
+            let unit = UnitLength(forLocale: locale, usage: .person)
+            return style(unit, digits: unit == .centimeters ? 0 : 1)
+        }()
+
+        init(locale: Locale, preferences: LengthPreferences) {
+            self.locale = locale
+            self.preferences = preferences
         }
-        return formatter.string(from: measurement)
+
+        private func style(_ unit: UnitLength, digits: Int) -> LengthStyle {
+            let formatter = MeasurementFormatter()
+            formatter.locale = locale
+            formatter.unitStyle = .medium
+            formatter.unitOptions = .providedUnit
+            formatter.numberFormatter.maximumFractionDigits = digits
+            return LengthStyle(unit: unit, formatter: formatter)
+        }
+    }
+
+    private struct LengthStyle {
+        let unit: UnitLength
+        let formatter: MeasurementFormatter
+        // The visible label and accessibility value often request the same measurement.
+        var last: (bits: UInt64, text: String)?
+
+        mutating func string(_ meters: Double) -> String {
+            if let last, last.bits == meters.bitPattern { return last.text }
+            let measurement = Measurement(value: meters, unit: UnitLength.meters)
+            let text = formatter.string(from: unit == .meters ? measurement : measurement.converted(to: unit))
+            last = (meters.bitPattern, text)
+            return text
+        }
     }
 }
 

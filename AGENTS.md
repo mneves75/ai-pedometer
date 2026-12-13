@@ -60,6 +60,7 @@ Read only the references relevant to the work:
 | Swift and localization | [coding style](docs/agents/coding-style.md) |
 | Build, install, archive and debug | [build and development](docs/agents/build-and-dev.md) |
 | Tests, UI QA, performance and release evidence | [testing](docs/agents/testing.md) |
+| State transitions, invariants and regression coverage | [bounded models](formal/README.md), [bug families](docs/agents/regression-properties.md) |
 | Commits, review and beta delivery | [Git workflow](docs/agents/git-workflow.md) |
 | Issue-linked acceptance and Spec review | [issue tracker](docs/agents/issue-tracker.md) |
 | App Store listing, price or Tip Jar | [store listing](store/app-store/README.md), [StoreKit](docs/appstore/howto-storekit.md) |
@@ -93,7 +94,8 @@ independent work before requesting missing input.
   belongs to multiple targets.
 - Preserve actor ownership across suspension points. `@MainActor` alone does
   not serialize an async operation. Keep refresh chaining, generation ownership
-  and terminal workout single-flight behavior. C/ObjC callbacks invoked off-main
+  and terminal workout single-flight behavior. A settings change retires old reads even
+  if the setting returns to the original value before the read finishes. C/ObjC callbacks invoked off-main
   must not inherit main-actor isolation; inspect the SDK callback declaration.
 - The app is a one-time paid download with no subscription: every feature is
   available to whoever has the app, gated only by Apple Intelligence

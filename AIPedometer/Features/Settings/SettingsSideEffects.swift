@@ -33,8 +33,6 @@ enum SettingsSideEffects {
         smartEnabled: Bool,
         aiAvailability: AIModelAvailability
     ) -> SavedReminderReschedule {
-        // Without the model, rescheduling the smart reminder would run the path that switches it off;
-        // it stays saved and suspended, and resumes once the model is available.
         SavedReminderReschedule(daily: dailyEnabled, smart: smartEnabled && aiAvailability.isAvailable)
     }
 
@@ -91,12 +89,11 @@ enum SettingsSideEffects {
         guard isCurrent(), isEligible() else {
             return .stale
         }
-        guard await ensureAuthorization() else {
-            return .authorizationDenied
-        }
+        let authorized = await ensureAuthorization()
         guard isCurrent(), isEligible() else {
             return .stale
         }
+        guard authorized else { return .authorizationDenied }
 
         let didSchedule = await scheduleReminder()
         guard isEligible() else {

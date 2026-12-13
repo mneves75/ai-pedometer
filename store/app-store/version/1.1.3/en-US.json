@@ -4,5 +4,5 @@
   "marketingUrl": "https://mneves75.github.io/ai-pedometer/",
   "promotionalText": "Track steps, goals and workouts with on-device AI coaching. One-time purchase, no subscription. The app never sends your health data to us or to third parties.",
   "supportUrl": "https://www.conhecendotudo.com.br/en/apps/support/aipedometer/",
-  "whatsNew": "• Refined iOS 26 and watchOS design with native Swift Charts history graphs, clearer Light Mode surfaces, and updated widgets.\n• Faster app launch and up to 85% less Apple Watch sync traffic.\n• Stronger GPX route validation, AI Coach link safety, and security hardening across the app."
+  "whatsNew": "• Less data is needed to sync with an updated Apple Watch.\n• Faster distance and activity summaries.\n• Switching Health sync off now stops pending updates from changing your progress."
 }

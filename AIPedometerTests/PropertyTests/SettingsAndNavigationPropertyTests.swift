@@ -9,45 +9,29 @@ struct SettingsAndNavigationPropertyTests {
     @Test("Smart reminder recovery never drops a saved enabled preference when AI is temporarily unavailable")
     func smartReminderRecoveryPreservesPreferenceInvariants() {
         let availabilities: [AIModelAvailability] = [
-            .available,
+            .checking, .available,
             .unavailable(reason: .deviceNotEligible),
             .unavailable(reason: .appleIntelligenceNotEnabled),
-            .unavailable(reason: .modelNotReady)
+            .unavailable(reason: .modelNotReady),
+            .unavailable(reason: .unknown)
         ]
 
-        for seed: UInt64 in 1...100 {
-            var rng = SeededGenerator(seed: seed)
-            let dailyEnabled = rng.nextBool()
-            let smartEnabled = rng.nextBool()
-            let isSuspended = rng.nextBool()
-            let availability = rng.nextElement(from: availabilities)
-
-            let reschedule = SettingsSideEffects.savedRemindersToReschedule(
-                dailyEnabled: dailyEnabled,
-                smartEnabled: smartEnabled,
-                aiAvailability: availability
-            )
-            #expect(reschedule.daily == dailyEnabled)
-            if !availability.isAvailable {
-                #expect(!reschedule.smart)
-            } else {
-                #expect(reschedule.smart == smartEnabled)
-            }
-
-            let action = SettingsSideEffects.suspendedSmartReminderAction(
-                isSuspended: isSuspended,
-                isEnabled: smartEnabled,
-                aiAvailability: availability
-            )
-            if !isSuspended {
-                #expect(action == .none)
-            } else if !smartEnabled {
-                #expect(action == .clear)
-            } else if availability.isAvailable {
-                #expect(action == .resume)
-            } else {
-                // Critical invariant: enabled preference suspended while AI unavailable stays suspended, never cleared.
-                #expect(action == .none)
+        for availability in availabilities {
+            for smartEnabled in [false, true] {
+                for dailyEnabled in [false, true] {
+                    let reschedule = SettingsSideEffects.savedRemindersToReschedule(
+                        dailyEnabled: dailyEnabled, smartEnabled: smartEnabled, aiAvailability: availability
+                    )
+                    #expect(reschedule.daily == dailyEnabled)
+                    #expect(reschedule.smart == (smartEnabled && availability == .available))
+                }
+                for suspended in [false, true] {
+                    let action = SettingsSideEffects.suspendedSmartReminderAction(
+                        isSuspended: suspended, isEnabled: smartEnabled, aiAvailability: availability
+                    )
+                    #expect((action == .clear) == (suspended && !smartEnabled))
+                    #expect((action == .resume) == (suspended && smartEnabled && availability == .available))
+                }
             }
         }
     }

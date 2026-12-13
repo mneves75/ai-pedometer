@@ -96,6 +96,7 @@ final class SmartNotificationService {
 
         do {
             let content = try await generateMotivationalContent()
+            guard foundationModelsService.availability.isAvailable else { return false }
             let request = UNNotificationRequest(
                 identifier: motivationalReminderIdentifier(hour: hour, minute: minute),
                 content: content,
@@ -104,6 +105,10 @@ final class SmartNotificationService {
 
             try await notificationCenter.add(request)
 
+            guard foundationModelsService.availability.isAvailable else {
+                notificationCenter.removePendingNotificationRequests(withIdentifiers: [request.identifier])
+                return false
+            }
             Loggers.ai.info("ai.motivational_reminder_scheduled", metadata: [
                 "hour": "\(hour)",
                 "minute": "\(minute)"
@@ -139,16 +144,24 @@ final class SmartNotificationService {
         case .clear:
             userDefaults.removeObject(forKey: suspendedKey)
         case .resume:
-            guard await isNotificationAuthorized() else { return }
+            guard await isNotificationAuthorized(),
+                  userDefaults.bool(forKey: enabledKey),
+                  userDefaults.bool(forKey: suspendedKey) else { return }
             let didSchedule = await scheduleMotivationalReminder(
                 at: AppConstants.Notifications.defaultSmartReminderHour,
                 minute: AppConstants.Notifications.defaultSmartReminderMinute
             )
             guard didSchedule else { return }
-            // Generation takes seconds; the user may have turned reminders off meanwhile.
+            // Permission and preference can change while the model is generating.
+            let authorized = await isNotificationAuthorized()
             guard userDefaults.bool(forKey: enabledKey) else {
                 cancelAllSmartNotifications()
                 userDefaults.removeObject(forKey: suspendedKey)
+                return
+            }
+            guard userDefaults.bool(forKey: suspendedKey) else { return }
+            guard authorized, foundationModelsService.availability.isAvailable else {
+                cancelAllSmartNotifications()
                 return
             }
             userDefaults.removeObject(forKey: suspendedKey)

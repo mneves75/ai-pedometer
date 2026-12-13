@@ -21,7 +21,7 @@
   canvas#ring { position: absolute; inset: 0; }
 
   .phone {
-    position: absolute; background: #0d0f0e; will-change: transform, opacity;
+    position: absolute; left: 0; top: 0; background: #0d0f0e; will-change: transform, opacity;
     box-shadow: 0 0 0 2px #2a2e2c, 0 0 0 3px #545a57, 0 40px 90px rgba(0,0,0,.55), 0 0 120px rgba(52,199,89,.10);
   }
   .screen { position: absolute; overflow: hidden; background: #f2f2f7; }
@@ -126,14 +126,13 @@ function placePhone(el, cx, cy, w, { rot = 0, op = 1, fadeFrom = null, fadeTo = 
   const h = w * SR, b = w * BEZEL;
   el.style.width = `${w + 2 * b}px`;
   el.style.height = `${h + 2 * b}px`;
-  el.style.left = `${cx - w / 2 - b}px`;
-  el.style.top = `${cy - h / 2 - b}px`;
+  const x = cx - w / 2 - b, y = cy - h / 2 - b;
   el.style.borderRadius = `${w * 0.137 + b}px`;
   const scr = el.firstElementChild;
-  scr.style.left = scr.style.top = `${b}px`;
+  scr.style.transform = `translate(${b}px, ${b}px)`;
   scr.style.width = `${w}px`; scr.style.height = `${h}px`;
   scr.style.borderRadius = `${w * 0.137}px`;
-  el.style.transform = `rotate(${rot}deg) scale(${scale})`;
+  el.style.transform = `translate(${x}px, ${y}px) rotate(${rot}deg) scale(${scale})`;
   el.style.opacity = op;
   el.style.visibility = op <= 0.001 ? "hidden" : "visible";
   if (fadeFrom != null) {

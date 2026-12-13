@@ -1,0 +1,48 @@
+name: Apple build tools
+description: Select a stable Xcode and restore the tools used by this job
+inputs:
+  lint:
+    description: Include ast-grep, actionlint and ShellCheck
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Select stable Xcode 26 or 27
+      shell: bash
+      run: |
+        for candidate in $(printf '%s\n' /Applications/Xcode_27*.app /Applications/Xcode_26*.app | sort -rV); do
+          [[ -d "${candidate}" ]] || continue
+          case "${candidate}" in *[Bb]eta*|*_RC*|*Release_Candidate*) continue ;; esac
+          export DEVELOPER_DIR="${candidate}/Contents/Developer"
+          xcodebuild -version | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "DEVELOPER_DIR=${DEVELOPER_DIR}" >> "$GITHUB_ENV"
+          exit 0
+        done
+        echo "No stable Xcode 26 or 27 under /Applications" >&2
+        exit 1
+
+    - name: Cache installed binaries and XcodeGen resources
+      id: tools
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ runner.temp }}/aipedometer-ci-tools/bin
+          ${{ runner.temp }}/aipedometer-ci-tools/share
+        key: ci-tools-${{ runner.os }}-${{ runner.arch }}-lint-${{ inputs.lint }}-${{ hashFiles('Scripts/install-ci-tools.sh') }}
+
+    - name: Install missing tools or use cached binaries
+      shell: bash
+      env:
+        AIPEDOMETER_CI_TOOLS_DIR: ${{ runner.temp }}/aipedometer-ci-tools
+        CACHE_HIT: ${{ steps.tools.outputs.cache-hit }}
+        LINT: ${{ inputs.lint }}
+      run: |
+        if [[ "${CACHE_HIT}" == true ]]; then
+          echo "${AIPEDOMETER_CI_TOOLS_DIR}/bin" >> "$GITHUB_PATH"
+        else
+          tools=(xcodegen ripgrep)
+          if [[ "${LINT}" == true ]]; then
+            tools+=(ast-grep actionlint shellcheck)
+          fi
+          bash Scripts/install-ci-tools.sh "${tools[@]}"
+        fi

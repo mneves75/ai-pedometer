@@ -36,20 +36,23 @@ struct SharedStepDataPropertyTests {
         }
     }
 
-    @Test("normalizedForRendering never credits yesterday's steps or stale streaks onto future days")
-    func normalizedForRenderingDayRolloverInvariants() {
+    @Test("Widgets and Watch keep counts on their civil day across 23- and 25-hour days",
+          arguments: [(3, 8, 23), (11, 1, 25)])
+    func normalizedForRenderingDayRolloverInvariants(month: Int, day: Int, hours: Int) throws {
         var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-        let baseDate = calendar.date(from: DateComponents(year: 2026, month: 6, day: 15, hour: 12))!
+        calendar.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        let baseDate = try #require(calendar.date(from: DateComponents(year: 2026, month: month, day: day)))
+        let tomorrow = try #require(calendar.date(byAdding: .day, value: 1, to: baseDate))
+        #expect(tomorrow.timeIntervalSince(baseDate) == Double(hours * 3_600))
 
         for seed: UInt64 in 1...120 {
             var rng = SeededGenerator(seed: seed)
             let steps = rng.nextInt(in: 0...25_000)
             let goal = rng.nextInt(in: 1...20_000)
             let streak = rng.nextInt(in: 0...100)
-            let weekly = (0..<7).map { _ in rng.nextInt(in: 0...20_000) }
-            let dayOffset = rng.nextInt(in: -2...10)
-            let renderDate = calendar.date(byAdding: .day, value: dayOffset, to: baseDate)!
+            let weekly = (0..<rng.nextInt(in: 0...7)).map { _ in rng.nextInt(in: 1...20_000) }
+            let dayOffset = Int(seed % 13) - 2
+            let renderDate = try #require(calendar.date(byAdding: .day, value: dayOffset, to: baseDate))
 
             let data = SharedStepData(
                 todaySteps: steps,
@@ -61,10 +64,23 @@ struct SharedStepDataPropertyTests {
                 activityMode: rng.nextElement(from: ActivityTrackingMode.allCases)
             )
 
-            let normalized = data.normalizedForRendering(at: renderDate, calendar: calendar)
+            let normalized = try #require(SharedStepData.widgetSnapshotData(
+                stored: data, isPreview: false, at: renderDate, calendar: calendar
+            ))
+            let watch = WatchPayload(
+                todaySteps: steps, goalSteps: goal, goalProgress: data.goalProgress,
+                currentStreak: streak, lastUpdated: baseDate, weeklySteps: weekly, activityMode: data.activityMode
+            ).normalizedForRendering(at: renderDate, calendar: calendar)
+            let expectedWeek = weekly.indices.map { index in
+                dayOffset >= 0 && weekly.indices.contains(index + dayOffset) ? weekly[index + dayOffset] : 0
+            }
             #expect(normalized.goalSteps == goal)
             #expect(normalized.activityMode == data.activityMode)
-            #expect(normalized.weeklySteps.count == weekly.count)
+            #expect(normalized.weeklySteps == expectedWeek)
+            #expect(watch.weeklySteps == expectedWeek)
+            #expect(watch.todaySteps == normalized.todaySteps)
+            #expect(watch.currentStreak == normalized.currentStreak)
+            #expect(watch.goalProgress == normalized.goalProgress)
 
             if dayOffset == 0 {
                 #expect(normalized.todaySteps == steps)

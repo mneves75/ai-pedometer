@@ -4,6 +4,12 @@ The project contract is [AGENTS.md](AGENTS.md). This file records behavior and
 failure modes that are easy to miss when reading individual files. Current
 verification results belong in [MEMORY.md](MEMORY.md) and the daily journal.
 
+## Refresh and delivery ownership
+
+A Boolean cannot distinguish an uninterrupted HealthKit read from one spanning off → on. Retire the generation in the toggle setter before asynchronous work. Check it at publication, including fallback and failure paths. Use the same rule when permission or AI availability can change during reminder recovery.
+
+WatchConnectivity keeps incoming and outgoing application contexts separately. Only the incoming Watch capability allows compact phone snapshots. Retain the legacy path when no capability has arrived. Test the framed bytes and reverse message separately from raw payload sizes.
+
 ## Ownership and navigation
 
 `AIPedometerApp` creates and injects the services. `AppStartupCoordinator` owns
