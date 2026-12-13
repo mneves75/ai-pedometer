@@ -76,15 +76,7 @@ struct HealthKitDataTool: Tool, Sendable {
         let missed = L10n.localized("Goal Not Met", comment: "AI tool goal status when not met")
         let lines = summaries.map { summary in
             Localization.format(
-                """
-                Date: %@
-                %@: %@
-                Distance: %@
-                Floors: %lld
-                Calories: %@
-                Goal: %@ %@
-                Status: %@
-                """,
+                "Date: %@\n%@: %@\nDistance: %@\nFloors: %lld\nCalories: %@\nGoal: %@ %@\nStatus: %@",
                 comment: "One day of activity for the on-device coach",
                 summary.dateString,
                 activity, Formatters.stepCountString(summary.steps),
