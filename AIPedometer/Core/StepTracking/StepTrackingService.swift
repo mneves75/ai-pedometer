@@ -443,19 +443,8 @@ final class StepTrackingService: StepTrackingServiceProtocol {
                 return .success(())
             }
             weeklySummaries = summaries.map { summary in
-                let resolvedGoal = goalService.goal(forDayContaining: summary.date) ?? effectiveGoal
-                let mergedSummary = mergeCurrentDaySummaryIfNeeded(summary, activityMode: settings.activityMode)
-                guard resolvedGoal != summary.goal else {
-                    return mergedSummary
-                }
-                return DailyStepSummary(
-                    date: mergedSummary.date,
-                    steps: mergedSummary.steps,
-                    distance: mergedSummary.distance,
-                    floors: mergedSummary.floors,
-                    calories: mergedSummary.calories,
-                    goal: resolvedGoal
-                )
+                let merged = mergeCurrentDaySummaryIfNeeded(summary, activityMode: settings.activityMode)
+                return goalService.applyingHistoricalGoal(to: merged, fallback: effectiveGoal)
             }
             updateSharedData()
             Loggers.tracking.info("weekly.refresh_success", metadata: ["count": "\(summaries.count)"])

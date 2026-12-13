@@ -19,6 +19,15 @@ extension GoalServiceProtocol {
         goal(forDayContaining: date, calendar: .autoupdatingCurrent)
     }
 
+    func applyingHistoricalGoal(to summary: DailyStepSummary, fallback: Int) -> DailyStepSummary {
+        let resolved = goal(forDayContaining: summary.date) ?? fallback
+        guard resolved != summary.goal else { return summary }
+        return DailyStepSummary(
+            date: summary.date, steps: summary.steps, distance: summary.distance,
+            floors: summary.floors, calories: summary.calories, goal: resolved
+        )
+    }
+
     /// Instant-based approximation for conformers that only know `goal(for:)`.
     func goal(forDayContaining date: Date, calendar: Calendar) -> Int? {
         let dayStart = calendar.startOfDay(for: date)

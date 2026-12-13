@@ -338,18 +338,7 @@ private extension TrainingPlanService {
             manualStepLength: settings.manualStepLength,
             dailyGoal: fallbackGoal
         )
-        return summaries.map { summary in
-            let resolvedGoal = goalService.goal(forDayContaining: summary.date) ?? fallbackGoal
-            guard resolvedGoal != summary.goal else { return summary }
-            return DailyStepSummary(
-                date: summary.date,
-                steps: summary.steps,
-                distance: summary.distance,
-                floors: summary.floors,
-                calories: summary.calories,
-                goal: resolvedGoal
-            )
-        }
+        return summaries.map { goalService.applyingHistoricalGoal(to: $0, fallback: fallbackGoal) }
     }
     
     func buildPlanPrompt(

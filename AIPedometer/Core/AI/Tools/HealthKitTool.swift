@@ -57,19 +57,8 @@ struct HealthKitDataTool: Tool, Sendable {
             dailyGoal: dailyGoal
         )
         return await MainActor.run {
-            let summariesWithHistoricalGoals = summaries.map { summary in
-                let resolvedGoal = goalService.goal(forDayContaining: summary.date) ?? dailyGoal
-                guard resolvedGoal != summary.goal else { return summary }
-                return DailyStepSummary(
-                    date: summary.date,
-                    steps: summary.steps,
-                    distance: summary.distance,
-                    floors: summary.floors,
-                    calories: summary.calories,
-                    goal: resolvedGoal
-                )
-            }
-            return formatSummaries(summariesWithHistoricalGoals, unitName: settings.activityMode.unitName)
+            let resolved = summaries.map { goalService.applyingHistoricalGoal(to: $0, fallback: dailyGoal) }
+            return formatSummaries(resolved, unitName: settings.activityMode.unitName)
         }
     }
     

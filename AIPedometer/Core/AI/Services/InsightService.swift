@@ -550,23 +550,6 @@ private extension InsightService {
         let confidence: DataConfidence
     }
 
-    func resolveSummaryGoals(_ summaries: [DailyStepSummary], fallbackGoal: Int) -> [DailyStepSummary] {
-        summaries.map { summary in
-            let resolvedGoal = goalService.goal(forDayContaining: summary.date) ?? fallbackGoal
-            guard resolvedGoal != summary.goal else {
-                return summary
-            }
-            return DailyStepSummary(
-                date: summary.date,
-                steps: summary.steps,
-                distance: summary.distance,
-                floors: summary.floors,
-                calories: summary.calories,
-                goal: resolvedGoal
-            )
-        }
-    }
-    
     func fetchTodayActivityData() async -> ActivityData {
         let settings = ActivitySettings.current(userDefaults: userDefaults)
         let syncEnabled = HealthKitSyncSettings.isEnabled(userDefaults: userDefaults)
@@ -676,7 +659,8 @@ private extension InsightService {
             manualStepLength: settings.manualStepLength,
             dailyGoal: goalService.currentGoal
         )
-        let summaries = resolveSummaryGoals(rawSummaries, fallbackGoal: goalService.currentGoal)
+        let fallback = goalService.currentGoal
+        let summaries = rawSummaries.map { goalService.applyingHistoricalGoal(to: $0, fallback: fallback) }
         
         let totalSteps = summaries.reduce(0) { $0 + $1.steps }
         let averageSteps = summaries.isEmpty ? 0 : totalSteps / summaries.count
@@ -716,7 +700,8 @@ private extension InsightService {
             manualStepLength: settings.manualStepLength,
             dailyGoal: goalService.currentGoal
         )
-        return resolveSummaryGoals(summaries, fallbackGoal: goalService.currentGoal)
+        let fallback = goalService.currentGoal
+        return summaries.map { goalService.applyingHistoricalGoal(to: $0, fallback: fallback) }
     }
 
     func fallbackWeeklyAnalysis(reason: WeeklyFallbackReason) -> WeeklyTrendAnalysis {
