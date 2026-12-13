@@ -52,30 +52,22 @@ enum Formatters {
     /// Walking or route distance: meters until the value rounds to 1 km, then kilometers, or miles, as the
     /// region and the Settings > Measurement System preference choose.
     static func distanceString(meters: Double, locale: Locale = .autoupdatingCurrent) -> String {
-        let measurement = Measurement(value: meters, unit: UnitLength.meters)
         let lengths = lengths(for: locale)
-        let unit = lengths.road
         // Compared after rounding, so 999.6 m reads "1 km" rather than "1,000 m".
-        if unit == .kilometers, meters < 999.5 {
-            return lengths.whole.string(from: measurement)
+        if lengths.road.unit == .kilometers, meters < 999.5 {
+            return lengths.meters.string(meters)
         }
-        return lengths.hundredths.string(from: measurement.converted(to: unit))
+        return lengths.road.string(meters)
     }
 
     /// Elevation gain: meters or feet.
     static func elevationString(meters: Double, locale: Locale = .autoupdatingCurrent) -> String {
-        let measurement = Measurement(value: meters, unit: UnitLength.meters)
-        let lengths = lengths(for: locale)
-        return lengths.whole.string(from: measurement.converted(to: lengths.general))
+        lengths(for: locale).elevation.string(meters)
     }
 
     /// Step length: centimeters or inches.
     static func stepLengthString(meters: Double, locale: Locale = .autoupdatingCurrent) -> String {
-        let lengths = lengths(for: locale)
-        let unit = lengths.person
-        let measurement = Measurement(value: meters, unit: UnitLength.meters).converted(to: unit)
-        let formatter = unit == .centimeters ? lengths.whole : lengths.tenths
-        return formatter.string(from: measurement)
+        lengths(for: locale).step.string(meters)
     }
 
     static func caloriesString(_ value: Double) -> String {
@@ -104,25 +96,41 @@ enum Formatters {
     private final class LengthFormatters {
         let locale: Locale
         let preferences: LengthPreferences
-        lazy var road = UnitLength(forLocale: locale, usage: .road)
-        lazy var general = UnitLength(forLocale: locale, usage: .general)
-        lazy var person = UnitLength(forLocale: locale, usage: .person)
-        lazy var whole = formatter(digits: 0)
-        lazy var tenths = formatter(digits: 1)
-        lazy var hundredths = formatter(digits: 2)
+        lazy var meters = style(.meters, digits: 0)
+        lazy var road = style(UnitLength(forLocale: locale, usage: .road), digits: 2)
+        lazy var elevation = style(UnitLength(forLocale: locale, usage: .general), digits: 0)
+        lazy var step: LengthStyle = {
+            let unit = UnitLength(forLocale: locale, usage: .person)
+            return style(unit, digits: unit == .centimeters ? 0 : 1)
+        }()
 
         init(locale: Locale, preferences: LengthPreferences) {
             self.locale = locale
             self.preferences = preferences
         }
 
-        private func formatter(digits: Int) -> MeasurementFormatter {
+        private func style(_ unit: UnitLength, digits: Int) -> LengthStyle {
             let formatter = MeasurementFormatter()
             formatter.locale = locale
             formatter.unitStyle = .medium
             formatter.unitOptions = .providedUnit
             formatter.numberFormatter.maximumFractionDigits = digits
-            return formatter
+            return LengthStyle(unit: unit, formatter: formatter)
+        }
+    }
+
+    private struct LengthStyle {
+        let unit: UnitLength
+        let formatter: MeasurementFormatter
+        // The visible label and accessibility value often request the same measurement.
+        var last: (bits: UInt64, text: String)?
+
+        mutating func string(_ meters: Double) -> String {
+            if let last, last.bits == meters.bitPattern { return last.text }
+            let measurement = Measurement(value: meters, unit: UnitLength.meters)
+            let text = formatter.string(from: unit == .meters ? measurement : measurement.converted(to: unit))
+            last = (meters.bitPattern, text)
+            return text
         }
     }
 }
