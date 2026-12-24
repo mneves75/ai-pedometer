@@ -42,6 +42,7 @@
      rejected build 61 this way. A rejected build number is not reused.
   `Scripts/test-payments-device.sh` automates the same path but also creates a TestFlight group
   and invites testers; a beta delivery does not authorize those steps.
+- Give every `asc` command `--app 6778799265`, or export `ASC_APP_ID=6778799265`. The default app of the maintainer's CLI is a different one.
 - `asc doctor`: verify local ASC CLI/keychain/auth health before remote App Store Connect work.
 - `asc xcode version view --project AIPedometer.xcodeproj --target AIPedometer`: confirm generated Xcode metadata matches `project.yml`.
 - `asc validate --app "<APP_ID_ASC>" --version "<VERSION>" --platform IOS --output table`: remote App Store readiness once ASC credentials and app ID are configured.

@@ -40,6 +40,10 @@ gets a new evidence folder, so old screenshots cannot satisfy it. With
 same build, and a failed step or an empty capture fails the run. Its fixture test
 does not prove a real watch launch or render.
 
+CI also runs `testAnotherTabReplacesPushedScreens` on a 13-inch iPad, in a parallel job. No other
+UI test runs on iPad, and `testTabs` cannot: tapping the selected sidebar item does not go back to
+its root. `E2E_DEVICE` chooses the kind of simulator, only on a hosted runner.
+
 ## Debug and UI verification
 
 Before building, record `df -h .`, the selected Xcode version, the current commit

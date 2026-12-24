@@ -27,6 +27,8 @@ NavigationSplitView sidebar:
 - AI Coach
 - Settings
 
+Choosing another item closes the screens opened under the previous one.
+
 ## Dashboard
 - Daily header
 - Daily suggestion card, with or without Apple Intelligence (it may reword it and can offer another)
