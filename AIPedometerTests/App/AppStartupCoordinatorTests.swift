@@ -3,13 +3,39 @@ import Testing
 @testable import AIPedometer
 
 @MainActor
-final class StartupCounter {
+private final class StartupCounter {
     var healthRefresh = 0
     var motionRefresh = 0
     var scheduleRefresh = 0
     var watchStart = 0
     var stepTrackingStart = 0
     var initialSync = 0
+
+    var counts: [Int] {
+        [healthRefresh, motionRefresh, scheduleRefresh, watchStart, stepTrackingStart, initialSync]
+    }
+
+    func makeCoordinator(
+        isTesting: Bool = false,
+        duringMotionRefresh: @escaping @MainActor () -> Void = {},
+        duringInitialSync: @escaping @MainActor () -> Void = {}
+    ) -> AppStartupCoordinator {
+        AppStartupCoordinator(
+            isTesting: { isTesting },
+            refreshHealthAuthorization: { self.healthRefresh += 1 },
+            refreshMotionAuthorization: {
+                self.motionRefresh += 1
+                duringMotionRefresh()
+            },
+            scheduleAppRefresh: { self.scheduleRefresh += 1 },
+            startWatchSync: { self.watchStart += 1 },
+            startStepTracking: { self.stepTrackingStart += 1 },
+            performInitialSync: {
+                self.initialSync += 1
+                duringInitialSync()
+            }
+        )
+    }
 }
 
 @Suite("AppStartupCoordinator")
@@ -18,71 +44,32 @@ struct AppStartupCoordinatorTests {
     @Test("Does not start when onboarding is incomplete")
     func doesNotStartWhenOnboardingIncomplete() async {
         let counter = StartupCounter()
-        let coordinator = AppStartupCoordinator(
-            isTesting: { false },
-            refreshHealthAuthorization: { counter.healthRefresh += 1 },
-            refreshMotionAuthorization: { counter.motionRefresh += 1 },
-            scheduleAppRefresh: { counter.scheduleRefresh += 1 },
-            startWatchSync: { counter.watchStart += 1 },
-            startStepTracking: { counter.stepTrackingStart += 1 },
-            performInitialSync: { counter.initialSync += 1 }
-        )
+        let coordinator = counter.makeCoordinator()
 
         await coordinator.startIfNeeded(onboardingCompleted: false)
 
-        #expect(counter.healthRefresh == 0)
-        #expect(counter.motionRefresh == 0)
-        #expect(counter.scheduleRefresh == 0)
-        #expect(counter.watchStart == 0)
-        #expect(counter.stepTrackingStart == 0)
-        #expect(counter.initialSync == 0)
+        #expect(counter.counts == [0, 0, 0, 0, 0, 0])
     }
 
     @Test("Does not start during UI testing")
     func doesNotStartDuringUITesting() async {
         let counter = StartupCounter()
-        let coordinator = AppStartupCoordinator(
-            isTesting: { true },
-            refreshHealthAuthorization: { counter.healthRefresh += 1 },
-            refreshMotionAuthorization: { counter.motionRefresh += 1 },
-            scheduleAppRefresh: { counter.scheduleRefresh += 1 },
-            startWatchSync: { counter.watchStart += 1 },
-            startStepTracking: { counter.stepTrackingStart += 1 },
-            performInitialSync: { counter.initialSync += 1 }
-        )
+        let coordinator = counter.makeCoordinator(isTesting: true)
 
         await coordinator.startIfNeeded(onboardingCompleted: true)
 
-        #expect(counter.healthRefresh == 0)
-        #expect(counter.motionRefresh == 0)
-        #expect(counter.scheduleRefresh == 0)
-        #expect(counter.watchStart == 0)
-        #expect(counter.stepTrackingStart == 0)
-        #expect(counter.initialSync == 0)
+        #expect(counter.counts == [0, 0, 0, 0, 0, 0])
     }
 
     @Test("Starts only once after onboarding completes")
     func startsOnlyOnce() async {
         let counter = StartupCounter()
-        let coordinator = AppStartupCoordinator(
-            isTesting: { false },
-            refreshHealthAuthorization: { counter.healthRefresh += 1 },
-            refreshMotionAuthorization: { counter.motionRefresh += 1 },
-            scheduleAppRefresh: { counter.scheduleRefresh += 1 },
-            startWatchSync: { counter.watchStart += 1 },
-            startStepTracking: { counter.stepTrackingStart += 1 },
-            performInitialSync: { counter.initialSync += 1 }
-        )
+        let coordinator = counter.makeCoordinator()
 
         await coordinator.startIfNeeded(onboardingCompleted: true)
         await coordinator.startIfNeeded(onboardingCompleted: true)
 
-        #expect(counter.healthRefresh == 1)
-        #expect(counter.motionRefresh == 1)
-        #expect(counter.scheduleRefresh == 1)
-        #expect(counter.watchStart == 1)
-        #expect(counter.stepTrackingStart == 1)
-        #expect(counter.initialSync == 1)
+        #expect(counter.counts == [1, 1, 1, 1, 1, 1])
         #expect(coordinator.hasCompletedStartup)
     }
 
@@ -97,18 +84,7 @@ struct AppStartupCoordinatorTests {
         // First closure that fires during startup will cancel the surrounding Task,
         // simulating SwiftUI tearing down the `.task` modifier mid-startup.
         var cancelTask: (() -> Void)?
-        let coordinator = AppStartupCoordinator(
-            isTesting: { false },
-            refreshHealthAuthorization: { counter.healthRefresh += 1 },
-            refreshMotionAuthorization: {
-                counter.motionRefresh += 1
-                cancelTask?()
-            },
-            scheduleAppRefresh: { counter.scheduleRefresh += 1 },
-            startWatchSync: { counter.watchStart += 1 },
-            startStepTracking: { counter.stepTrackingStart += 1 },
-            performInitialSync: { counter.initialSync += 1 }
-        )
+        let coordinator = counter.makeCoordinator(duringMotionRefresh: { cancelTask?() })
 
         let firstAttempt = Task { @MainActor in
             await coordinator.startIfNeeded(onboardingCompleted: true)
@@ -140,18 +116,7 @@ struct AppStartupCoordinatorTests {
         // background/watch/pedometer work on the next attachment.
         let counter = StartupCounter()
         var cancelTask: (() -> Void)?
-        let coordinator = AppStartupCoordinator(
-            isTesting: { false },
-            refreshHealthAuthorization: { counter.healthRefresh += 1 },
-            refreshMotionAuthorization: { counter.motionRefresh += 1 },
-            scheduleAppRefresh: { counter.scheduleRefresh += 1 },
-            startWatchSync: { counter.watchStart += 1 },
-            startStepTracking: { counter.stepTrackingStart += 1 },
-            performInitialSync: {
-                counter.initialSync += 1
-                cancelTask?()
-            }
-        )
+        let coordinator = counter.makeCoordinator(duringInitialSync: { cancelTask?() })
 
         let firstAttempt = Task { @MainActor in
             await coordinator.startIfNeeded(onboardingCompleted: true)
@@ -164,36 +129,6 @@ struct AppStartupCoordinatorTests {
         cancelTask = nil
         await coordinator.startIfNeeded(onboardingCompleted: true)
 
-        #expect(counter.healthRefresh == 1)
-        #expect(counter.motionRefresh == 1)
-        #expect(counter.scheduleRefresh == 1)
-        #expect(counter.watchStart == 1)
-        #expect(counter.stepTrackingStart == 1)
-        #expect(counter.initialSync == 1)
-    }
-}
-
-@MainActor
-private final class AppStartupTestLatch {
-    private var isSignaled = false
-
-    func wait(timeout: Duration = .seconds(5)) async {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: timeout)
-
-        while !isSignaled {
-            if Task.isCancelled { return }
-            guard clock.now < deadline else {
-                Issue.record("Timed out waiting for an app-startup test rendezvous")
-                signal()
-                return
-            }
-            await Task.yield()
-        }
-    }
-
-    func signal() {
-        guard !isSignaled else { return }
-        isSignaled = true
+        #expect(counter.counts == [1, 1, 1, 1, 1, 1])
     }
 }
