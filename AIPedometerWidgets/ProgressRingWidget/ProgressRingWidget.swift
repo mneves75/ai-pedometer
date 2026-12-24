@@ -2,6 +2,7 @@ import SwiftUI
 import WidgetKit
 
 struct ProgressRingWidget: Widget {
+    /// Placed widgets are saved under this name, so it never changes.
     let kind = "ProgressRingWidget"
 
     var body: some WidgetConfiguration {

@@ -161,7 +161,7 @@ targets:
     platform: iOS
     sources:
       - path: AIPedometerUITests
-      - path: Shared/Utilities/A11yID.swift
+      - path: AIPedometer/Core/Support/A11yID.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mneves.aipedometer.uitests

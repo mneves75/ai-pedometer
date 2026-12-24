@@ -2,6 +2,7 @@ import SwiftUI
 import WidgetKit
 
 struct WeeklyChartWidget: Widget {
+    /// Placed widgets are saved under this name, so it never changes.
     let kind = "WeeklyChartWidget"
 
     var body: some WidgetConfiguration {

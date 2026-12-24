@@ -2,6 +2,7 @@ import SwiftUI
 import WidgetKit
 
 struct StepCountWidget: Widget {
+    /// Placed widgets are saved under this name, so it never changes.
     let kind = "StepCountWidget"
 
     var body: some WidgetConfiguration {

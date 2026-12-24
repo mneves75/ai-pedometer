@@ -768,9 +768,7 @@ final class StepTrackingService: StepTrackingServiceProtocol {
         dataStore.flush()
         lastWidgetReload = (now, steps, mode)
 
-        WidgetCenter.shared.reloadTimelines(ofKind: WidgetKinds.stepCount)
-        WidgetCenter.shared.reloadTimelines(ofKind: WidgetKinds.progressRing)
-        WidgetCenter.shared.reloadTimelines(ofKind: WidgetKinds.weeklyChart)
+        WidgetCenter.shared.reloadAllTimelines()
         Signposts.sync.event("WidgetTimelinesReloaded")
         #endif
     }
