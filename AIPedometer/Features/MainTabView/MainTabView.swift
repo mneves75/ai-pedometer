@@ -153,12 +153,11 @@ struct MainTabView: View {
             NavigationStack {
                 tabContent(for: selectedTab)
             }
-            // One stack serves every sidebar item, and pushes use destination links that no path binding
-            // records. A new identity per selection resets the stack, so a detail pushed under one item
-            // (Workouts → Training Plan) cannot stay above the next item's root.
-            .id(selectedTab)
         }
         .accessibilityIdentifier(A11yID.mainSplitView)
+        // The split view keeps the screens pushed in its detail column, even when the stack there gets a new
+        // identity. Only a new split view opens the next sidebar item without the previous one's screens.
+        .id(selectedTab)
     }
 
     private func tabRoot(for tab: Tab) -> some View {

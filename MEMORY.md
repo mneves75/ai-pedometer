@@ -7,7 +7,7 @@ modes in [FOR_YOU_KNOW.md](FOR_YOU_KNOW.md), and release history in
 
 ## Current state (2026-12-24)
 
-- Source 1.2.0 (76). The app computes every number, trend, target and suggestion. The on-device model may only reword one sentence, plan words or a reminder, and only for step users. Only the AI Coach needs Apple Intelligence. Measurements and open gaps are in the [journal](memory/2026-12-24.md).
+- Source 1.2.0 (77). The app computes every number, trend, target and suggestion. The on-device model may only reword one sentence, plan words or a reminder, and only for step users. Only the AI Coach needs Apple Intelligence. Measurements and open gaps are in the [journal](memory/2026-12-24.md).
 - [Formal verification](formal/README.md) covers 12 finite models and 28 independent negative controls.
 - App Store Connect on 2026-12-24, before this release: 1.1.2 is live, 1.1.3 (75) stayed in TestFlight.
 - The hosted privacy policy lives in another repository and does not mention that an imported GPX route stays on the phone until the user removes it. Needs the owner.

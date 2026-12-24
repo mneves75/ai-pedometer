@@ -64,7 +64,17 @@ jobs:
             build
 
   ios:
-    name: Build and test (iOS simulator)
+    name: Build and test (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: iOS simulator
+            device: iPhone
+          # Only an iPad shows the sidebar. The 13-inch one keeps it open in portrait.
+          - name: iPad sidebar
+            device: iPad Pro 13-inch
+            tests: -only-testing:AIPedometerUITests/AIPedometerUITests/testAnotherTabReplacesPushedScreens
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -80,13 +90,16 @@ jobs:
       - name: Generate the Xcode project
         run: xcodegen generate
 
-      - name: Build, unit tests and UI tests
-        run: bash Scripts/e2e-simulator.sh
+      - name: Build and test
+        env:
+          E2E_DEVICE: ${{ matrix.device }}
+          TESTS: ${{ matrix.tests }}
+        run: bash Scripts/e2e-simulator.sh ${TESTS:+"${TESTS}"}
 
       - name: Keep the evidence of a failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e
+          name: e2e-${{ matrix.device }}
           path: output
           retention-days: 14

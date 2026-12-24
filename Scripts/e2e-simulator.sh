@@ -7,6 +7,7 @@
 # E2E_WATCH_UDID=<id> also installs, launches and photographs the watch app from the same build.
 # E2E_OUT_DIR moves the evidence, to a folder that must not exist yet: old evidence is never overwritten.
 # E2E_DERIVED_DATA moves the build products.
+# E2E_DEVICE starts the name of the simulator a hosted runner chooses, "iPhone" by default.
 #
 # Other sessions own simulators on this machine, and simctl also accepts names and "booted", so an exact
 # ID is required. Only a GitHub-hosted runner, which is thrown away afterwards, may choose its own.
@@ -25,22 +26,22 @@ watch="${E2E_WATCH_UDID:-}"
 # reports a frozen main thread that way, and a retry would hide it.
 simulator_failure='NSMachErrorDomain|server died|Failed to initialize for UI testing|AX loaded notification|kAXErrorAPIDisabled|background assertion'
 
-newest_iphone() {
+newest_simulator() {
   xcrun simctl list devices available --json | python3 -c '
 import json, re, sys
-phones = [
+found = [
     (tuple(map(int, version[1].split("-"))), device["udid"])
     for runtime, devices in json.load(sys.stdin)["devices"].items()
     if (version := re.search(r"\.iOS-([0-9-]+)$", runtime))
     for device in devices
-    if device["name"].startswith("iPhone")
+    if device["name"].startswith(sys.argv[1])
 ]
-print(max(phones, key=lambda phone: phone[0])[1])'
+print(max(found, key=lambda device: device[0])[1])' "$1"
 }
 
 aipedometer_select_xcode
 if [[ -z "${ios}" && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
-  ios="$(newest_iphone)"
+  ios="$(newest_simulator "${E2E_DEVICE:-iPhone}")"
 fi
 for udid in "${ios}" ${watch:+"${watch}"}; do
   if [[ ! "${udid}" =~ ^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$ ]]; then
@@ -50,7 +51,7 @@ for udid in "${ios}" ${watch:+"${watch}"}; do
 done
 mkdir -p "$(dirname "${out}")"
 mkdir "${out}"
-echo "iPhone ${ios}; evidências em ${out}"
+echo "Simulador ${ios}; evidências em ${out}"
 
 # xcodebuild boots the simulator itself once the build is done. Booting it beside the build looks faster,
 # but took the whole run on a hosted runner from 643 to 911 seconds.

@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.2.0] - 2026-12-24
 
-Build 76. The app now works out every number, trend, target and headline itself. The on-device model may only reword one sentence of advice, a plan or a reminder.
+Build 77. Build 76 stayed in internal TestFlight. The app now works out every number, trend, target and headline itself. The on-device model may only reword one sentence of advice, a plan or a reminder.
 
 ### Added
 
@@ -20,6 +20,7 @@ Build 76. The app now works out every number, trend, target and headline itself.
 
 - Settings froze for minutes when a smart reminder was on and Apple Intelligence was not available. The reminder also stayed on with nothing scheduled.
 - Switching from wheelchair pushes back to steps could leave live counting off. Switching either way no longer shows the other mode's week or advice.
+- On iPad, a screen opened under one sidebar item, such as a training plan, stayed on top after choosing another item. 1.0.1 listed this as fixed, but it was not.
 - The weekly trend counted today as a finished day, so mornings looked like a drop.
 - The tip button stayed disabled for good after a purchase that could not be verified, or after an Ask to Buy request nobody answered.
 - A cancelled HealthKit export no longer counts as a failure, which moved that workout behind the others.
@@ -35,6 +36,7 @@ Build 76. The app now works out every number, trend, target and headline itself.
 - Settings and onboarding share one goal picker, and the three onboarding pages share one layout.
 - Code that only the app uses is no longer compiled into the widgets and the watch app.
 - CI builds and tests in one step and reads the sources directly for CodeQL. UI tests cover the same checks in 11 journeys instead of 34 tests.
+- CI also runs one UI test on an iPad, in a job of its own.
 - 54 unit tests that checked nothing, or copied another test, are gone.
 - pnpm 12.30.1, codeql-action 4.39.7 and upload-pages-artifact 5.0.1.
 
@@ -538,6 +540,7 @@ key blocker from 1.0 is unchanged.
   including when storage recovers between the caller's read and the unlock.
 - History could hide its loading state or start the weekly analysis while a newer reload was still running.
 - On iPad, choosing another sidebar item could leave a pushed detail screen from the previous item on top.
+  (Correction: this fix did not work. See 1.2.0.)
 - "1 days" / "1 waypoints": streak counts on the dashboard, watch and widgets and waypoint counts use plural
   forms in English and Portuguese.
 - GPX imports: finite but impossible elevations no longer overflow route totals (which made the import fail),

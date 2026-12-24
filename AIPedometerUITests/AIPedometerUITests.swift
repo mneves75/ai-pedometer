@@ -130,6 +130,36 @@ final class AIPedometerUITests: XCTestCase {
         }
     }
 
+    /// The iPad has one stack for every sidebar item, so CI also runs this test there.
+    func testAnotherTabReplacesPushedScreens() throws {
+        driver.launch()
+
+        step("A training plan, two screens deep") {
+            driver.openTab(.workouts)
+            driver.tap(A11yID.Workouts.trainingPlansCard)
+            driver.expect(A11yID.TrainingPlans.marker)
+            driver.tap(A11yID.TrainingPlans.createButton)
+            let create = driver.expect(app.buttons["Create"])
+            create.tap()
+            driver.expectGone(create)
+            driver.expect(app.staticTexts["Reach 10,000 Steps Daily"].firstMatch).tap()
+            let plan = driver.expect(app.buttons["Pause Plan"])
+            driver.tapTab(.aiCoach)
+            driver.expect(A11yID.AICoach.marker)
+            driver.expectGone(plan)
+            driver.captureScreen(named: "AI Coach after a training plan")
+        }
+        step("About, one screen deep") {
+            driver.openSettings()
+            driver.scrollTo(A11yID.Settings.aboutRow).tap()
+            let about = driver.expect(A11yID.About.view)
+            driver.tapTab(.history)
+            driver.expect(A11yID.History.marker)
+            driver.expectGone(about)
+            driver.captureScreen(named: "History after About")
+        }
+    }
+
     func testSettingsAboutAndBadges() throws {
         driver.launch(arguments: ["-seed-badge-celebration"])
 

@@ -20,6 +20,13 @@ policy out of feature views.
 iPhone and `NavigationSplitView` on iPad. Passing one layout does not verify the
 other. [APP_FLOW.md](APP_FLOW.md) maps the product flows.
 
+`NavigationSplitView` keeps the screens pushed in its detail column. A new `.id` on the
+`NavigationStack` there does not remove them, with or without a bound path (iPadOS 26.2 and
+27.2). The `.id` must be on the split view. Clearing a path of value links also works, but the
+next root keeps the previous one's title style. 1.0.1 shipped the first form with its visual
+check pending, and the bug lived until 1.2.0 because CI ran only on iPhone. Do not record a
+navigation fix as done before seeing it on the layout it is for.
+
 SwiftUI can omit a `Label` identifier from the concrete tab-bar button. The UI
 driver may select the five stable iPhone tabs by ordinal, but must then assert
 the destination's accessibility marker. A tap alone does not prove navigation.

@@ -9,6 +9,7 @@ mkdir -p "${tmp}/bin"
 
 iphone=11111111-2222-3333-4444-555555555555
 newest=99999999-2222-3333-4444-555555555555
+ipad=77777777-2222-3333-4444-555555555555
 watch=AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE
 
 cat >"${tmp}/bin/xcodebuild" <<'EOF'
@@ -31,9 +32,10 @@ echo "$*" >>"${CALLS}"
 case "$*" in
   'simctl list devices available --json')
     older=11111111-2222-3333-4444-555555555555 newest=99999999-2222-3333-4444-555555555555
+    ipad=77777777-2222-3333-4444-555555555555
     echo '{"devices": {
       "com.apple.CoreSimulator.SimRuntime.iOS-26-9": [{"name": "iPhone 17", "udid": "'"${older}"'"}],
-      "com.apple.CoreSimulator.SimRuntime.iOS-26-10": [{"name": "iPad", "udid": "0"}, {"name": "iPhone 17", "udid": "'"${newest}"'"}],
+      "com.apple.CoreSimulator.SimRuntime.iOS-26-10": [{"name": "iPad", "udid": "'"${ipad}"'"}, {"name": "iPhone 17", "udid": "'"${newest}"'"}],
       "com.apple.CoreSimulator.SimRuntime.watchOS-27-0": [{"name": "Apple Watch", "udid": "1"}]}}' ;;
   *'get test-results summary'*)
     echo "{\"result\": \"Passed\", \"totalTestCount\": ${TESTS:-1}, \"passedTests\": ${TESTS:-1}, \"failedTests\": 0, \"skippedTests\": 0}" ;;
@@ -90,6 +92,8 @@ expect "test runs over old evidence" "$(called 'xcodebuild test')" 0
 e2e 0 hosted RUNNER_ENVIRONMENT=github-hosted "GITHUB_STEP_SUMMARY=${tmp}/step-summary"
 expect "runs on the newest iPhone" "$(called "platform=iOS Simulator,id=${newest}")" 1
 grep -q Passed "${tmp}/step-summary"
+e2e 0 hosted-ipad RUNNER_ENVIRONMENT=github-hosted E2E_DEVICE=iPad "GITHUB_STEP_SUMMARY=${tmp}/step-summary"
+expect "runs on the iPad" "$(called "platform=iOS Simulator,id=${ipad}")" 1
 
 # A simulator failure is retried on a fresh boot, twice at most. A test failure or a frozen app never is.
 echo 'NSMachErrorDomain Code=-308 "(ipc/mig) server died"' >"${tmp}/failures"
