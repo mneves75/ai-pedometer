@@ -92,9 +92,9 @@ struct WorkoutsView: View {
                     recoveryWorkoutSection
                 } else {
                     startWorkoutHero
+                    planSection
                 }
 
-                planSection
                 toolsSection
                 recentWorkoutsSection
             }
@@ -385,7 +385,7 @@ struct WorkoutsView: View {
             startWorkout(type: selectedWorkoutType, targetSteps: suggestion.target)
         }
         .redacted(reason: isLoading ? .placeholder : [])
-        .disabled(isLoading || workoutController.requiresWorkoutRecovery)
+        .disabled(isLoading)
         .padding(.horizontal, DesignTokens.Spacing.mdPlus)
     }
 

@@ -292,7 +292,7 @@ final class AIPedometerUITests: XCTestCase {
             driver.openTab(.workouts)
             driver.expect(A11yID.Workouts.recoveryCard)
             try audit(app)
-            // The plan and route cards start behind the tab bar.
+            // The route card starts behind the tab bar.
             try scrollAndAudit(app)
         }
         step("Finish") {
