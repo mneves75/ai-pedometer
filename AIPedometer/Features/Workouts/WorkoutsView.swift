@@ -158,7 +158,9 @@ struct WorkoutsView: View {
                 comment: "Message explaining that discarding removes progress"
             ))
         }
-        .task {
+        // Read before the first frame: a task would add the route summary a frame late and push
+        // the cards below it.
+        .onAppear {
             if importedRoute == nil {
                 importedRoute = GPXRouteImporter.loadImportedRoute()
             }
@@ -182,39 +184,44 @@ struct WorkoutsView: View {
 
     private var startWorkoutHero: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.mdPlus) {
-            ScrollView(.horizontal) {
-                HStack(spacing: DesignTokens.Spacing.sm) {
-                    ForEach(WorkoutType.allCases, id: \.self) { type in
-                        let isSelected = selectedWorkoutType == type
-                        Button {
-                            HapticService.shared.selection()
-                            withAnimation(reduceMotion ? nil : DesignTokens.Animation.snappy) {
-                                selectedWorkoutType = type
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    HStack(spacing: DesignTokens.Spacing.sm) {
+                        ForEach(WorkoutType.allCases, id: \.self) { type in
+                            let isSelected = selectedWorkoutType == type
+                            Button {
+                                HapticService.shared.selection()
+                                withAnimation(reduceMotion ? nil : DesignTokens.Animation.snappy) {
+                                    selectedWorkoutType = type
+                                    // A chip cut off by the edge slides fully into view when chosen.
+                                    proxy.scrollTo(type)
+                                }
+                            } label: {
+                                HStack(spacing: DesignTokens.Spacing.xsPlus) {
+                                    Image(systemName: type.icon)
+                                        .font(DesignTokens.Typography.subheadline.weight(.semibold))
+                                        .accessibilityHidden(true)
+                                    Text(type.displayName)
+                                        // One weight in both states: bold text is wider and would nudge every chip after it.
+                                        .font(DesignTokens.Typography.subheadline.weight(.semibold))
+                                        .lineLimit(1)
+                                }
+                                .foregroundStyle(isSelected ? DesignTokens.Colors.onAccent : DesignTokens.Colors.textPrimary)
+                                .padding(.horizontal, DesignTokens.Spacing.md)
+                                .padding(.vertical, DesignTokens.Spacing.sm)
+                                .frame(minHeight: DesignTokens.TouchTarget.minimum)
+                                .selectableGlassCapsule(isSelected: isSelected)
                             }
-                        } label: {
-                            HStack(spacing: DesignTokens.Spacing.xsPlus) {
-                                Image(systemName: type.icon)
-                                    .font(DesignTokens.Typography.subheadline.weight(.semibold))
-                                    .accessibilityHidden(true)
-                                Text(type.displayName)
-                                    .font(DesignTokens.Typography.subheadline.weight(isSelected ? .semibold : .medium))
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(isSelected ? DesignTokens.Colors.onAccent : DesignTokens.Colors.textPrimary)
-                            .padding(.horizontal, DesignTokens.Spacing.md)
-                            .padding(.vertical, DesignTokens.Spacing.sm)
-                            .frame(minHeight: DesignTokens.TouchTarget.minimum)
-                            .selectableGlassCapsule(isSelected: isSelected)
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
+                    .glassContainer(spacing: DesignTokens.Spacing.sm)
+                    .padding(.vertical, DesignTokens.Spacing.xxs)
                 }
-                .glassContainer(spacing: DesignTokens.Spacing.sm)
-                .padding(.horizontal, DesignTokens.Spacing.mdPlus)
-                .padding(.vertical, DesignTokens.Spacing.xxs)
+                .contentMargins(.horizontal, DesignTokens.Spacing.mdPlus, for: .scrollContent)
+                .scrollIndicators(.hidden)
             }
-            .scrollIndicators(.hidden)
 
             Button {
                 HapticService.shared.confirm()
@@ -337,15 +344,18 @@ struct WorkoutsView: View {
             }
             .controlSize(.large)
             .disabled(isHandlingRecovery)
-
-            if isHandlingRecovery {
-                ProgressView(
-                    L10n.localized(
-                        "Updating workout...",
-                        comment: "Progress status while resolving an unfinished workout"
+            // Drawn over the dimmed buttons: a row added under them would push the page down
+            // right after the tap.
+            .opacity(isHandlingRecovery ? 0.3 : 1)
+            .overlay {
+                if isHandlingRecovery {
+                    ProgressView(
+                        L10n.localized(
+                            "Updating workout...",
+                            comment: "Progress status while resolving an unfinished workout"
+                        )
                     )
-                )
-                .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
         }
         .padding(DesignTokens.Spacing.mdPlus)
@@ -550,9 +560,11 @@ struct WorkoutsView: View {
                     WorkoutCard(workout: workout)
                 }
             }
+            .scrollTargetLayout()
             .glassContainer(spacing: DesignTokens.Spacing.smPlus)
-            .padding(.horizontal, DesignTokens.Spacing.mdPlus)
         }
+        .contentMargins(.horizontal, DesignTokens.Spacing.mdPlus, for: .scrollContent)
+        .scrollTargetBehavior(.viewAligned)
         .scrollIndicators(.hidden)
     }
 

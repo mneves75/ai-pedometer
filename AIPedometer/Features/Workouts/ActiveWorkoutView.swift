@@ -51,6 +51,7 @@ struct ActiveWorkoutView: View {
             titleVisibility: .visible
         ) {
             Button(L10n.localized("End Workout", comment: "Confirm ending workout"), role: .destructive) {
+                HapticService.shared.confirm()
                 Task { await workoutController.finishWorkout() }
             }
             .accessibilityIdentifier(A11yID.ActiveWorkout.confirmEndButton)
@@ -248,8 +249,9 @@ struct ActiveWorkoutView: View {
         case .paused:
             workoutController.resumeWorkout()
         default:
-            break
+            return
         }
+        HapticService.shared.tap()
     }
 
     private var statusSubtitle: String {

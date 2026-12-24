@@ -39,7 +39,6 @@ struct AIErrorRow: View {
         if let onRetry {
             Button(L10n.localized("Try Again", comment: "Retry button"), action: onRetry)
                 .glassSecondaryButton()
-                .controlSize(.small)
         }
     }
 }

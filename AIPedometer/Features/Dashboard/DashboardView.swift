@@ -143,6 +143,9 @@ struct DashboardView: View {
         .sheet(isPresented: $showHealthHelp) {
             HealthAccessHelpSheet()
         }
+        .refreshable {
+            await trackingService.refreshTodayData()
+        }
         .task(id: activityModeRaw) {
             await trackingService.refreshForDashboardAppearance()
             if !Task.isCancelled { hasLoadedToday = true }

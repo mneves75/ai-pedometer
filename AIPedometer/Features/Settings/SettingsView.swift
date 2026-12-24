@@ -496,11 +496,11 @@ private struct SelectableSettingsRow: View {
                     }
                 }
                 Spacer()
-                if isSelected {
-                    Image(systemName: "checkmark")
-                        .foregroundStyle(DesignTokens.Colors.accent)
-                        .fontWeight(.semibold)
-                }
+                // Always laid out: the detail text keeps its line breaks when the choice changes.
+                Image(systemName: "checkmark")
+                    .foregroundStyle(DesignTokens.Colors.accent)
+                    .fontWeight(.semibold)
+                    .opacity(isSelected ? 1 : 0)
             }
         }
         .buttonStyle(.plain)
