@@ -1,348 +1,464 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="color-scheme" content="light dark">
-    <meta name="referrer" content="strict-origin-when-cross-origin">
-    <meta
-      http-equiv="Content-Security-Policy"
-      content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'"
-    >
-    <meta name="theme-color" content="#07110f">
-    <meta
-      name="description"
-      content="AIPedometer tracks steps, goals, and workouts with on-device AI coaching for iPhone and Apple Watch."
-    >
-    <meta property="og:type" content="website">
-    <meta property="og:title" content="AIPedometer — movement, understood on-device">
-    <meta
-      property="og:description"
-      content="Step tracking, workouts, and AI coaching designed around local health context."
-    >
-    <meta
-      property="og:image"
-      content="https://mneves75.github.io/ai-pedometer/assets/product/og-image.png"
-    >
-    <meta property="og:image:width" content="1200">
-    <meta property="og:image:height" content="630">
-    <meta property="og:image:alt" content="AIPedometer product page with daily progress visualization">
-    <meta property="og:url" content="https://mneves75.github.io/ai-pedometer/">
-    <meta name="twitter:card" content="summary_large_image">
-    <link rel="canonical" href="https://mneves75.github.io/ai-pedometer/">
-    <link rel="icon" href="favicon.png" type="image/png">
-    <link rel="manifest" href="site.webmanifest">
-    <link rel="stylesheet" href="styles.css">
-    <script src="app.js" defer></script>
-    <title>AIPedometer — movement, understood on-device</title>
-  </head>
-  <body>
-    <a class="skip-link" href="#content">Skip to content</a>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f4f8f5" media="(prefers-color-scheme: light)" data-scheme="light">
+<meta name="theme-color" content="#07110f" media="(prefers-color-scheme: dark)" data-scheme="dark">
+<!-- Each sha256 must match its inline block byte for byte, or the browser drops the block.
+     After editing the script or the style, run Scripts/check-site.mjs: it prints the new values. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'sha256-7tatkmzbKFvmknhIzcnRbKOAI59NtnLD9NkMqmml2W4='; script-src 'sha256-Wep7ePJa/teH4ADVuRxwaKe2aH+eKkbjhTS9dLfGo8U='; object-src 'none'; base-uri 'none'; form-action 'self'">
+<script>
+const KEY = "aip-theme";
+const scheme = document.querySelector("[name=color-scheme]");
+const dark = matchMedia("(prefers-color-scheme: dark)");
 
-    <header class="site-header">
-      <a class="brand" href="#top" aria-label="AIPedometer home">
-        <img src="assets/product/app-icon.png" alt="" width="36" height="36">
-        <span>AIPedometer</span>
-      </a>
+// Runs before first paint, so a saved theme never flashes the other one.
+function apply(saved) {
+  const theme = saved === "light" || saved === "dark" ? saved : null;
+  scheme.content = theme ?? "light dark";
+  for (const meta of document.querySelectorAll("[name=theme-color]")) {
+    const own = meta.dataset.scheme;
+    meta.media = theme ? (own === theme ? "all" : "not all") : `(prefers-color-scheme: ${own})`;
+  }
+}
 
-      <nav id="primary-nav" class="primary-nav" aria-label="Primary navigation">
-        <a href="#why">Why</a>
-        <a href="#flow">Flow</a>
-        <a href="#features">Features</a>
-        <a href="#privacy">Privacy</a>
-      </nav>
+let saved = null;
+try { saved = localStorage.getItem(KEY); } catch {}
+apply(saved);
+addEventListener("storage", event => { if (event.key === KEY) apply(event.newValue); });
 
-      <div class="header-actions">
-        <button
-          id="theme-toggle"
-          class="button button-quiet theme-toggle"
-          type="button"
-          aria-pressed="false"
-          aria-label="Switch color theme"
-        >
-          <span class="theme-label">Theme</span>
-        </button>
+addEventListener("click", ({ target }) => {
+  if (target.closest("#theme")) {
+    const system = dark.matches ? "dark" : "light";
+    const next = (scheme.content === "light dark" ? system : scheme.content) === "dark" ? "light" : "dark";
+    // Choosing what the system already shows clears the override instead of pinning it.
+    const override = next === system ? null : next;
+    try { override ? localStorage.setItem(KEY, override) : localStorage.removeItem(KEY); } catch {}
+    apply(override);
+  }
+  target.closest("[popover] a")?.parentElement.hidePopover();
+});
 
-        <a class="button button-quiet header-action" href="https://github.com/mneves75/ai-pedometer">
-          GitHub
-          <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16">
-            <path d="M7 17 17 7M9 7h8v8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        </a>
+// A screenshot that failed to load is requested again when its step is chosen again.
+addEventListener("change", ({ target }) => {
+  const shot = document.querySelector(`.device-frame .${target.value}`);
+  if (shot.complete && !shot.naturalWidth) shot.src = shot.src;
+});
 
-        <button
-          id="nav-toggle"
-          class="button button-quiet nav-toggle"
-          type="button"
-          aria-expanded="false"
-          aria-controls="primary-nav"
-          aria-label="Toggle navigation menu"
-        >
-          Menu
-        </button>
-      </div>
-    </header>
+// Above this width the menu is a row of the header: close one left open.
+matchMedia("(min-width: 66rem)").addEventListener("change", () => document.getElementById("nav").hidePopover());
+</script>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f4f8f5, #07110f);
+  --surface: light-dark(#fff, #0d1815);
+  --border: light-dark(#cfdfd6, #20332d);
+  --edge: light-dark(#6f8c7b, #5e7d6f);
+  --text: light-dark(#0c1d16, #f4f8f5);
+  --muted: light-dark(#354c43, #b7c8c0);
+  --accent: light-dark(#0b743e, #54e38c);
+  --accent-strong: light-dark(#085a30, #71eca0);
+  --accent-ink: light-dark(#fff, #03130b);
+  --wash: light-dark(rgb(11 116 62 / .06), rgb(84 227 140 / .12));
+  --shade: light-dark(rgb(12 29 22 / .08), rgb(0 0 0 / .36));
+  --shadow: 0 1px 2px var(--shade), 0 24px 60px var(--shade);
+}
+/* The script keeps a manual theme in the color-scheme meta. */
+:root:has([name=color-scheme][content=light]) { color-scheme: light; }
+:root:has([name=color-scheme][content=dark]) { color-scheme: dark; }
 
-    <main id="content">
-      <section class="hero section-shell" id="top" aria-labelledby="hero-title">
-        <div class="hero-copy">
-          <p class="section-tag">On-device AI walking companion</p>
-          <h1 id="hero-title">Your movement.<br><span>Understood on-device.</span></h1>
-          <p class="hero-lede">
-            Track steps, goals, and workouts across iPhone and Apple Watch. Get coaching from
-            Apple Foundation Models without sending health context to a cloud AI service.
-          </p>
-          <div class="button-row">
-            <a class="button button-primary" href="https://github.com/mneves75/ai-pedometer#quick-start">
-              Build from source
-            </a>
-            <a class="button button-secondary" href="#flow">See the app</a>
-          </div>
-          <p class="hero-note">Open source · Apache 2.0 · iOS 26+ and watchOS 26+</p>
-        </div>
+*, ::before { box-sizing: border-box; }
+html { background: var(--bg); scroll-padding-top: 5rem; -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: radial-gradient(circle at 72% 8rem, var(--wash), transparent 28rem); color: var(--text); font: 1rem/1.55 system-ui, sans-serif; }
+img, svg { display: block; }
+a { color: inherit; }
+a, button, label { touch-action: manipulation; }
+small { display: block; color: var(--muted); font-size: .8rem; }
+:focus-visible { outline: 3px solid var(--accent-strong); outline-offset: 3px; }
+h1, h2 { margin: 0; font-weight: 780; letter-spacing: -.055em; line-height: 1; text-wrap: balance; }
+h1 { max-width: 10.5ch; font-size: clamp(2.6rem, 2rem + 4.6vw, 6.2rem); }
+h1 span { color: var(--accent); }
+h2 { max-width: 18ch; font-size: clamp(2.25rem, 5vw, 4.4rem); }
+h2 + p, .lede { max-width: 41rem; margin: 1.2rem 0 0; color: var(--muted); }
+h3 { margin: 0; font-size: 1.35rem; letter-spacing: -.03em; line-height: 1.15; }
+p { text-wrap: pretty; }
+.tag { margin: 0 0 .85rem; color: var(--accent); font-size: .78rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.icon { border-radius: 28%; }
+.shell { width: min(100% - 2rem, 75rem); margin-inline: auto; }
+.section { padding-block: clamp(4.5rem, 9vw, 8.5rem); }
+.section-heading { margin-bottom: clamp(2rem, 4.5vw, 3.8rem); }
+.panel { border: 1px solid var(--border); border-radius: 2rem; background: radial-gradient(circle at 50% 0, var(--wash), transparent 24rem) var(--surface); }
 
-        <div class="hero-visual" aria-hidden="true">
-          <div class="orbit orbit-one"></div>
-          <div class="orbit orbit-two"></div>
+.skip-link { position: fixed; top: .75rem; left: .75rem; z-index: 3; padding: .75rem 1rem; border-radius: .5rem; background: var(--text); color: var(--bg); font-weight: 700; }
+.skip-link:not(:focus) { translate: 0 -200%; }
 
-          <div class="metric-chip metric-chip-steps">
-            <span class="metric-icon">↗</span>
-            <span><strong>8,000</strong><small>steps today</small></span>
-          </div>
-          <div class="metric-chip metric-chip-local">
-            <span class="privacy-dot"></span>
-            <span><strong>On-device</strong><small>AI context</small></span>
-          </div>
+.site-header { position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: .5rem; min-height: 4.5rem; padding: .65rem max(1rem, (100% - 75rem) / 2); border-bottom: 1px solid var(--border); background: var(--bg); }
+.brand { display: flex; align-items: center; justify-self: start; gap: .5rem; min-height: 2.75rem; font-weight: 750; letter-spacing: -.02em; text-decoration: none; }
+/* The nav is a popover only below 66rem, so this undoes the browser's popover box. */
+.primary-nav { position: static; display: flex; gap: clamp(.9rem, 2vw, 2rem); margin: 0; padding: 0; border: 0; background: none; color: inherit; overflow: visible; }
+.primary-nav a, .site-footer a, .text-link { display: inline-flex; align-items: center; gap: .45rem; min-height: 2.75rem; color: var(--muted); font-weight: 650; text-decoration: none; }
+.header-actions { display: flex; grid-column: 3; justify-self: end; gap: .5rem; }
 
-          <div class="progress-module">
-            <div class="progress-ring">
-              <div>
-                <strong>80%</strong>
-                <span>of today’s goal</span>
-              </div>
-            </div>
-            <div class="progress-caption">
-              <img src="assets/product/app-icon.png" alt="" width="48" height="48">
-              <span><strong>Daily progress</strong><small>2,000 steps to go</small></span>
-            </div>
-          </div>
+.button { display: inline-flex; align-items: center; justify-content: center; gap: .4rem; min-height: 2.75rem; padding: .65rem 1rem; border: 1px solid var(--edge); border-radius: .75rem; background: var(--surface); color: var(--text); font: 750 .9rem/1 system-ui, sans-serif; text-decoration: none; cursor: pointer; }
+.button, .flow-option { -webkit-user-select: none; user-select: none; }
+.button-primary { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+.site-header .button { padding-inline: .7rem; font-size: .82rem; }
+.nav-toggle { display: none; }
+.button-row { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1.65rem; }
 
-          <div class="phone phone-back phone-workout">
-            <img src="assets/product/active-workout.webp" alt="" width="300" height="652" decoding="async">
-          </div>
-          <div class="phone phone-back phone-badges">
-            <img src="assets/product/badges.webp" alt="" width="300" height="652" decoding="async">
-          </div>
-        </div>
-      </section>
+.hero { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 25rem), 1fr)); gap: clamp(2rem, 6vw, 6rem); align-items: center; padding-block: clamp(2.5rem, 7vw, 6.5rem); }
+.lede { font-size: clamp(1.02rem, 1.5vw, 1.2rem); }
+.note { margin: 1rem 0 0; color: var(--muted); font-size: .84rem; font-weight: 600; }
+.hero-visual { position: relative; min-height: clamp(29rem, 22rem + 20vw, 40rem); overflow: hidden; box-shadow: var(--shadow); }
+.phone { position: absolute; top: 6%; left: min(6%, 50% - 13rem); width: clamp(8.4rem, 28%, 10.2rem); height: auto; border: 6px solid var(--border); border-radius: 2.25rem; opacity: .82; rotate: -8deg; }
+.phone + .phone { inset: auto min(6%, 50% - 13rem) 5% auto; rotate: 9deg; }
+.dial { position: absolute; top: 50%; left: 50%; width: min(17.5rem, 76%); padding: 1.15rem; border: 1px solid var(--border); border-radius: 2.8rem; background: var(--surface); box-shadow: var(--shadow); translate: -50% -50%; }
+.dial-ring { display: grid; place-items: center; aspect-ratio: 1; border-radius: 50%; background: radial-gradient(closest-side, var(--surface) 75%, transparent 75.5%), conic-gradient(var(--accent) 80%, var(--border) 0); text-align: center; }
+.dial-ring strong { font-size: clamp(2.4rem, 8vw, 3.1rem); letter-spacing: -.05em; line-height: 1; }
+.dial-caption { display: flex; align-items: center; gap: .7rem; padding: .9rem .2rem 0; }
 
-      <section class="section section-shell" id="why" aria-labelledby="why-title">
-        <div class="section-heading">
-          <p class="section-tag">Why AIPedometer</p>
-          <h2 id="why-title">A step counter that understands the walk around the number.</h2>
-        </div>
+.card { padding: 1.5rem; border: 1px solid var(--border); border-radius: 1.25rem; background: var(--surface); }
+.card p:not(.tag) { margin: .75rem 0 0; color: var(--muted); }
+/* Wide and narrow cards share a row 7 to 5, or take a row each when two do not fit. */
+.principles { display: flex; flex-wrap: wrap; gap: .75rem; }
+.principles .card { flex: 5 26rem; }
+.principles .wide { flex-grow: 7; }
+.surfaces { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1.5rem 0 0; padding: 0; list-style: none; }
+.surfaces li { padding: .5rem .75rem; border: 1px solid var(--border); border-radius: .5rem; color: var(--muted); font-size: .8rem; font-weight: 700; }
 
-        <div class="principle-grid">
-          <article class="principle-card wide">
-            <p class="card-kicker">The signal</p>
-            <h3>Movement is more than a total.</h3>
-            <p>Goals, workouts, distance, trends, and recovery turn a daily count into useful context.</p>
-            <div class="mini-chart" aria-hidden="true">
-              <i class="bar-1"></i><i class="bar-2"></i><i class="bar-3"></i>
-              <i class="bar-4"></i><i class="bar-5"></i><i class="bar-6"></i>
-              <i class="bar-7 active"></i>
-            </div>
-          </article>
+.flow-layout { display: grid; grid-template-columns: minmax(15rem, .78fr) minmax(24rem, 1.22fr); gap: clamp(2rem, 5vw, 5rem); align-items: center; }
+.flow-controls { display: grid; gap: .6rem; }
+.flow-option { position: relative; display: grid; align-content: center; min-height: 5.2rem; padding: .9rem 1.15rem; border: 1px solid var(--edge); border-radius: 1rem; color: var(--muted); }
+/* The radio covers its card, so the card is the hit target and carries the focus ring. */
+.flow-option input { position: absolute; inset: -1px; margin: 0; border-radius: inherit; appearance: none; cursor: pointer; }
+.flow-option:has(:checked) { border-color: var(--accent); background: var(--surface); box-shadow: inset 0 0 0 1px var(--accent); color: var(--text); }
+.flow-stage { display: flex; align-items: center; gap: clamp(1.4rem, 4vw, 3rem); padding: clamp(1.5rem, 4vw, 3.2rem); }
+/* Dark like the screenshots, so a step never flashes light while it loads. */
+.device-frame { box-sizing: content-box; display: grid; flex: none; width: min(100% - 14px, 15.6rem); aspect-ratio: 360 / 782; overflow: hidden; border: 7px solid var(--border); border-radius: 2.6rem; background: #000; color: #fff; }
+/* Every step shares one grid cell: the stage is always as tall as the longest caption. */
+.flow-captions { display: grid; }
+.device-frame img, .flow-captions div { grid-area: 1 / 1; }
+.device-frame img { display: none; width: 100%; height: 100%; }
+.flow-captions div { visibility: hidden; }
+.flow:has([value=start]:checked) .start,
+.flow:has([value=track]:checked) .track,
+.flow:has([value=train]:checked) .train,
+.flow:has([value=progress]:checked) .progress { display: block; visibility: visible; }
+.flow-captions strong { display: block; margin-block: .65rem; font-size: clamp(1.65rem, 2.8vw, 2.4rem); letter-spacing: -.045em; line-height: 1.08; text-wrap: balance; }
+.flow-captions p { margin: 0; }
+.flow-captions :last-child { color: var(--muted); }
 
-          <article class="principle-card">
-            <p class="card-kicker">The intelligence</p>
-            <h3>Coaching stays close.</h3>
-            <p>Apple Foundation Models generate insights and plans directly on supported devices.</p>
-            <div class="local-badge" aria-hidden="true"><span></span> Local inference</div>
-          </article>
+.features { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: .75rem; }
+.feature-icon { display: grid; place-items: center; width: 3rem; height: 3rem; margin-bottom: 2rem; border-radius: .95rem; background: var(--wash); color: var(--accent); font-size: 1.35rem; }
 
-          <article class="principle-card">
-            <p class="card-kicker">The boundary</p>
-            <h3>Health context stays yours.</h3>
-            <p>AI inference and its activity context are not sent to a cloud AI service.</p>
-            <div class="boundary-lines" aria-hidden="true"><i></i><i></i><i></i></div>
-          </article>
+.privacy { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: clamp(2.5rem, 7vw, 7rem); align-items: center; }
+.text-link { margin: .9rem 1.25rem 0 0; color: var(--accent); }
+.privacy-list { margin: 0; padding-inline-start: 1.6rem; border-top: 1px solid var(--border); color: var(--muted); list-style: "✓  "; }
+.privacy-list li { padding-block: 1rem; border-bottom: 1px solid var(--border); }
+.privacy-list ::marker { color: var(--accent); font-weight: 800; }
 
-          <article class="principle-card wide">
-            <p class="card-kicker">The system</p>
-            <h3>One routine, every surface.</h3>
-            <p>Keep the daily snapshot nearby on iPhone, Apple Watch, Home Screen, and Lock Screen.</p>
-            <div class="surface-list" aria-label="Supported app surfaces">
-              <span>iPhone</span><span>Apple Watch</span><span>Widgets</span><span>Live Activity</span>
-            </div>
-          </article>
-        </div>
-      </section>
+.source-card { display: flex; flex-wrap: wrap; align-items: center; gap: 2.2rem; padding: clamp(1.6rem, 4.5vw, 4rem); box-shadow: var(--shadow); }
+.source-card > :first-child { flex: 1 24rem; }
+.source-actions { display: flex; flex-direction: column; gap: .75rem; }
+.requirements { display: grid; flex: 100%; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: 1.2rem; margin: 0; padding-top: 1.4rem; border-top: 1px solid var(--border); }
+.requirements dt { color: var(--muted); font-size: .74rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.requirements dd { margin: .35rem 0 0; font-weight: 720; }
 
-      <section class="section section-shell flow-section" id="flow" aria-labelledby="flow-title">
-        <div class="section-heading">
-          <p class="section-tag">Routine in action</p>
-          <h2 id="flow-title">From a daily goal to a longer view.</h2>
-          <p>Screenshots captured from version 1.1.2 (build 74) across Light and Dark surfaces.</p>
-        </div>
+.final-cta { display: grid; justify-items: center; margin-block: clamp(3.5rem, 7vw, 7rem); padding: clamp(2.5rem, 6vw, 5.5rem) 1.2rem; text-align: center; }
+.final-cta .icon { margin-bottom: 1.4rem; }
+.final-cta .button-row { justify-content: center; }
+.site-footer, .site-footer p { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1.25rem; margin-block: 0; }
+.site-footer { align-items: center; padding-block: 1.25rem; border-top: 1px solid var(--border); color: var(--muted); font-size: .82rem; }
 
-        <div class="flow-layout">
-          <div class="flow-controls" role="group" aria-label="Choose an app step">
-            <button class="flow-button" type="button" data-flow="start" aria-pressed="true">
-              <span><strong>Start</strong><small>Set a clear daily goal.</small></span>
-            </button>
-            <button class="flow-button" type="button" data-flow="track" aria-pressed="false">
-              <span><strong>Track</strong><small>See live progress and context.</small></span>
-            </button>
-            <button class="flow-button" type="button" data-flow="train" aria-pressed="false">
-              <span><strong>Train</strong><small>Keep active workouts readable.</small></span>
-            </button>
-            <button class="flow-button" type="button" data-flow="progress" aria-pressed="false">
-              <span><strong>Progress</strong><small>Turn consistency into milestones.</small></span>
-            </button>
-          </div>
+@media (hover: hover) and (pointer: fine) {
+  .primary-nav a:hover, .site-footer a:hover, .text-link:hover { color: var(--text); }
+  .button:hover, .flow-option:hover { border-color: var(--text); }
+  .button-primary:hover { border-color: var(--accent-strong); background: var(--accent-strong); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .button, .flow-option { -webkit-tap-highlight-color: transparent; transition: scale .16s cubic-bezier(.23, 1, .32, 1); }
+  .button:active, .flow-option:active { scale: .97; }
+  .primary-nav:popover-open { transition: opacity .15s, translate .15s; @starting-style { opacity: 0; translate: 0 -.5rem; } }
+}
+@media (max-width: 66rem) {
+  .site-header { column-gap: 0; }
+  .nav-toggle { display: inline-flex; }
+  .primary-nav a { padding-inline: .5rem; }
+  .primary-nav { position: fixed; inset: calc(4.5rem + 1px) 0 auto; justify-content: space-evenly; width: 100%; padding: .5rem; border-bottom: 1px solid var(--border); background: var(--surface); box-shadow: var(--shadow); }
+  .primary-nav:not(:popover-open) { display: none; }
+  .flow-layout { grid-template-columns: 1fr; }
+  .flow-controls { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (max-width: 40rem) {
+  .header-action { display: none; }
+  .flow-controls { grid-template-columns: 1fr 1fr; }
+  .flow-stage { flex-direction: column; text-align: center; }
+  .device-frame { width: min(100% - 14px, 12.1rem); }
+  /* The card would cover most of the two phones, so here they are neither shown nor downloaded. */
+  .phone { display: none; }
+  .hero-visual { display: grid; place-items: center; min-height: 0; padding-block: 2rem; }
+  .dial { position: static; translate: none; }
+  .button-row > *, .source-actions { flex-grow: 1; }
+}
+@media (forced-colors: active) {
+  .flow-option:has(:checked) { border-color: Highlight; }
+}
+</style>
+<meta name="description" content="AIPedometer tracks steps, goals, and workouts with on-device AI coaching for iPhone and Apple Watch.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="AIPedometer — movement, understood on-device">
+<meta property="og:description" content="Step tracking, workouts, and AI coaching designed around local health context.">
+<meta property="og:image" content="https://mneves75.github.io/ai-pedometer/assets/product/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="AIPedometer product page with daily progress visualization">
+<meta property="og:url" content="https://mneves75.github.io/ai-pedometer/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://mneves75.github.io/ai-pedometer/">
+<link rel="icon" href="favicon.png">
+<link rel="manifest" href="site.webmanifest">
+<title>AIPedometer — movement, understood on-device</title>
+</head>
+<body>
+<a class="skip-link" href="#content">Skip to content</a>
 
-          <div class="flow-stage">
-            <div class="flow-glow" aria-hidden="true"></div>
-            <figure class="device-frame">
-              <img
-                id="flow-image"
-                src="assets/product/onboarding.webp"
-                alt="AIPedometer welcome screen on iPhone"
-                width="300"
-                height="652"
-                loading="lazy"
-                decoding="async"
-              >
-            </figure>
-            <div class="flow-caption" aria-live="polite">
-              <span id="flow-label">First step</span>
-              <strong id="flow-heading">Start with a goal you can adjust anytime.</strong>
-              <p id="flow-copy">Onboarding explains permissions before asking for Health access.</p>
-            </div>
-          </div>
-        </div>
-      </section>
+<header class="site-header">
+  <a class="brand" href="#top" aria-label="AIPedometer home" translate="no">
+    <svg class="icon" width="36" height="36" aria-hidden="true">
+      <symbol id="icon" viewBox="0 0 1024 1024">
+        <path fill="#6c6" d="M0 0h1024v1024H0z"/>
+        <path fill="#fff" transform="matrix(1 0 0 -1 0 1024)" d="M496 789c-38-13-49-61-20-88 34-32 89-9 89 38 0 35-36 61-69 50zM474 663c-21-3-32-11-72-49-43-42-41-38-46-91-3-50-1-58 22-58 18 0 21 6 25 54l3 34 7 6c13 12 18 14 22 10 2-2 2-3 0-34-5-59-6-55 46-120l29-36 30-60c32-66 33-67 43-70 18-6 37 9 33 28-1 6-56 117-63 128-3 4-12 17-21 29-18 26-16 22-12 36 5 16 8 26 10 38 2 16 7 94 7 105-2 34-28 55-63 50zM561 599c-1-4-2-18-3-31l-1-24 9-9c16-15 16-15 63-15 33 0 35 1 39 3 14 8 17 27 4 37-6 6-8 6-43 6l-32 0-15 17c-9 10-17 19-18 20l-3 4 0-8zM435 425c-1-4-4-17-6-28-3-13-5-21-7-22-1-2-18-22-38-46-19-23-37-44-38-47-11-21 15-45 34-31 5 3 81 93 87 102 4 6 11 27 9 29-1 2-36 47-38 49-2 1-2 0-3-6z"/>
+      </symbol>
+      <use href="#icon"/>
+    </svg>
+    AIPedometer
+  </a>
+  <nav id="nav" class="primary-nav" popover aria-label="Primary">
+    <a href="#why">Why</a>
+    <a href="#flow">Flow</a>
+    <a href="#features">Features</a>
+    <a href="#privacy">Privacy</a>
+  </nav>
+  <div class="header-actions">
+    <button id="theme" class="button" type="button" aria-label="Switch color theme">Theme</button>
+    <a class="button header-action" href="https://github.com/mneves75/ai-pedometer">GitHub <span aria-hidden="true">↗</span></a>
+    <button class="button nav-toggle" type="button" popovertarget="nav">Menu</button>
+  </div>
+</header>
 
-      <section class="section section-shell" id="features" aria-labelledby="features-title">
-        <div class="section-heading">
-          <p class="section-tag">Capabilities</p>
-          <h2 id="features-title">Built for everyday movement and longer adventures.</h2>
-        </div>
-
-        <div class="feature-grid">
-          <article class="feature-card">
-            <span class="feature-icon" aria-hidden="true">◎</span>
-            <h3>Daily tracking</h3>
-            <p>Steps, distance, calories, floors, heart rate, streaks, and goals in one dashboard.</p>
-          </article>
-          <article class="feature-card">
-            <span class="feature-icon violet" aria-hidden="true">✦</span>
-            <h3>On-device AI</h3>
-            <p>Insights, coaching, training plans, and smart reminders powered by Apple Foundation Models.</p>
-          </article>
-          <article class="feature-card">
-            <span class="feature-icon blue" aria-hidden="true">↗</span>
-            <h3>Workouts and routes</h3>
-            <p>Track live walks, recover interrupted sessions, and import validated GPX routes.</p>
-          </article>
-          <article class="feature-card">
-            <span class="feature-icon orange" aria-hidden="true">◌</span>
-            <h3>Expedition Mode</h3>
-            <p>Reduce live-metric cadence for longer walks and hikes while preserving the workout.</p>
-          </article>
-          <article class="feature-card">
-            <span class="feature-icon cyan" aria-hidden="true">▣</span>
-            <h3>Watch and widgets</h3>
-            <p>Keep the daily snapshot visible on Apple Watch, Home Screen, and Lock Screen.</p>
-          </article>
-          <article class="feature-card">
-            <span class="feature-icon pink" aria-hidden="true">↔</span>
-            <h3>Inclusive movement</h3>
-            <p>Wheelchair push tracking, VoiceOver support, adaptable layouts, and regional formatting.</p>
-          </article>
-        </div>
-      </section>
-
-      <section class="section section-shell privacy-section" id="privacy" aria-labelledby="privacy-title">
-        <div class="privacy-copy">
-          <p class="section-tag">Privacy by boundary</p>
-          <h2 id="privacy-title">Your health context is not cloud-AI input.</h2>
-          <p>
-            AIPedometer reads only the HealthKit data you authorize. AI inference and the activity
-            context used for it stay on-device. It is a one-time purchase with no subscription, and the
-            app sends nothing to us or to third parties; Apple handles the App Store purchase.
-          </p>
-          <a class="text-link" href="https://www.conhecendotudo.com.br/en/apps/privacy/aipedometer/">
-            Read the privacy policy
-            <span aria-hidden="true">→</span>
-          </a>
-          <a class="text-link" href="https://github.com/mneves75/ai-pedometer/blob/master/SECURITY.md">
-            Read the security model
-            <span aria-hidden="true">↗</span>
-          </a>
-        </div>
-
-        <ul class="privacy-list">
-          <li><span aria-hidden="true">✓</span> No account or sign-in required</li>
-          <li><span aria-hidden="true">✓</span> HealthKit access remains permission-based</li>
-          <li><span aria-hidden="true">✓</span> No health context sent to a cloud AI service</li>
-          <li><span aria-hidden="true">✓</span> Sensitive log values are redacted</li>
-          <li><span aria-hidden="true">✓</span> One-time purchase, no subscription</li>
-        </ul>
-      </section>
-
-      <section class="section section-shell source-section" id="source" aria-labelledby="source-title">
-        <div class="source-card">
-          <div>
-            <p class="section-tag">Available from source</p>
-            <h2 id="source-title">Build the current source today.</h2>
-            <p>
-              App Store availability is verified separately from source builds. Developers can inspect the implementation,
-              generate the Xcode project, and run the app locally.
-            </p>
-          </div>
-          <div class="source-actions">
-            <a class="button button-primary" href="https://github.com/mneves75/ai-pedometer#quick-start">
-              Read the build guide
-            </a>
-            <a class="button button-secondary" href="https://github.com/mneves75/ai-pedometer">
-              Explore the source
-            </a>
-          </div>
-          <dl class="requirements">
-            <div><dt>iPhone</dt><dd>iOS 26+</dd></div>
-            <div><dt>Apple Watch</dt><dd>watchOS 26+</dd></div>
-            <div><dt>Toolchain</dt><dd>Swift 6.2</dd></div>
-            <div><dt>License</dt><dd>Apache 2.0</dd></div>
-          </dl>
-        </div>
-      </section>
-
-      <section class="section-shell final-cta" id="support" aria-labelledby="final-title">
-        <img src="assets/product/app-icon.png" alt="" width="72" height="72" loading="lazy" decoding="async">
-        <p class="section-tag">Move with context</p>
-        <h2 id="final-title">A useful companion should stay on your side of the boundary.</h2>
-        <div class="button-row">
-          <a class="button button-primary" href="https://github.com/mneves75/ai-pedometer#quick-start">
-            Build AIPedometer
-          </a>
-          <a class="button button-secondary" href="https://github.com/mneves75/ai-pedometer/issues/new/choose">
-            Share feedback
-          </a>
-        </div>
-      </section>
-    </main>
-
-    <footer class="site-footer section-shell">
-      <p>AIPedometer is an independent open-source project and is not affiliated with Apple.</p>
-      <p>
-        <a href="https://github.com/mneves75/ai-pedometer">GitHub</a>
-        <span aria-hidden="true">·</span>
-        <a href="https://github.com/mneves75/ai-pedometer/blob/master/LICENSE">Apache 2.0</a>
-        <span aria-hidden="true">·</span>
-        <a href="https://github.com/mneves75/ai-pedometer/security">Security</a>
+<main id="content">
+  <section class="hero shell">
+    <div>
+      <p class="tag">On-device AI walking companion</p>
+      <h1>Your movement.<br><span>Understood on&#8209;device.</span></h1>
+      <p class="lede">
+        Track steps, goals, and workouts across iPhone and Apple Watch. Get coaching from
+        Apple Foundation Models without sending health context to a cloud AI service.
       </p>
-    </footer>
-  </body>
+      <div class="button-row">
+        <a class="button button-primary" href="https://github.com/mneves75/ai-pedometer#quick-start">Build from source</a>
+        <a class="button" href="#flow">See the app</a>
+      </div>
+      <p class="note">Open source · Apache&nbsp;2.0 · iOS&nbsp;26+ and watchOS&nbsp;26+</p>
+    </div>
+
+    <div class="hero-visual panel" aria-hidden="true">
+      <img class="phone" src="assets/product/active-workout.avif" alt="" width="360" height="782" loading="lazy">
+      <img class="phone" src="assets/product/badges.avif" alt="" width="360" height="782" loading="lazy">
+      <div class="dial">
+        <div class="dial-ring">
+          <div><strong>80%</strong><small>of today’s goal</small></div>
+        </div>
+        <div class="dial-caption">
+          <svg class="icon" width="48" height="48"><use href="#icon"/></svg>
+          <span><strong>Daily progress</strong><small>2,000 steps to go</small></span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section shell" id="why">
+    <div class="section-heading">
+      <p class="tag">Why AIPedometer</p>
+      <h2>A step counter that understands the walk around the number.</h2>
+    </div>
+    <div class="principles">
+      <article class="card wide">
+        <p class="tag">The signal</p>
+        <h3>Movement is more than a total.</h3>
+        <p>Goals, workouts, distance, trends, and recovery turn a daily count into useful context.</p>
+      </article>
+      <article class="card">
+        <p class="tag">The intelligence</p>
+        <h3>Coaching stays close.</h3>
+        <p>The coach and the daily advice run on Apple Foundation Models, directly on supported devices.</p>
+      </article>
+      <article class="card">
+        <p class="tag">The boundary</p>
+        <h3>Health context stays yours.</h3>
+        <p>AI inference and its activity context are not sent to a cloud AI service.</p>
+      </article>
+      <article class="card wide">
+        <p class="tag">The system</p>
+        <h3>One routine, every surface.</h3>
+        <p>Keep the daily snapshot nearby on iPhone, Apple Watch, Home Screen, and Lock Screen.</p>
+        <ul class="surfaces">
+          <li>iPhone</li><li>Apple Watch</li><li>Widgets</li><li>Live Activity</li>
+        </ul>
+      </article>
+    </div>
+  </section>
+
+  <section class="section shell flow" id="flow">
+    <div class="section-heading">
+      <p class="tag">Routine in action</p>
+      <h2>From a daily goal to a longer view.</h2>
+      <p>Screenshots captured from version 1.1.2 (build 74).</p>
+    </div>
+    <div class="flow-layout">
+      <div class="flow-controls" role="radiogroup" aria-label="App step">
+        <label class="flow-option"><input type="radio" name="step" value="start" checked><strong>Start</strong><small>Set a clear daily goal.</small></label>
+        <label class="flow-option"><input type="radio" name="step" value="track"><strong>Track</strong><small>See live progress and context.</small></label>
+        <label class="flow-option"><input type="radio" name="step" value="train"><strong>Train</strong><small>Keep active workouts readable.</small></label>
+        <label class="flow-option"><input type="radio" name="step" value="progress"><strong>Progress</strong><small>Turn consistency into milestones.</small></label>
+      </div>
+      <div class="flow-stage panel">
+        <div class="device-frame">
+          <img class="start" src="assets/product/onboarding.avif" alt="AIPedometer welcome screen on iPhone" width="360" height="782" loading="lazy">
+          <img class="track" src="assets/product/dashboard.avif" alt="AIPedometer dashboard showing daily progress on iPhone" width="360" height="782" loading="lazy">
+          <img class="train" src="assets/product/active-workout.avif" alt="AIPedometer active outdoor walk screen on iPhone" width="360" height="782" loading="lazy">
+          <img class="progress" src="assets/product/badges.avif" alt="AIPedometer earned and locked badges screen on iPhone" width="360" height="782" loading="lazy">
+        </div>
+        <div class="flow-captions">
+          <div class="start">
+            <p class="tag">First step</p>
+            <strong>Start with a goal you can adjust anytime.</strong>
+            <p>Onboarding explains permissions before asking for Health access.</p>
+          </div>
+          <div class="track">
+            <p class="tag">Daily context</p>
+            <strong>See goal, gap, and stats in one clear glance.</strong>
+            <p>Today’s movement, active streak, and metrics stay centered on screen.</p>
+          </div>
+          <div class="train">
+            <p class="tag">Focused tracking</p>
+            <strong>Keep active sessions legible while moving.</strong>
+            <p>Elapsed time, steps, distance, and calories remain clear under motion.</p>
+          </div>
+          <div class="progress">
+            <p class="tag">Milestones</p>
+            <strong>Turn steady movement into earned badges.</strong>
+            <p>Milestones track consistency clearly across Light and Dark modes.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section shell" id="features">
+    <div class="section-heading">
+      <p class="tag">Capabilities</p>
+      <h2>Built for everyday movement and longer adventures.</h2>
+    </div>
+    <div class="features">
+      <article class="card">
+        <span class="feature-icon" aria-hidden="true">◎</span>
+        <h3>Daily tracking</h3>
+        <p>Steps, distance, calories, floors, heart rate, streaks, and goals in one dashboard.</p>
+      </article>
+      <article class="card">
+        <span class="feature-icon" aria-hidden="true">✦</span>
+        <h3>On-device AI</h3>
+        <p>A coach that can look up your activity, daily advice, and smart reminders, written by Apple Foundation Models.</p>
+      </article>
+      <article class="card">
+        <span class="feature-icon" aria-hidden="true">↗</span>
+        <h3>Workouts and routes</h3>
+        <p>Track live walks, follow a four-week plan, recover interrupted sessions, and import GPX routes.</p>
+      </article>
+      <article class="card">
+        <span class="feature-icon" aria-hidden="true">△</span>
+        <h3>Expedition Mode</h3>
+        <p>Reduce live-metric cadence for longer walks and hikes while preserving the workout.</p>
+      </article>
+      <article class="card">
+        <span class="feature-icon" aria-hidden="true">▣</span>
+        <h3>Watch and widgets</h3>
+        <p>Keep the daily snapshot visible on Apple Watch, Home Screen, and Lock Screen.</p>
+      </article>
+      <article class="card">
+        <span class="feature-icon" aria-hidden="true">↔</span>
+        <h3>Inclusive movement</h3>
+        <p>Wheelchair push tracking, VoiceOver support, adaptable layouts, and regional formatting.</p>
+      </article>
+    </div>
+  </section>
+
+  <section class="section shell privacy" id="privacy">
+    <div>
+      <p class="tag">Privacy by boundary</p>
+      <h2>Your health context is not cloud-AI input.</h2>
+      <p>
+        AIPedometer reads only the HealthKit data you authorize. AI inference and the activity
+        context used for it stay on-device. The app never sends your health data to us or to third
+        parties. Apple handles the one-time App Store purchase and the map behind an imported route.
+      </p>
+      <a class="text-link" href="https://www.conhecendotudo.com.br/en/apps/privacy/aipedometer/">Read the privacy policy <span aria-hidden="true">→</span></a>
+      <a class="text-link" href="https://github.com/mneves75/ai-pedometer/blob/master/SECURITY.md">Read the security model <span aria-hidden="true">↗</span></a>
+    </div>
+    <ul class="privacy-list">
+      <li>No account or sign-in required</li>
+      <li>HealthKit access remains permission-based</li>
+      <li>No health context sent to a cloud AI service</li>
+      <li>Sensitive log values are redacted</li>
+      <li>One-time purchase, no subscription</li>
+    </ul>
+  </section>
+
+  <section class="section shell" id="source">
+    <div class="source-card panel">
+      <div>
+        <p class="tag">Available from source</p>
+        <h2>Build the current source today.</h2>
+        <p>
+          App Store availability is verified separately from source builds. Developers can inspect the implementation,
+          generate the Xcode project, and run the app locally.
+        </p>
+      </div>
+      <div class="source-actions">
+        <a class="button button-primary" href="https://github.com/mneves75/ai-pedometer#quick-start">Read the build guide</a>
+        <a class="button" href="https://github.com/mneves75/ai-pedometer">Explore the source</a>
+      </div>
+      <dl class="requirements">
+        <div><dt>iPhone</dt><dd>iOS&nbsp;26+</dd></div>
+        <div><dt>Apple Watch</dt><dd>watchOS&nbsp;26+</dd></div>
+        <div><dt>Toolchain</dt><dd>Swift&nbsp;6.2</dd></div>
+        <div><dt>License</dt><dd>Apache&nbsp;2.0</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="shell final-cta panel" id="support">
+    <svg class="icon" width="72" height="72" aria-hidden="true"><use href="#icon"/></svg>
+    <p class="tag">Move with context</p>
+    <h2>A useful companion should stay on your side of the boundary.</h2>
+    <div class="button-row">
+      <a class="button button-primary" href="https://github.com/mneves75/ai-pedometer#quick-start">Build AIPedometer</a>
+      <a class="button" href="https://github.com/mneves75/ai-pedometer/issues/new/choose">Share feedback</a>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer shell">
+  <p>AIPedometer is an independent open-source project and is not affiliated with Apple.</p>
+  <p>
+    <a href="https://github.com/mneves75/ai-pedometer">GitHub</a>
+    <a href="https://github.com/mneves75/ai-pedometer/blob/master/LICENSE">Apache 2.0</a>
+    <a href="https://github.com/mneves75/ai-pedometer/security">Security</a>
+  </p>
+</footer>
+</body>
 </html>

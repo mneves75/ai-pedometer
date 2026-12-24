@@ -13,7 +13,6 @@ enum DesignTokens {
         static let sm: CGFloat = 44
         static let xs: CGFloat = 40
         static let widgetLg: CGFloat = 36
-        static let widgetMd: CGFloat = 32
         static let widgetSm: CGFloat = 30
     }
 
@@ -42,8 +41,6 @@ enum DesignTokens {
 
     enum Animation {
         static let defaultDuration: Double = 0.25
-        static let shortDuration: Double = 0.2
-        static let longDuration: Double = 0.35
 
         static var snappy: SwiftUI.Animation {
             .snappy(duration: defaultDuration)
@@ -51,14 +48,6 @@ enum DesignTokens {
 
         static var smooth: SwiftUI.Animation {
             .smooth(duration: defaultDuration)
-        }
-
-        static var springy: SwiftUI.Animation {
-            .spring(response: 0.3, dampingFraction: 0.7)
-        }
-
-        static var bouncy: SwiftUI.Animation {
-            .spring(response: 0.35, dampingFraction: 0.6)
         }
     }
 
@@ -146,7 +135,6 @@ enum DesignTokens {
         static let inverseText = Color.white
         static let inverseStroke = Color.white.opacity(0.15)
         static let overlayDark = Color.black.opacity(0.4)
-        static let overlayDim = Color.black.opacity(0.3)
     }
 
     enum Typography {
@@ -162,8 +150,6 @@ enum DesignTokens {
         static let caption2 = Font.caption2
         static let footnote = Font.footnote
         static let title2Rounded = Font.system(.title2, design: .rounded)
-        static let bodyMonospaced = Font.system(.body, design: .monospaced)
-        static let subheadlineMonospaced = Font.system(.subheadline, design: .monospaced)
     }
 
     enum Sizing {
@@ -173,7 +159,6 @@ enum DesignTokens {
         static let routePreviewHeight: CGFloat = 132
         static let badgeCardMinHeight: CGFloat = 152
         static let chartHeight: CGFloat = 176
-        static let chartBarMaxHeight: CGFloat = 132
         static let chatBubbleGutter: CGFloat = 44
         static let onboardingPageBottomInset: CGFloat = 132
         /// Readable width for onboarding content and its button on iPad and in landscape.
@@ -186,7 +171,6 @@ enum DesignTokens {
         static let md: CGFloat = 32
         static let lg: CGFloat = 36
         static let touchTarget: CGFloat = 44
-        static let hero: CGFloat = 100
     }
 
     enum TouchTarget {

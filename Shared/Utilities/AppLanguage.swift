@@ -67,36 +67,10 @@ enum AppLanguage {
         return bundle
     }
 
-    static func displayName(
-        for languageCode: String,
-        locale: Locale = .current
-    ) -> String {
-        let normalized = supportedLanguageCode(for: languageCode)
-        if let name = locale.localizedString(forIdentifier: normalized) {
-            return name
-        }
-        return locale.localizedString(forLanguageCode: normalized) ?? normalized
-    }
-
-    static func promptInstruction(
-        preferredLanguages: [String] = Locale.preferredLanguages,
-        bundle: Bundle = .main,
-        locale: Locale = .current
-    ) -> String {
-        let code = resolvedLanguageCode(
-            preferredLanguages: preferredLanguages,
-            bundle: bundle,
-            locale: locale
-        )
-        return promptInstruction(languageCode: code, locale: locale)
-    }
-
-    static func promptInstruction(
-        languageCode: String,
-        locale: Locale = .current
-    ) -> String {
-        let code = supportedLanguageCode(for: languageCode)
-        let name = displayName(for: code, locale: locale)
-        return "Respond in the user's app language: \(name) (\(code))."
+    /// Tells the on-device model which language to answer in, in the wording Apple recommends for it.
+    static func promptInstruction(languageCode: String = defaultLanguageCode) -> String {
+        supportedLanguageCode(for: languageCode) == portugueseBrazilCode
+            ? "The person's locale is pt_BR. You MUST respond in Brazilian Portuguese."
+            : "The person's locale is en_US. You MUST respond in English."
     }
 }

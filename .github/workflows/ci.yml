@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [master, main]
+    branches: [master]
+  # Every pull request, also one stacked on another branch.
   pull_request:
-    branches: [master, main]
 
 permissions:
   contents: read
@@ -16,13 +16,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  lint-and-scripts:
-    name: Lint, Guardrails & Script Tests
+  checks:
+    name: Lint, scripts and watchOS arm64_32
     runs-on: macos-15
-    timeout-minutes: 15
-    permissions:
-      contents: read
-
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -31,43 +28,26 @@ jobs:
 
       - uses: ./.github/actions/apple-tools
         with:
-          lint: 'true'
+          tools: xcodegen ripgrep ast-grep actionlint shellcheck
 
-      - name: Preflight and fast gates
-        run: bash Scripts/preflight.sh
+      # Preflight checks the entitlements and build settings of the generated project.
+      - name: Generate the Xcode project and run the fast gates
+        run: |
+          xcodegen generate
+          bash Scripts/preflight.sh
 
-      - name: Lint workflows, rules, shell scripts, and staged guardrail
+      - name: Lint rules, shell scripts and staged guardrail
         run: |
           ast-grep test --config sgconfig.yml --skip-snapshot-tests
           shellcheck Scripts/*.sh Scripts/lib/*.sh Scripts/tests/*.sh Scripts/tests/fixtures/*.sh .githooks/pre-commit
           bash .githooks/pre-commit
           node --test brag-output/work/static-handler.test.mjs
 
-      - name: Run script tests (parallel)
+      - name: Script tests
         run: python3 Scripts/run-script-tests.py
 
-  watch-arm64_32:
-    name: Build watchOS (arm64_32)
-    runs-on: macos-15
-    timeout-minutes: 20
-    permissions:
-      contents: read
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: ./.github/actions/apple-tools
-
-      - name: Generate Xcode project
-        run: |
-          xcodegen generate
-          bash Scripts/verify-entitlements.sh
-          bash Scripts/verify-swift-build-settings.sh
-
-      - name: Compile watchOS arm64_32
+      # The only build with the 32-bit integers of older watches.
+      - name: Compile the watch app for arm64_32
         run: |
           xcodebuild \
             -project AIPedometer.xcodeproj \
@@ -78,18 +58,15 @@ jobs:
             ONLY_ACTIVE_ARCH=YES \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            SYMROOT="${RUNNER_TEMP}/aipedometer-watch-arm64_32/Build" \
-            OBJROOT="${RUNNER_TEMP}/aipedometer-watch-arm64_32/Intermediates" \
-            SHARED_PRECOMPS_DIR="${RUNNER_TEMP}/aipedometer-watch-arm64_32/PrecompiledHeaders" \
+            SYMROOT="${RUNNER_TEMP}/watch/Build" \
+            OBJROOT="${RUNNER_TEMP}/watch/Intermediates" \
+            SHARED_PRECOMPS_DIR="${RUNNER_TEMP}/watch/PrecompiledHeaders" \
             build
 
-  ios-e2e:
-    name: Build & Test (iOS Simulator)
+  ios:
+    name: Build and test (iOS simulator)
     runs-on: macos-15
     timeout-minutes: 45
-    permissions:
-      contents: read
-
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -97,36 +74,19 @@ jobs:
           persist-credentials: false
 
       - uses: ./.github/actions/apple-tools
+        with:
+          tools: xcodegen
 
-      - name: Generate Xcode project
+      - name: Generate the Xcode project
         run: xcodegen generate
 
-      - name: Run E2E (iOS Simulator)
-        run: |
-          rm -rf output/e2e-ci
-          E2E_OUT_DIR=output/e2e-ci \
-          E2E_DERIVED_DATA_ROOT="${RUNNER_TEMP}/aipedometer-e2e-derived-data" \
-          E2E_ENABLE_WATCH=0 \
-          E2E_ENABLE_SCREENSHOTS=0 \
-          E2E_ERASE_IOS_SIM=1 \
-          E2E_UI_TEST_ITERATIONS=1 \
-          bash Scripts/e2e-simulator.sh
+      - name: Build, unit tests and UI tests
+        run: bash Scripts/e2e-simulator.sh
 
-      - name: Publish E2E summary
-        if: always()
-        run: |
-          if [[ -f output/e2e-ci/summary.md ]]; then
-            cat output/e2e-ci/summary.md >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "Resumo nao encontrado: output/e2e-ci/summary.md" >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-      - name: Upload E2E artifacts
-        if: always()
+      - name: Keep the evidence of a failure
+        if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-artifacts
+          name: e2e
+          path: output
           retention-days: 14
-          path: |
-            output/e2e-ci
-            !output/e2e-ci/**/DerivedData*

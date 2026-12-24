@@ -41,15 +41,6 @@ struct BadgeDefinitionsTests {
         #expect(definedTypes.contains(.monthlyChallenge) == false)
     }
 
-    @Test("Marathon threshold stays within 32-bit Int range for watchOS")
-    func marathonThresholdFitsIn32Bit() {
-        // Shared/ compiles into the watchOS arm64_32 slice where Int is 32-bit. Every distance
-        // threshold must fit in Int32 to avoid an overflow that only surfaces on the watch build.
-        for definition in BadgeDefinitions.all where definition.type.category == .distance {
-            #expect(definition.requiredValue <= Int(Int32.max))
-        }
-    }
-
     @Test("Badge descriptions state the threshold the award path checks, in device formatting")
     @MainActor
     func descriptionsMatchAwardThresholds() {

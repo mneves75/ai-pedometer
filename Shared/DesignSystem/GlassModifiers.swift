@@ -1,104 +1,11 @@
 import SwiftUI
 
-private var shouldUseMaterialFallbackForUITesting: Bool {
-    LaunchConfiguration.isUITesting() && !LaunchConfiguration.shouldUseProductionGlass()
+/// UI tests draw flat materials unless they launch with `-use-production-glass`.
+private var usesFlatMaterials: Bool {
+    LaunchConfiguration.isUITesting && !LaunchFlag.productionGlass.isOn
 }
 
-struct GlassCardModifier: ViewModifier {
-    let cornerRadius: CGFloat
-    let interactive: Bool
-
-    init(cornerRadius: CGFloat = DesignTokens.CornerRadius.xl, interactive: Bool = false) {
-        self.cornerRadius = cornerRadius
-        self.interactive = interactive
-    }
-
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if shouldUseMaterialFallbackForUITesting {
-            content
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        } else if #available(iOS 26, *) {
-            if interactive {
-                content
-                    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: cornerRadius))
-            } else {
-                content
-                    .glassEffect(.regular, in: .rect(cornerRadius: cornerRadius))
-            }
-        } else {
-            content
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        }
-    }
-}
-
-/// Calm, elevated content surface for dense or scannable data cards.
-/// Reserving Liquid Glass for interactive controls, floating chrome, and focal accents
-/// keeps content crisp and effortless to scan under iOS 26+ HIG.
-struct CalmSurfaceCardModifier: ViewModifier {
-    let cornerRadius: CGFloat
-
-    init(cornerRadius: CGFloat = DesignTokens.CornerRadius.xl) {
-        self.cornerRadius = cornerRadius
-    }
-
-    func body(content: Content) -> some View {
-        content
-            .background(
-                DesignTokens.Colors.surfaceElevated,
-                in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(DesignTokens.Colors.borderMuted.opacity(0.45), lineWidth: 0.75)
-            }
-    }
-}
-
-struct GlassButtonModifier: ViewModifier {
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if shouldUseMaterialFallbackForUITesting {
-            content
-                .buttonStyle(.borderedProminent)
-                .tint(DesignTokens.Colors.accent)
-                .foregroundStyle(DesignTokens.Colors.onAccent)
-        } else if #available(iOS 26, *) {
-            content
-                .buttonStyle(.glassProminent)
-                .tint(DesignTokens.Colors.accent)
-                .foregroundStyle(DesignTokens.Colors.onAccent)
-        } else {
-            content
-                .buttonStyle(.borderedProminent)
-                .tint(DesignTokens.Colors.accent)
-                .foregroundStyle(DesignTokens.Colors.onAccent)
-        }
-    }
-}
-
-struct GlassSecondaryButtonModifier: ViewModifier {
-    @ViewBuilder
-    func body(content: Content) -> some View {
-        if shouldUseMaterialFallbackForUITesting {
-            content
-                .buttonStyle(.bordered)
-                .tint(DesignTokens.Colors.textPrimary)
-        } else if #available(iOS 26, *) {
-            content
-                .buttonStyle(.glass)
-                .tint(DesignTokens.Colors.textPrimary)
-        } else {
-            content
-                .buttonStyle(.bordered)
-                .tint(DesignTokens.Colors.textPrimary)
-        }
-    }
-}
-
-/// Subtle top-zenith ambient wash that gives Liquid Glass surfaces gentle depth and light to refract
-/// without reducing text contrast in Light or Dark Mode.
+/// Subtle top wash that gives glass surfaces something to refract without reducing text contrast.
 struct AmbientZenithBackground: View {
     @Environment(\.colorScheme) private var colorScheme
     var tint: Color = DesignTokens.Colors.accent
@@ -126,70 +33,73 @@ struct AmbientZenithBackground: View {
 }
 
 extension View {
+    /// Liquid Glass for floating controls. Data belongs on `calmCard`.
     func glassCard(cornerRadius: CGFloat = DesignTokens.CornerRadius.xl, interactive: Bool = false) -> some View {
-        modifier(GlassCardModifier(cornerRadius: cornerRadius, interactive: interactive))
+        glassSurface(in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous), interactive: interactive)
     }
 
-    func calmCard(cornerRadius: CGFloat = DesignTokens.CornerRadius.xl) -> some View {
-        modifier(CalmSurfaceCardModifier(cornerRadius: cornerRadius))
-    }
-
-    func glassButton() -> some View {
-        modifier(GlassButtonModifier())
-    }
-
-    func glassSecondaryButton() -> some View {
-        modifier(GlassSecondaryButtonModifier())
+    func glassCapsuleSurface() -> some View {
+        glassSurface(in: Capsule(), interactive: true)
     }
 
     @ViewBuilder
-    func glassCapsuleSurface(interactive: Bool = true, tinted: Bool = false) -> some View {
-        if shouldUseMaterialFallbackForUITesting {
-            self.background(
-                tinted ? AnyShapeStyle(DesignTokens.Colors.accentSoft) : AnyShapeStyle(.ultraThinMaterial),
-                in: Capsule()
-            )
-        } else if #available(iOS 26, *) {
-            if tinted && interactive {
-                self.glassEffect(.regular.tint(DesignTokens.Colors.accent.opacity(0.22)).interactive(), in: .capsule)
-            } else if tinted {
-                self.glassEffect(.regular.tint(DesignTokens.Colors.accent.opacity(0.22)), in: .capsule)
-            } else if interactive {
-                self.glassEffect(.regular.interactive(), in: .capsule)
-            } else {
-                self.glassEffect(.regular, in: .capsule)
-            }
+    private func glassSurface(in shape: some Shape, interactive: Bool) -> some View {
+        if usesFlatMaterials {
+            background(.ultraThinMaterial, in: shape)
         } else {
-            self.background(
-                tinted ? AnyShapeStyle(DesignTokens.Colors.accentSoft) : AnyShapeStyle(.ultraThinMaterial),
-                in: Capsule()
-            )
+            glassEffect(.regular.interactive(interactive), in: shape)
         }
+    }
+
+    /// Calm, opaque surface that keeps dense data easy to scan.
+    func calmCard(cornerRadius: CGFloat = DesignTokens.CornerRadius.xl) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        return background(DesignTokens.Colors.surfaceElevated, in: shape)
+            .overlay {
+                shape.strokeBorder(DesignTokens.Colors.borderMuted.opacity(0.45), lineWidth: 0.75)
+            }
+    }
+
+    func glassButton() -> some View {
+        Group {
+            if usesFlatMaterials {
+                buttonStyle(.borderedProminent)
+            } else {
+                buttonStyle(.glassProminent)
+            }
+        }
+        .tint(DesignTokens.Colors.accent)
+        .foregroundStyle(DesignTokens.Colors.onAccent)
+    }
+
+    func glassSecondaryButton() -> some View {
+        Group {
+            if usesFlatMaterials {
+                buttonStyle(.bordered)
+            } else {
+                buttonStyle(.glass)
+            }
+        }
+        .tint(DesignTokens.Colors.textPrimary)
     }
 
     @ViewBuilder
     func selectableGlassCapsule(isSelected: Bool) -> some View {
         if isSelected {
-            self
-                .background(DesignTokens.Colors.accent, in: Capsule())
+            background(DesignTokens.Colors.accent, in: Capsule())
                 .contentShape(Capsule())
         } else {
-            self
-                .contentShape(Capsule())
-                .glassCapsuleSurface(interactive: true)
+            contentShape(Capsule())
+                .glassCapsuleSurface()
         }
     }
 
     @ViewBuilder
-    func glassContainer(spacing: CGFloat = DesignTokens.Spacing.md) -> some View {
-        if shouldUseMaterialFallbackForUITesting {
+    func glassContainer(spacing: CGFloat) -> some View {
+        if usesFlatMaterials {
             self
-        } else if #available(iOS 26, *) {
-            GlassEffectContainer(spacing: spacing) {
-                self
-            }
         } else {
-            self
+            GlassEffectContainer(spacing: spacing) { self }
         }
     }
 }

@@ -9,11 +9,8 @@ struct HistoryView: View {
     @Environment(InsightService.self) private var insightService
     @Environment(FoundationModelsService.self) private var foundationModelsService
     @Environment(HealthKitAuthorization.self) private var healthAuthorization
-    @State private var animateChart = false
     @State private var isLoading = true
     @State private var loadError: String?
-    @State private var weeklyAnalysis: WeeklyTrendAnalysis?
-    @State private var isLoadingAnalysis = false
     @State private var loadGeneration = 0
     @State private var showHealthHelp = false
     @State private var selectedSummaryID: Date?
@@ -21,7 +18,6 @@ struct HistoryView: View {
     private struct LoadTrigger: Hashable {
         let syncEnabled: Bool
         let activityModeRaw: String
-        let aiAvailable: Bool
     }
 
     private var activityMode: ActivityTrackingMode {
@@ -41,178 +37,63 @@ struct HistoryView: View {
             }
             .navigationTitle(L10n.localized("History", comment: "History screen title"))
             .navigationBarTitleDisplayMode(.large)
-            .onAppear {
-                withAnimation(reduceMotion ? nil : DesignTokens.Animation.smooth.delay(0.1)) {
-                    animateChart = true
-                }
-            }
-            .task(id: LoadTrigger(
-                syncEnabled: healthKitSyncEnabled,
-                activityModeRaw: activityModeRaw,
-                aiAvailable: foundationModelsService.availability.isAvailable
-            )) {
-                await loadData(forceRefreshAnalysis: false)
+            .task(id: LoadTrigger(syncEnabled: healthKitSyncEnabled, activityModeRaw: activityModeRaw)) {
+                await loadData()
             }
             .refreshable {
-                await loadData(forceRefreshAnalysis: true)
+                await loadData()
             }
     }
 
-    private func loadData(forceRefreshAnalysis: Bool = false) async {
-        loadGeneration &+= 1
+    private func loadData() async {
+        loadGeneration += 1
         let generation = loadGeneration
-        let isCurrent: @MainActor () -> Bool = { loadGeneration == generation }
-        isLoading = true
+        // A week that is already here stays on screen while it is refreshed.
+        isLoading = trackingService.weeklySummaries.isEmpty
         loadError = nil
-        resetWeeklyAnalysis()
-        guard healthKitSyncEnabled else {
-            isLoading = false
-            return
+        let result = await trackingService.refreshWeeklySummaries()
+        // `.task`, pull to refresh and Try Again can overlap, and a refresh that was replaced reports success early.
+        guard generation == loadGeneration else { return }
+        isLoading = false
+        if case .failure(let error) = result {
+            loadError = error.localizedDescription
         }
-        await HistoryAnalysisGate.load(
-            isCurrent: isCurrent,
-            refreshSummaries: {
-                let result = await trackingService.refreshWeeklySummaries()
-                if case .failure(let error) = result {
-                    return error.localizedDescription
-                }
-                return nil
-            },
-            finishLoading: { error in
-                isLoading = false
-                loadError = error
-            },
-            shouldLoadAnalysis: { error in
-                HistoryAnalysisGate.shouldLoadWeeklyAnalysis(
-                    syncEnabled: healthKitSyncEnabled,
-                    loadError: error,
-                    summaries: trackingService.weeklySummaries
-                )
-            },
-            loadAnalysis: {
-                await loadWeeklyAnalysis(forceRefresh: forceRefreshAnalysis, isCurrent: isCurrent)
-            }
-        )
-    }
-
-    private func loadWeeklyAnalysis(forceRefresh: Bool, isCurrent: @escaping @MainActor () -> Bool) async {
-        guard foundationModelsService.availability.isAvailable else { return }
-
-        isLoadingAnalysis = true
-
-        let analysis: WeeklyTrendAnalysis
-        do {
-            analysis = try await insightService.generateWeeklyAnalysis(forceRefresh: forceRefresh)
-        } catch {
-            analysis = weeklyAnalysisEmergencyFallback
-            Loggers.ai.warning("ai.weekly_analysis_history_emergency_fallback", metadata: [
-                "error": error.logDescription
-            ])
-        }
-
-        guard isCurrent() else { return }
-        weeklyAnalysis = analysis
-        isLoadingAnalysis = false
-    }
-
-    private func resetWeeklyAnalysis() {
-        weeklyAnalysis = nil
-        isLoadingAnalysis = false
-    }
-
-    private var weeklyAnalysisEmergencyFallback: WeeklyTrendAnalysis {
-        WeeklyTrendAnalysis(
-            summary: L10n.localized(
-                "No Activity Data",
-                comment: "Weekly trend summary when no data is available"
-            ),
-            trend: .stable,
-            observation: L10n.localized(
-                "Start walking to see your activity history here. Make sure Health access is enabled in Settings.",
-                comment: "Weekly trend observation when no data is available"
-            ),
-            recommendation: L10n.localized(
-                "Enable HealthKit Sync in Settings to see your activity history.",
-                comment: "Weekly trend recommendation when no data is available"
-            )
-        )
     }
 
     @ViewBuilder
     private var mainContent: some View {
         if !healthKitSyncEnabled {
-            syncDisabledState
+            syncDisabledState.scrollsWhenTooTall()
         } else if healthAuthorization.status == .shouldRequest {
-            healthPermissionState
+            healthPermissionState.scrollsWhenTooTall()
         } else if isLoading {
             loadingState
         } else if let error = loadError {
-            errorState(message: error)
+            errorState(message: error).scrollsWhenTooTall()
         } else if shouldShowHealthTroubleshootingState {
-            healthTroubleshootingState
+            healthTroubleshootingState.scrollsWhenTooTall()
         } else if trackingService.weeklySummaries.isEmpty {
-            emptyState
+            emptyState.scrollsWhenTooTall()
         } else {
-            scrollContent
+            scrollContent(summaries: trackingService.weeklySummaries, showsTrend: true)
         }
     }
 
+    /// The real cards over a typical week, redacted: same rows, paddings and chart height as the
+    /// loaded screen, so nothing moves when the summaries arrive.
     private var loadingState: some View {
-        ScrollView {
-            VStack(spacing: DesignTokens.Spacing.lg) {
-                VStack(alignment: .leading, spacing: DesignTokens.Spacing.lg) {
-                    VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
-                        Text(L10n.localized("Daily Average", comment: "History chart headline for 7-day daily average"))
-                            .font(DesignTokens.Typography.footnote.weight(.medium))
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+        scrollContent(summaries: Self.placeholderSummaries, showsTrend: false)
+            .redacted(reason: .placeholder)
+            .disabled(true)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(L10n.localized("Loading history...", comment: "Loading indicator text"))
+    }
 
-                        Text(8420.formattedSteps)
-                            .font(.system(.largeTitle, design: .rounded, weight: .bold))
-                            .monospacedDigit()
-                            .redacted(reason: .placeholder)
-                    }
-
-                    RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.md, style: .continuous)
-                        .fill(DesignTokens.Colors.textQuaternary.opacity(0.35))
-                        .frame(height: DesignTokens.Sizing.chartHeight)
-                }
-                .padding(DesignTokens.Spacing.mdPlus)
-                .calmCard()
-
-                VStack(spacing: DesignTokens.Spacing.none) {
-                    ForEach(0..<5, id: \.self) { index in
-                        HStack(spacing: DesignTokens.Spacing.md) {
-                            Circle()
-                                .fill(DesignTokens.Colors.textQuaternary.opacity(0.45))
-                                .frame(width: 18, height: 18)
-
-                            RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.xs, style: .continuous)
-                                .fill(DesignTokens.Colors.textQuaternary.opacity(0.4))
-                                .frame(width: 110, height: 16)
-
-                            Spacer()
-
-                            RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.xs, style: .continuous)
-                                .fill(DesignTokens.Colors.textQuaternary.opacity(0.4))
-                                .frame(width: 72, height: 16)
-                        }
-                        .padding(.horizontal, DesignTokens.Spacing.mdPlus)
-                        .padding(.vertical, DesignTokens.Spacing.md)
-
-                        if index < 4 {
-                            Divider()
-                                .padding(.leading, DesignTokens.Spacing.mdPlus)
-                        }
-                    }
-                }
-                .calmCard()
-            }
-            .padding(.horizontal, DesignTokens.Spacing.mdPlus)
-            .padding(.top, DesignTokens.Spacing.sm)
+    /// Seven empty days: the chart stays flat until real counts arrive.
+    private static let placeholderSummaries: [DailyStepSummary] = (0..<7).compactMap { offset in
+        Calendar.current.date(byAdding: .day, value: -offset, to: Calendar.current.startOfDay(for: .now)).map {
+            DailyStepSummary(date: $0, steps: 0, distance: 0, floors: 0, calories: 0, goal: 10_000)
         }
-        .tabBarAwareScrollContentBottomInset()
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L10n.localized("Loading history...", comment: "Loading indicator text"))
     }
 
     private func errorState(message: String) -> some View {
@@ -330,12 +211,12 @@ struct HistoryView: View {
         }
     }
 
-    private var scrollContent: some View {
+    private func scrollContent(summaries: [DailyStepSummary], showsTrend: Bool) -> some View {
         ScrollView {
             VStack(spacing: DesignTokens.Spacing.lg) {
-                weeklySummaryCard
-                dailyBreakdownCard
-                aiTrendCard
+                weeklySummaryCard(summaries)
+                dailyBreakdownCard(summaries)
+                if showsTrend { trendCard }
             }
             .padding(.horizontal, DesignTokens.Spacing.mdPlus)
             .padding(.top, DesignTokens.Spacing.sm)
@@ -344,28 +225,27 @@ struct HistoryView: View {
     }
 
     @ViewBuilder
-    private var aiTrendCard: some View {
-        if foundationModelsService.availability.isAvailable {
-            WeeklyTrendCard(
-                analysis: weeklyAnalysis,
-                isLoading: isLoadingAnalysis,
-                error: nil,
-                onRetry: {
-                    let generation = loadGeneration
-                    Task {
-                        await loadWeeklyAnalysis(forceRefresh: true, isCurrent: { loadGeneration == generation })
-                    }
-                }
+    private var trendCard: some View {
+        if let recent = RecentActivity(trackingService.weeklySummaries, mode: activityMode) {
+            let canWrite = foundationModelsService.canWrite(for: recent.mode)
+            AdviceCard(
+                title: L10n.localized("Weekly Trend", comment: "Weekly trend card header"),
+                symbol: recent.trend.symbol,
+                tint: recent.trend.tint,
+                fact: recent.summary,
+                detail: recent.strongestDay,
+                ownAdvice: recent.recommendation,
+                ask: canWrite ? { await insightService.recommendation(for: recent, insteadOf: $0) } : nil
             )
-        } else if case .unavailable(let reason) = foundationModelsService.availability {
-            AIAvailabilityBanner(reason: reason)
+            .id([recent.prompt, canWrite] as [AnyHashable])
         }
     }
 
-    private var weeklySummaryCard: some View {
-        let summaries = trackingService.weeklySummaries
+    private func weeklySummaryCard(_ summaries: [DailyStepSummary]) -> some View {
         let selectedSummary = summaries.first { $0.date == selectedSummaryID }
-        let average = summaries.isEmpty ? 0 : summaries.reduce(0) { $0 + $1.steps } / summaries.count
+        // The trend card below quotes the same average, which leaves out the unfinished today.
+        let average = RecentActivity(summaries, mode: activityMode)?.average
+            ?? (summaries.isEmpty ? 0 : summaries.reduce(0) { $0 + $1.steps } / summaries.count)
         let goalMetCount = summaries.count(where: \.goalMet)
         let headlineValue = selectedSummary?.steps ?? average
         let headlineSubtitle = selectedSummary?.dateString
@@ -378,19 +258,15 @@ struct HistoryView: View {
                         .font(DesignTokens.Typography.footnote.weight(.medium))
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
 
-                    HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.xs) {
-                        Text(headlineValue.formattedSteps)
-                            .font(.system(.largeTitle, design: .rounded, weight: .bold))
-                            .monospacedDigit()
-                            .contentTransition(.numericText())
-
-                        Text(activityMode.unitName)
-                            .font(DesignTokens.Typography.subheadline)
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    }
+                    CountWithUnit(
+                        value: headlineValue.formattedSteps,
+                        unit: activityMode.unitName,
+                        valueFont: .system(.largeTitle, design: .rounded, weight: .bold),
+                        unitFont: DesignTokens.Typography.subheadline
+                    )
                 }
 
-                Spacer()
+                Spacer(minLength: DesignTokens.Spacing.sm)
 
                 HStack(spacing: DesignTokens.Spacing.xs) {
                     Image(systemName: "checkmark.circle.fill")
@@ -404,6 +280,7 @@ struct HistoryView: View {
                 .padding(.horizontal, DesignTokens.Spacing.smPlus)
                 .padding(.vertical, DesignTokens.Spacing.xsPlus)
                 .background(DesignTokens.Colors.success.opacity(0.12), in: Capsule())
+                .fixedSize()
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(
                     Localization.format(
@@ -415,7 +292,7 @@ struct HistoryView: View {
                 )
             }
 
-            barChart
+            barChart(summaries)
         }
         .padding(DesignTokens.Spacing.mdPlus)
         .calmCard()
@@ -429,8 +306,7 @@ struct HistoryView: View {
         )
     }
 
-    private var barChart: some View {
-        let summaries = trackingService.weeklySummaries
+    private func barChart(_ summaries: [DailyStepSummary]) -> some View {
         let goalReference = summaries.last?.goal ?? trackingService.currentGoal
         let maxSteps = max(summaries.maxStepsValue, goalReference, 1)
 
@@ -440,7 +316,7 @@ struct HistoryView: View {
                 let hasSelection = selectedSummaryID != nil
                 BarMark(
                     x: .value(L10n.localized("Date", comment: "Chart axis label"), summary.date, unit: .day),
-                    y: .value(activityMode.unitName, animateChart ? summary.steps : 0),
+                    y: .value(activityMode.unitName, summary.steps),
                     width: .ratio(0.52)
                 )
                 .foregroundStyle(
@@ -507,11 +383,10 @@ struct HistoryView: View {
             }
         }
         .frame(height: DesignTokens.Sizing.chartHeight)
-        .motionAwareAnimation(DesignTokens.Animation.smooth, value: animateChart)
     }
 
-    private var dailyBreakdownCard: some View {
-        let sorted = trackingService.weeklySummaries.sortedByDateDescending
+    private func dailyBreakdownCard(_ summaries: [DailyStepSummary]) -> some View {
+        let sorted = summaries.sortedByDateDescending
         return VStack(spacing: DesignTokens.Spacing.none) {
             ForEach(Array(sorted.enumerated()), id: \.element.id) { index, summary in
                 HistoryRow(summary: summary, activityMode: activityMode)
@@ -522,6 +397,24 @@ struct HistoryView: View {
             }
         }
         .calmCard()
+    }
+}
+
+private extension ActivityTrend {
+    var symbol: String {
+        switch self {
+        case .increasing: "arrow.up.right.circle.fill"
+        case .decreasing: "arrow.down.right.circle.fill"
+        case .stable: "arrow.right.circle.fill"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .increasing: DesignTokens.Colors.success
+        case .decreasing: DesignTokens.Colors.warning
+        case .stable: DesignTokens.Colors.accent
+        }
     }
 }
 
@@ -538,15 +431,21 @@ struct HistoryRow: View {
                         GoalStatusIndicator(met: summary.goalMet)
                         dateText
                     }
-                    stepCountRow
+                    CountWithUnit(value: summary.steps.formattedSteps, unit: activityMode.unitName)
                         .padding(.leading, DesignTokens.Spacing.lg)
                 }
             } else {
                 HStack(spacing: DesignTokens.Spacing.md) {
                     GoalStatusIndicator(met: summary.goalMet)
                     dateText
-                    Spacer()
-                    stepCountRow
+                    Spacer(minLength: DesignTokens.Spacing.none)
+                    // The count keeps its width; a long date wraps instead.
+                    CountWithUnit(
+                        value: summary.steps.formattedSteps,
+                        unit: activityMode.unitName,
+                        stackedAlignment: .trailing
+                    )
+                    .layoutPriority(1)
                 }
             }
         }
@@ -563,18 +462,6 @@ struct HistoryRow: View {
         Text(summary.dateString)
             .font(DesignTokens.Typography.body.weight(.medium))
             .foregroundStyle(DesignTokens.Colors.textPrimary)
-    }
-
-    private var stepCountRow: some View {
-        HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.xxs) {
-            Text(summary.steps.formattedSteps)
-                .font(DesignTokens.Typography.headline.monospacedDigit())
-                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                .contentTransition(.numericText())
-            Text(activityMode.unitName)
-                .font(DesignTokens.Typography.caption)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-        }
     }
 }
 
@@ -601,12 +488,6 @@ struct GoalStatusIndicator: View {
     let streakCalculator = StreakCalculator(stepAggregator: StepDataAggregator(), goalService: goalService)
     let badgeService = BadgeService(persistence: persistence)
     let foundationModelsService = FoundationModelsService()
-    let insightService = InsightService(
-        foundationModelsService: foundationModelsService,
-        healthKitService: healthKitService,
-        goalService: goalService,
-        dataStore: SharedDataStore()
-    )
     NavigationStack {
         HistoryView()
     }
@@ -620,7 +501,7 @@ struct GoalStatusIndicator: View {
         streakCalculator: streakCalculator
     ))
     .environment(healthAuthorization)
-    .environment(insightService)
+    .environment(InsightService(ai: foundationModelsService))
     .environment(foundationModelsService)
     .environment(demoModeStore)
 }

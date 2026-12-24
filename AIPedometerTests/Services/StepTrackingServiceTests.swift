@@ -372,60 +372,37 @@ private actor ConcurrentQueryProbe {
 
 @MainActor
 private func makeService(
-    healthKit: MockHealthKitService,
-    motion: MockMotionService,
+    healthKit: MockHealthKitService = MockHealthKitService(),
+    motion: MockMotionService = MockMotionService(),
     goalValue: Int? = nil,
     streakResult: StreakResult = StreakResult(count: 0, todayIncluded: false, streakStartDate: nil),
     userDefaults: UserDefaults,
     persistence: PersistenceController = PersistenceController(inMemory: true),
     goalService injectedGoalService: GoalService? = nil,
+    badgeService: BadgeService? = nil,
+    streakCalculator: MockStreakCalculator? = nil,
     calculator: DailyStepCalculator = DailyStepCalculator(),
-    now: @escaping @MainActor () -> Date = { .now }
+    now: @escaping @MainActor () -> Date = { .now },
+    sendToWatch: @escaping @MainActor (SharedStepData) -> Void = { _ in }
 ) -> (service: StepTrackingService, goalService: GoalService) {
     let goalService = injectedGoalService ?? GoalService(persistence: persistence)
     if let goalValue {
         goalService.setGoal(goalValue)
     }
-    let streakCalculator = MockStreakCalculator(result: streakResult)
-    let dataStore = SharedDataStore(userDefaults: userDefaults)
-    let badgeService = BadgeService(persistence: persistence)
     let service = StepTrackingService(
         healthKitService: healthKit,
         motionService: motion,
         healthAuthorization: HealthKitAuthorization(),
         goalService: goalService,
-        badgeService: badgeService,
-        dataStore: dataStore,
-        streakCalculator: streakCalculator,
+        badgeService: badgeService ?? BadgeService(persistence: persistence),
+        dataStore: SharedDataStore(userDefaults: userDefaults),
+        streakCalculator: streakCalculator ?? MockStreakCalculator(result: streakResult),
         userDefaults: userDefaults,
         calculator: calculator,
-        now: now
+        now: now,
+        sendToWatch: sendToWatch
     )
     return (service, goalService)
-}
-
-@MainActor
-private func makeServiceWithStreakCalculator(
-    healthKit: MockHealthKitService,
-    motion: MockMotionService,
-    streakCalculator: MockStreakCalculator,
-    userDefaults: UserDefaults
-) -> (service: StepTrackingService, goalService: GoalService, streakCalculator: MockStreakCalculator) {
-    let persistence = PersistenceController(inMemory: true)
-    let goalService = GoalService(persistence: persistence)
-    let dataStore = SharedDataStore(userDefaults: userDefaults)
-    let badgeService = BadgeService(persistence: persistence)
-    let service = StepTrackingService(
-        healthKitService: healthKit,
-        motionService: motion,
-        healthAuthorization: HealthKitAuthorization(),
-        goalService: goalService,
-        badgeService: badgeService,
-        dataStore: dataStore,
-        streakCalculator: streakCalculator,
-        userDefaults: userDefaults
-    )
-    return (service, goalService, streakCalculator)
 }
 
 // MARK: - StepTrackingService Integration Tests
@@ -444,7 +421,6 @@ struct StepTrackingServiceTests {
             calendar.date(from: DateComponents(year: 2026, month: 7, day: 18, hour: 0, minute: 0, second: 1))
         )
         let clock = MutableDateProvider(date: beforeMidnight)
-        let mockHealthKit = MockHealthKitService()
         let mockMotion = MockMotionService()
         mockMotion.snapshotToReturn = PedometerSnapshot(steps: 1_200, distance: 900, floorsAscended: 2)
         let testDefaults = TestUserDefaults()
@@ -452,7 +428,6 @@ struct StepTrackingServiceTests {
         testDefaults.defaults.set(false, forKey: AppConstants.UserDefaultsKeys.healthKitSyncEnabled)
 
         let (service, _) = makeService(
-            healthKit: mockHealthKit,
             motion: mockMotion,
             userDefaults: testDefaults.defaults,
             calculator: DailyStepCalculator(calendar: calendar),
@@ -485,7 +460,6 @@ struct StepTrackingServiceTests {
     @MainActor
     func refreshTodayDataPropagatesCancellation() async {
         let mockHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
         let controlledResult = ControlledCancellationResult()
         mockHealthKit.fetchStepsHandler = { _, _ in
             await controlledResult.value()
@@ -494,7 +468,6 @@ struct StepTrackingServiceTests {
         defer { testDefaults.reset() }
         let (service, _) = makeService(
             healthKit: mockHealthKit,
-            motion: mockMotion,
             userDefaults: testDefaults.defaults
         )
 
@@ -517,7 +490,6 @@ struct StepTrackingServiceTests {
     @MainActor
     func serviceUpdatesStepsFromHealthKit() async {
         let mockHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
         mockHealthKit.stepsToReturn = 8765
         mockHealthKit.heartRateToReturn = 72
         let testDefaults = TestUserDefaults()
@@ -525,15 +497,15 @@ struct StepTrackingServiceTests {
 
         let (service, _) = makeService(
             healthKit: mockHealthKit,
-            motion: mockMotion,
             userDefaults: testDefaults.defaults
         )
 
         await service.refreshTodayData()
 
         #expect(service.todaySteps == 8765)
+        #expect(testDefaults.defaults.sharedStepData?.todaySteps == 8765)
         #expect(service.todayCalories == Double(8765) * AppConstants.Metrics.caloriesPerStep)
-        #expect(service.todayHeartRateBPM == 72)
+        #expect(service.todayHeartRateSample?.bpm == 72)
         #expect(mockHealthKit.fetchLatestHeartRateCallCount == 1)
     }
 
@@ -541,7 +513,6 @@ struct StepTrackingServiceTests {
     @MainActor
     func todayMetricsQueriesRunConcurrently() async {
         let mockHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
         let probe = ConcurrentQueryProbe()
         mockHealthKit.stepsToReturn = 8_765
         mockHealthKit.fetchDistanceHandler = { _, _ in
@@ -564,7 +535,6 @@ struct StepTrackingServiceTests {
         )
         let (service, _) = makeService(
             healthKit: mockHealthKit,
-            motion: mockMotion,
             userDefaults: testDefaults.defaults
         )
 
@@ -574,14 +544,13 @@ struct StepTrackingServiceTests {
         #expect(service.todaySteps == 8_765)
         #expect(service.todayDistance == 6_000)
         #expect(service.todayFloors == 4)
-        #expect(service.todayHeartRateBPM == 72)
+        #expect(service.todayHeartRateSample?.bpm == 72)
     }
 
     @Test("Concurrent refreshTodayData calls are serialized to prevent step regression")
     @MainActor
     func refreshTodayDataSerializesConcurrentCalls() async {
         let mockHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
         mockHealthKit.stepsToReturn = 9000
         // Widen the interleaving window: without serialization, two overlapping refreshes
         // would both be inside fetchSteps at once (maxConcurrentFetchSteps == 2) and could
@@ -592,7 +561,6 @@ struct StepTrackingServiceTests {
 
         let (service, _) = makeService(
             healthKit: mockHealthKit,
-            motion: mockMotion,
             userDefaults: testDefaults.defaults
         )
 
@@ -660,22 +628,17 @@ struct StepTrackingServiceTests {
     @MainActor
     func refreshTodayUnlocksStepBadges() async {
         let mockHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
         mockHealthKit.stepsToReturn = 12_000
         let testDefaults = TestUserDefaults()
         defer { testDefaults.reset() }
         let persistence = PersistenceController(inMemory: true)
         let badgeService = BadgeService(persistence: persistence)
 
-        let service = StepTrackingService(
-            healthKitService: mockHealthKit,
-            motionService: mockMotion,
-            healthAuthorization: HealthKitAuthorization(),
-            goalService: GoalService(persistence: persistence),
-            badgeService: badgeService,
-            dataStore: SharedDataStore(userDefaults: testDefaults.defaults),
-            streakCalculator: MockStreakCalculator(),
-            userDefaults: testDefaults.defaults
+        let (service, _) = makeService(
+            healthKit: mockHealthKit,
+            userDefaults: testDefaults.defaults,
+            persistence: persistence,
+            badgeService: badgeService
         )
 
         await service.refreshTodayData()
@@ -689,8 +652,6 @@ struct StepTrackingServiceTests {
     @Test("Refresh streak unlocks streak badges")
     @MainActor
     func refreshStreakUnlocksStreakBadges() async {
-        let mockHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
         let testDefaults = TestUserDefaults()
         defer { testDefaults.reset() }
         let persistence = PersistenceController(inMemory: true)
@@ -699,15 +660,11 @@ struct StepTrackingServiceTests {
             result: StreakResult(count: 14, todayIncluded: true, streakStartDate: nil)
         )
 
-        let service = StepTrackingService(
-            healthKitService: mockHealthKit,
-            motionService: mockMotion,
-            healthAuthorization: HealthKitAuthorization(),
-            goalService: GoalService(persistence: persistence),
+        let (service, _) = makeService(
+            userDefaults: testDefaults.defaults,
+            persistence: persistence,
             badgeService: badgeService,
-            dataStore: SharedDataStore(userDefaults: testDefaults.defaults),
-            streakCalculator: streakCalculator,
-            userDefaults: testDefaults.defaults
+            streakCalculator: streakCalculator
         )
 
         await service.refreshStreak()
@@ -723,14 +680,12 @@ struct StepTrackingServiceTests {
     @MainActor
     func serviceHandlesHealthKitErrorGracefully() async {
         let mockHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
         mockHealthKit.errorToThrow = HealthKitError.queryFailed
         let testDefaults = TestUserDefaults()
         defer { testDefaults.reset() }
 
         let (service, _) = makeService(
             healthKit: mockHealthKit,
-            motion: mockMotion,
             userDefaults: testDefaults.defaults
         )
 
@@ -814,13 +769,11 @@ struct StepTrackingServiceTests {
     @Test("Service updates from live motion data")
     @MainActor
     func serviceUpdatesFromLiveMotionData() async throws {
-        let mockHealthKit = MockHealthKitService()
         let mockMotion = MockMotionService()
         let testDefaults = TestUserDefaults()
         defer { testDefaults.reset() }
 
         let (service, _) = makeService(
-            healthKit: mockHealthKit,
             motion: mockMotion,
             userDefaults: testDefaults.defaults
         )
@@ -909,7 +862,6 @@ struct StepTrackingServiceTests {
 
         let (service, _) = makeService(
             healthKit: mockHealthKit,
-            motion: MockMotionService(),
             userDefaults: testDefaults.defaults
         )
 
@@ -978,16 +930,12 @@ struct StepTrackingServiceTests {
     @Test("Wheelchair mode clears stale values when HealthKit sync is disabled")
     @MainActor
     func wheelchairModeClearsValuesWhenSyncDisabled() async {
-        let mockHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
         let testDefaults = TestUserDefaults()
         defer { testDefaults.reset() }
         testDefaults.defaults.set(ActivityTrackingMode.wheelchairPushes.rawValue, forKey: AppConstants.UserDefaultsKeys.activityTrackingMode)
         testDefaults.defaults.set(false, forKey: AppConstants.UserDefaultsKeys.healthKitSyncEnabled)
 
         let (service, _) = makeService(
-            healthKit: mockHealthKit,
-            motion: mockMotion,
             userDefaults: testDefaults.defaults
         )
 
@@ -1072,51 +1020,103 @@ struct StepTrackingServiceTests {
         #expect(mockHealthKit.lastFetchDailySummariesArgs?.activityMode == .steps)
     }
 
-    @Test("Weekly summaries refresh requests authorization and updates summaries")
+    /// History showed last week's steps as pushes until the new week arrived.
+    @Test("Switching between steps and pushes drops the other mode's week, even when the new one cannot be read")
     @MainActor
-    func weeklySummariesRefreshUpdatesData() async {
-        let mockHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
+    func modeChangeDropsTheOtherWeek() async {
+        let health = MockHealthKitService()
+        health.dailySummariesToReturn = [
+            DailyStepSummary(date: .now, steps: 100, distance: 0, floors: 0, calories: 0, goal: 1000)
+        ]
         let testDefaults = TestUserDefaults()
         defer { testDefaults.reset() }
-        let calendar = Calendar(identifier: .gregorian)
-        let today = calendar.startOfDay(for: .now)
+        let (service, _) = makeService(healthKit: health, motion: MockMotionService(), userDefaults: testDefaults.defaults)
+        await service.start()
+        _ = await service.refreshWeeklySummaries()
+        #expect(!service.weeklySummaries.isEmpty)
 
-        mockHealthKit.dailySummariesToReturn = (0..<7).compactMap { offset in
-            guard let date = calendar.date(byAdding: .day, value: -offset, to: today) else { return nil }
-            return DailyStepSummary(
-                date: date,
-                steps: 1000 + offset,
-                distance: 1000,
-                floors: 1,
-                calories: 50,
-                goal: 10_000
-            )
-        }
+        health.errorToThrow = CocoaError(.fileReadUnknown)
+        testDefaults.defaults.set(
+            ActivityTrackingMode.wheelchairPushes.rawValue,
+            forKey: AppConstants.UserDefaultsKeys.activityTrackingMode
+        )
+        await service.applySettingsChange()
 
+        #expect(service.weeklySummaries.isEmpty)
+    }
+
+    @Test("A refresh that reads the new mode first cannot keep live updates from restarting")
+    @MainActor
+    func refreshBeforeSettingsChangeStillRestartsLiveUpdates() async {
+        let motion = MockMotionService()
+        let testDefaults = TestUserDefaults()
+        defer { testDefaults.reset() }
+        testDefaults.defaults.set(
+            ActivityTrackingMode.wheelchairPushes.rawValue,
+            forKey: AppConstants.UserDefaultsKeys.activityTrackingMode
+        )
         let (service, _) = makeService(
-            healthKit: mockHealthKit,
-            motion: mockMotion,
+            motion: motion,
             userDefaults: testDefaults.defaults
         )
+        await service.start()
+        #expect(motion.liveUpdateHandler == nil)
 
-        let result = await service.refreshWeeklySummaries()
+        testDefaults.defaults.set(
+            ActivityTrackingMode.steps.rawValue,
+            forKey: AppConstants.UserDefaultsKeys.activityTrackingMode
+        )
+        await service.refreshTodayData()
+        await service.applySettingsChange()
 
-        #expect(mockHealthKit.authorizationRequested == true)
-        #expect(mockHealthKit.fetchDailySummariesCallCount == 1)
-        do {
-            _ = try result.get()
-        } catch {
-            #expect(Bool(false), "Expected refreshWeeklySummaries to succeed, but got \(error)")
-        }
-        #expect(service.weeklySummaries.count == 7)
+        #expect(motion.liveUpdateHandler != nil)
+    }
+
+    @Test("A failed live pedometer start is retried by the next refresh")
+    @MainActor
+    func failedLiveStartIsRetried() async {
+        let healthKit = MockHealthKitService()
+        healthKit.stepsToReturn = 1_000
+        let motion = MockMotionService()
+        motion.errorToThrow = MotionError.notAvailable
+        let testDefaults = TestUserDefaults()
+        defer { testDefaults.reset() }
+        let (service, _) = makeService(healthKit: healthKit, motion: motion, userDefaults: testDefaults.defaults)
+        await service.start()
+        #expect(motion.liveUpdateHandler == nil)
+
+        motion.errorToThrow = nil
+        await service.refreshTodayData()
+
+        #expect(motion.liveUpdateHandler != nil)
+    }
+
+    @Test("An unchanged snapshot is offered to the watch again, so a dropped send is not recorded as sent")
+    @MainActor
+    func droppedWatchSendIsOfferedAgain() async {
+        let healthKit = MockHealthKitService()
+        healthKit.stepsToReturn = 1_000
+        let testDefaults = TestUserDefaults()
+        defer { testDefaults.reset() }
+        var offered: [SharedStepData] = []
+        let (service, _) = makeService(
+            healthKit: healthKit,
+            userDefaults: testDefaults.defaults,
+            now: { Date(timeIntervalSince1970: 1_800_000_000) },
+            // Stands in for a watch service that drops the send (not paired or not yet installed).
+            sendToWatch: { offered.append($0) }
+        )
+
+        await service.refreshTodayData()
+        await service.refreshTodayData()
+
+        #expect(offered.map(\.todaySteps) == [1_000, 1_000])
     }
 
     @Test("Weekly summaries use current settings and goal")
     @MainActor
     func weeklySummariesUseSettingsAndGoal() async {
         let mockHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
         let testDefaults = TestUserDefaults()
         defer { testDefaults.reset() }
         testDefaults.defaults.set(ActivityTrackingMode.wheelchairPushes.rawValue, forKey: AppConstants.UserDefaultsKeys.activityTrackingMode)
@@ -1125,7 +1125,6 @@ struct StepTrackingServiceTests {
 
         let (service, goalService) = makeService(
             healthKit: mockHealthKit,
-            motion: mockMotion,
             userDefaults: testDefaults.defaults
         )
         goalService.setGoal(12_500)
@@ -1144,7 +1143,6 @@ struct StepTrackingServiceTests {
     @MainActor
     func weeklySummariesUseHistoricalGoalsPerDay() async {
         let mockHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
         let testDefaults = TestUserDefaults()
         defer { testDefaults.reset() }
 
@@ -1176,7 +1174,6 @@ struct StepTrackingServiceTests {
 
         let (service, _) = makeService(
             healthKit: mockHealthKit,
-            motion: mockMotion,
             userDefaults: testDefaults.defaults,
             persistence: persistence
         )
@@ -1196,7 +1193,6 @@ struct StepTrackingServiceTests {
     @MainActor
     func weeklySummariesUseGoalInEffectAtEndOfDay() async throws {
         let mockHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
         let testDefaults = TestUserDefaults()
         defer { testDefaults.reset() }
 
@@ -1220,7 +1216,6 @@ struct StepTrackingServiceTests {
 
         let (service, _) = makeService(
             healthKit: mockHealthKit,
-            motion: mockMotion,
             userDefaults: testDefaults.defaults,
             persistence: persistence
         )
@@ -1237,14 +1232,10 @@ struct StepTrackingServiceTests {
     @Test("Goal update clamps to positive value")
     @MainActor
     func goalUpdateClampsToPositiveValue() async {
-        let mockHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
         let testDefaults = TestUserDefaults()
         defer { testDefaults.reset() }
 
         let (service, _) = makeService(
-            healthKit: mockHealthKit,
-            motion: mockMotion,
             userDefaults: testDefaults.defaults
         )
 
@@ -1262,14 +1253,10 @@ struct StepTrackingServiceTests {
     @Test("Goal update persists and updates shared data")
     @MainActor
     func goalUpdatePersistsAndUpdatesSharedData() async {
-        let mockHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
         let testDefaults = TestUserDefaults()
         defer { testDefaults.reset() }
 
         let (service, goalService) = makeService(
-            healthKit: mockHealthKit,
-            motion: mockMotion,
             userDefaults: testDefaults.defaults
         )
 
@@ -1283,8 +1270,6 @@ struct StepTrackingServiceTests {
     @Test("Failed goal save keeps the durable goal in service and shared data")
     @MainActor
     func failedGoalSaveDoesNotPublish() async {
-        let mockHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
         let testDefaults = TestUserDefaults()
         defer { testDefaults.reset() }
         let persistence = PersistenceController(inMemory: true)
@@ -1302,8 +1287,6 @@ struct StepTrackingServiceTests {
             weeklySteps: []
         )
         let (service, _) = makeService(
-            healthKit: mockHealthKit,
-            motion: mockMotion,
             userDefaults: testDefaults.defaults,
             persistence: persistence,
             goalService: failingGoalService
@@ -1323,25 +1306,23 @@ struct StepTrackingServiceTests {
         mockHealthKit.dailySummariesToReturn = [
             DailyStepSummary(date: .now, steps: 9000, distance: 6000, floors: 4, calories: 300, goal: 9000)
         ]
-        let mockMotion = MockMotionService()
         let testDefaults = TestUserDefaults()
         defer { testDefaults.reset() }
 
         let streakCalculator = MockStreakCalculator(
             result: StreakResult(count: 2, todayIncluded: true, streakStartDate: .now)
         )
-        let (service, goalService, streakMock) = makeServiceWithStreakCalculator(
+        let (service, goalService) = makeService(
             healthKit: mockHealthKit,
-            motion: mockMotion,
-            streakCalculator: streakCalculator,
-            userDefaults: testDefaults.defaults
+            userDefaults: testDefaults.defaults,
+            streakCalculator: streakCalculator
         )
 
         await service.updateGoalAndRefresh(9000)
 
         #expect(service.currentGoal == 9000)
         #expect(goalService.currentGoal == 9000)
-        #expect(streakMock.callCount == 1)
+        #expect(streakCalculator.callCount == 1)
         #expect(mockHealthKit.fetchDailySummariesCallCount == 1)
         #expect(service.weeklySummaries.count == 1)
     }
@@ -1349,24 +1330,20 @@ struct StepTrackingServiceTests {
     @Test("Streak refresh updates shared data")
     @MainActor
     func streakRefreshUpdatesSharedData() async {
-        let mockHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
         let testDefaults = TestUserDefaults()
         defer { testDefaults.reset() }
         testDefaults.defaults.set(true, forKey: AppConstants.UserDefaultsKeys.healthKitSyncEnabled)
 
         let streakResult = StreakResult(count: 5, todayIncluded: true, streakStartDate: .now)
         let streakCalculator = MockStreakCalculator(result: streakResult)
-        let (service, _, streakMock) = makeServiceWithStreakCalculator(
-            healthKit: mockHealthKit,
-            motion: mockMotion,
-            streakCalculator: streakCalculator,
-            userDefaults: testDefaults.defaults
+        let (service, _) = makeService(
+            userDefaults: testDefaults.defaults,
+            streakCalculator: streakCalculator
         )
 
         await service.refreshStreak()
 
-        #expect(streakMock.callCount == 1)
+        #expect(streakCalculator.callCount == 1)
         #expect(service.currentStreak == 5)
         #expect(testDefaults.defaults.sharedStepData?.currentStreak == 5)
     }
@@ -1388,16 +1365,14 @@ struct StepTrackingServiceTests {
         let streakCalculator = MockStreakCalculator(
             result: StreakResult(count: 30, todayIncluded: true, streakStartDate: nil)
         )
-        let (service, _, streakMock) = makeServiceWithStreakCalculator(
-            healthKit: MockHealthKitService(),
-            motion: MockMotionService(),
-            streakCalculator: streakCalculator,
-            userDefaults: testDefaults.defaults
+        let (service, _) = makeService(
+            userDefaults: testDefaults.defaults,
+            streakCalculator: streakCalculator
         )
 
         await service.refreshStreak()
 
-        #expect(streakMock.callCount == 0)
+        #expect(streakCalculator.callCount == 0)
         #expect(service.currentStreak == 0)
         #expect(testDefaults.defaults.sharedStepData?.currentStreak == 9)
         #expect(testDefaults.defaults.sharedStepData?.weeklySteps == [1_000, 2_000, 3_000])
@@ -1407,7 +1382,6 @@ struct StepTrackingServiceTests {
     @MainActor
     func serviceRefreshesWeeklySummaries() async {
         let mockHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
         let testDefaults = TestUserDefaults()
         defer { testDefaults.reset() }
 
@@ -1419,7 +1393,6 @@ struct StepTrackingServiceTests {
 
         let (service, _) = makeService(
             healthKit: mockHealthKit,
-            motion: mockMotion,
             userDefaults: testDefaults.defaults
         )
 
@@ -1430,6 +1403,8 @@ struct StepTrackingServiceTests {
             Issue.record("Expected success but got failure")
         }
 
+        #expect(mockHealthKit.authorizationRequested)
+        #expect(mockHealthKit.fetchDailySummariesCallCount == 1)
         #expect(service.weeklySummaries.count == 2)
         #expect(service.weeklySummaries[0].steps == 8000)
         #expect(service.weeklySummaries[1].steps == 11000)
@@ -1440,7 +1415,6 @@ struct StepTrackingServiceTests {
     @MainActor
     func weeklySummariesMergeCurrentDayWithLiveTotal() async {
         let mockHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
         let testDefaults = TestUserDefaults()
         defer { testDefaults.reset() }
 
@@ -1454,7 +1428,6 @@ struct StepTrackingServiceTests {
 
         let (service, _) = makeService(
             healthKit: mockHealthKit,
-            motion: mockMotion,
             userDefaults: testDefaults.defaults
         )
 
@@ -1477,7 +1450,6 @@ struct StepTrackingServiceTests {
     @MainActor
     func weeklySummariesDoNotInflatePastDaysWithLiveTotal() async {
         let mockHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
         let testDefaults = TestUserDefaults()
         defer { testDefaults.reset() }
 
@@ -1492,7 +1464,6 @@ struct StepTrackingServiceTests {
 
         let (service, _) = makeService(
             healthKit: mockHealthKit,
-            motion: mockMotion,
             userDefaults: testDefaults.defaults
         )
 
@@ -1513,7 +1484,6 @@ struct StepTrackingServiceTests {
     @MainActor
     func weeklySummariesSkipCurrentDayMergeOutsideStepsMode() async {
         let mockHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
         let testDefaults = TestUserDefaults()
         defer { testDefaults.reset() }
 
@@ -1530,7 +1500,6 @@ struct StepTrackingServiceTests {
 
         let (service, _) = makeService(
             healthKit: mockHealthKit,
-            motion: mockMotion,
             userDefaults: testDefaults.defaults
         )
 
@@ -1550,22 +1519,22 @@ struct StepTrackingServiceTests {
     @MainActor
     func weeklySummariesReturnsFailureOnError() async {
         let mockHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
         mockHealthKit.errorToThrow = HealthKitError.queryFailed
         let testDefaults = TestUserDefaults()
         defer { testDefaults.reset() }
 
         let (service, _) = makeService(
             healthKit: mockHealthKit,
-            motion: mockMotion,
             userDefaults: testDefaults.defaults
         )
 
         let result = await service.refreshWeeklySummaries()
 
-        // Should return failure result
-        if case .success = result {
+        switch result {
+        case .success:
             Issue.record("Expected failure but got success")
+        case .failure(let error):
+            #expect(error is HealthKitError)
         }
 
         // Summaries should remain empty
@@ -1576,14 +1545,12 @@ struct StepTrackingServiceTests {
     @MainActor
     func weeklySummariesSkipsWhenSyncDisabled() async {
         let mockHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
         let testDefaults = TestUserDefaults()
         defer { testDefaults.reset() }
         testDefaults.defaults.set(false, forKey: AppConstants.UserDefaultsKeys.healthKitSyncEnabled)
 
         let (service, _) = makeService(
             healthKit: mockHealthKit,
-            motion: mockMotion,
             userDefaults: testDefaults.defaults
         )
 
@@ -1596,134 +1563,6 @@ struct StepTrackingServiceTests {
         #expect(mockHealthKit.fetchDailySummariesCallCount == 0)
         #expect(service.weeklySummaries.isEmpty)
         #expect(testDefaults.defaults.sharedStepData?.weeklySteps ?? [] == [])
-    }
-}
-
-// MARK: - Dependency Injection Tests
-
-@Suite("Dependency Injection Tests")
-struct DependencyInjectionTests {
-
-    @Test("StepTrackingService accepts injected HealthKitService")
-    @MainActor
-    func stepTrackingServiceAcceptsInjectedHealthKit() async {
-        let mockHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
-        mockHealthKit.stepsToReturn = 42
-        let testDefaults = TestUserDefaults()
-        defer { testDefaults.reset() }
-
-        let (service, _) = makeService(
-            healthKit: mockHealthKit,
-            motion: mockMotion,
-            userDefaults: testDefaults.defaults
-        )
-
-        await service.refreshTodayData()
-
-        // Verify the injected mock was used
-        #expect(service.todaySteps == 42)
-    }
-
-    @Test("StepTrackingService accepts injected MotionService")
-    @MainActor
-    func stepTrackingServiceAcceptsInjectedMotion() async {
-        let mockHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
-        let testDefaults = TestUserDefaults()
-        defer { testDefaults.reset() }
-
-        let (service, _) = makeService(
-            healthKit: mockHealthKit,
-            motion: mockMotion,
-            userDefaults: testDefaults.defaults
-        )
-
-        await service.start()
-
-        // Simulate motion update
-        let snapshot = PedometerSnapshot(steps: 999, distance: 500.0, floorsAscended: 2)
-        mockMotion.simulateLiveUpdate(snapshot)
-
-        // Verify the injected mock was used
-        #expect(service.todaySteps == 999)
-        #expect(service.todayDistance == 500.0)
-    }
-
-    @Test("SharedDataStore receives updates from StepTrackingService")
-    @MainActor
-    func sharedDataStoreReceivesUpdates() async {
-        let mockHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
-        let testDefaults = TestUserDefaults()
-        defer { testDefaults.reset() }
-        let dataStore = SharedDataStore(userDefaults: testDefaults.defaults)
-        mockHealthKit.stepsToReturn = 7777
-        let persistence = PersistenceController(inMemory: true)
-        let badgeService = BadgeService(persistence: persistence)
-
-        let service = StepTrackingService(
-            healthKitService: mockHealthKit,
-            motionService: mockMotion,
-            healthAuthorization: HealthKitAuthorization(),
-            goalService: GoalService(persistence: persistence),
-            badgeService: badgeService,
-            dataStore: dataStore,
-            streakCalculator: MockStreakCalculator(),
-            userDefaults: testDefaults.defaults
-        )
-
-        await service.refreshTodayData()
-
-        // Verify SharedDataStore was updated
-        #expect(dataStore.sharedData?.todaySteps == 7777)
-    }
-
-    @Test("Multiple services can share same HealthKitService instance")
-    @MainActor
-    func multipleServicesShareHealthKitInstance() async {
-        // This test verifies the pattern used in AIPedometerApp
-        let sharedHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
-        sharedHealthKit.stepsToReturn = 5000
-        let testDefaults = TestUserDefaults()
-        defer { testDefaults.reset() }
-        let persistence = PersistenceController(inMemory: true)
-        let goalService = GoalService(persistence: persistence)
-        let badgeService = BadgeService(persistence: persistence)
-        let streakCalculator = MockStreakCalculator()
-
-        let service1 = StepTrackingService(
-            healthKitService: sharedHealthKit,
-            motionService: mockMotion,
-            healthAuthorization: HealthKitAuthorization(),
-            goalService: goalService,
-            badgeService: badgeService,
-            dataStore: SharedDataStore(userDefaults: testDefaults.defaults),
-            streakCalculator: streakCalculator,
-            userDefaults: testDefaults.defaults
-        )
-
-        let service2 = StepTrackingService(
-            healthKitService: sharedHealthKit,
-            motionService: mockMotion,
-            healthAuthorization: HealthKitAuthorization(),
-            goalService: goalService,
-            badgeService: badgeService,
-            dataStore: SharedDataStore(userDefaults: testDefaults.defaults),
-            streakCalculator: streakCalculator,
-            userDefaults: testDefaults.defaults
-        )
-
-        // Change the shared mock's return value
-        sharedHealthKit.stepsToReturn = 9999
-
-        await service1.refreshTodayData()
-        await service2.refreshTodayData()
-
-        // Both services should see the updated value
-        #expect(service1.todaySteps == 9999)
-        #expect(service2.todaySteps == 9999)
     }
 }
 
@@ -1783,7 +1622,6 @@ struct RefreshOrderingTests {
         }
         let (service, _) = makeService(
             healthKit: healthKit,
-            motion: MockMotionService(),
             userDefaults: testDefaults.defaults
         )
         let olderSummary = DailyStepSummary(
@@ -1829,15 +1667,11 @@ struct RefreshOrderingTests {
         streakCalculator.handler = { call in
             try await results.value(for: call)
         }
-        let service = StepTrackingService(
-            healthKitService: MockHealthKitService(),
-            motionService: MockMotionService(),
-            healthAuthorization: HealthKitAuthorization(),
-            goalService: GoalService(persistence: persistence),
+        let (service, _) = makeService(
+            userDefaults: testDefaults.defaults,
+            persistence: persistence,
             badgeService: badgeService,
-            dataStore: SharedDataStore(userDefaults: testDefaults.defaults),
-            streakCalculator: streakCalculator,
-            userDefaults: testDefaults.defaults
+            streakCalculator: streakCalculator
         )
 
         let olderTask = Task { await service.refreshStreak() }
@@ -1881,11 +1715,9 @@ struct RefreshOrderingTests {
         streakCalculator.handler = { call in
             try await results.value(for: call)
         }
-        let (service, _, streakMock) = makeServiceWithStreakCalculator(
-            healthKit: MockHealthKitService(),
-            motion: MockMotionService(),
-            streakCalculator: streakCalculator,
-            userDefaults: testDefaults.defaults
+        let (service, _) = makeService(
+            userDefaults: testDefaults.defaults,
+            streakCalculator: streakCalculator
         )
 
         let refreshTask = Task { await service.refreshStreak() }
@@ -1901,90 +1733,17 @@ struct RefreshOrderingTests {
         )
         await refreshTask.value
 
-        #expect(streakMock.callCount == 1)
+        #expect(streakCalculator.callCount == 1)
         #expect(service.currentStreak == 0)
         #expect(testDefaults.defaults.sharedStepData?.currentStreak == 9)
         #expect(testDefaults.defaults.sharedStepData?.weeklySteps == [1_000, 2_000, 3_000])
     }
 }
 
-// MARK: - Result Type Tests
+// MARK: - Heart Rate Preservation Tests
 
-@Suite("Result Type Error Handling Tests")
-struct ResultTypeTests {
-
-    @Test("refreshWeeklySummaries returns success with data")
-    @MainActor
-    func refreshWeeklySummariesReturnsSuccessWithData() async {
-        let mockHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
-        mockHealthKit.dailySummariesToReturn = [
-            DailyStepSummary(date: .now, steps: 10000, distance: 7500, floors: 8, calories: 350, goal: 10000)
-        ]
-        let testDefaults = TestUserDefaults()
-        defer { testDefaults.reset() }
-
-        let (service, _) = makeService(
-            healthKit: mockHealthKit,
-            motion: mockMotion,
-            userDefaults: testDefaults.defaults
-        )
-
-        let result = await service.refreshWeeklySummaries()
-
-        switch result {
-        case .success:
-            #expect(service.weeklySummaries.count == 1)
-        case .failure(let error):
-            Issue.record("Expected success but got failure: \(error)")
-        }
-    }
-
-    @Test("refreshWeeklySummaries returns failure with HealthKit error")
-    @MainActor
-    func refreshWeeklySummariesReturnsFailureWithError() async {
-        let mockHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
-        mockHealthKit.errorToThrow = HealthKitError.queryFailed
-        let testDefaults = TestUserDefaults()
-        defer { testDefaults.reset() }
-
-        let (service, _) = makeService(
-            healthKit: mockHealthKit,
-            motion: mockMotion,
-            userDefaults: testDefaults.defaults
-        )
-
-        let result = await service.refreshWeeklySummaries()
-
-        switch result {
-        case .success:
-            Issue.record("Expected failure but got success")
-        case .failure(let error):
-            #expect(error is HealthKitError)
-        }
-    }
-
-    @Test("refreshWeeklySummaries preserves empty state on error")
-    @MainActor
-    func refreshWeeklySummariesPreservesEmptyStateOnError() async {
-        let mockHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
-        mockHealthKit.errorToThrow = HealthKitError.authorizationFailed
-        let testDefaults = TestUserDefaults()
-        defer { testDefaults.reset() }
-
-        let (service, _) = makeService(
-            healthKit: mockHealthKit,
-            motion: mockMotion,
-            userDefaults: testDefaults.defaults
-        )
-
-        _ = await service.refreshWeeklySummaries()
-
-        // State should remain unchanged (empty)
-        #expect(service.weeklySummaries.isEmpty)
-    }
+@Suite("Heart Rate Preservation Tests")
+struct HeartRatePreservationTests {
 
     // MARK: - Heart-rate preservation across Motion fallbacks (2026-05-19 audit)
 
@@ -2011,7 +1770,7 @@ struct ResultTypeTests {
 
         #expect(service.isUsingMotionFallback == true)
         #expect(service.todaySteps == 3210)
-        #expect(service.todayHeartRateBPM == 71)
+        #expect(service.todayHeartRateSample?.bpm == 71)
         // We re-read heart rate during the fallback exactly once.
         #expect(mockHealthKit.fetchLatestHeartRateCallCount == 1)
     }
@@ -2037,7 +1796,7 @@ struct ResultTypeTests {
         await service.refreshTodayData()
 
         #expect(service.todaySteps == 1500)
-        #expect(service.todayHeartRateBPM == 84)
+        #expect(service.todayHeartRateSample?.bpm == 84)
     }
 
     @Test("Motion fallback fades heart rate to nil when HK explicitly returns no sample")
@@ -2061,7 +1820,7 @@ struct ResultTypeTests {
         )
 
         await service.refreshTodayData()
-        #expect(service.todayHeartRateBPM == 78)
+        #expect(service.todayHeartRateSample?.bpm == 78)
 
         // Drop into Motion fallback (HK steps = 0, Motion > 0) and clear the HR sample.
         mockHealthKit.stepsToReturn = 0
@@ -2069,7 +1828,7 @@ struct ResultTypeTests {
         await service.refreshTodayData()
 
         // Apple's reference UX is to drop HR to "No Data" the moment fresh samples disappear.
-        #expect(service.todayHeartRateBPM == nil)
+        #expect(service.todayHeartRateSample?.bpm == nil)
     }
 
     @Test("HealthKit-zero plus Motion probe failure still refreshes heart rate")
@@ -2095,7 +1854,7 @@ struct ResultTypeTests {
 
         #expect(service.isUsingMotionFallback == true)
         #expect(service.todaySteps == 0)
-        #expect(service.todayHeartRateBPM == 91)
+        #expect(service.todayHeartRateSample?.bpm == 91)
         #expect(service.lastUpdated == .distantPast)
         #expect(testDefaults.defaults.sharedStepData?.isStale == true)
         #expect(mockHealthKit.fetchLatestHeartRateCallCount == 1)
@@ -2191,7 +1950,6 @@ struct ResultTypeTests {
         // The dashboard reads `endDate` to decide whether to show a "Nm ago" label. The mock
         // synthesizes a sample with the supplied endDate; this test guards the wiring end-to-end.
         let mockHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
         mockHealthKit.stepsToReturn = 5000
         mockHealthKit.heartRateToReturn = 64
         let staleDate = Date(timeIntervalSinceNow: -45 * 60) // 45 minutes ago
@@ -2201,7 +1959,6 @@ struct ResultTypeTests {
 
         let (service, _) = makeService(
             healthKit: mockHealthKit,
-            motion: mockMotion,
             userDefaults: testDefaults.defaults
         )
 
@@ -2210,7 +1967,7 @@ struct ResultTypeTests {
         #expect(service.todayHeartRateSample?.bpm == 64)
         #expect(service.todayHeartRateSample?.endDate == staleDate)
         // Convenience accessor still reports the BPM for callers that don't care about timing.
-        #expect(service.todayHeartRateBPM == 64)
+        #expect(service.todayHeartRateSample?.bpm == 64)
     }
 
     @Test("Wheelchair distance is fetched via the wheelchair-distance HealthKit type")
@@ -2219,7 +1976,6 @@ struct ResultTypeTests {
         // Repro for finding-wheelchair-distance: previously the wheelchair path hardcoded zero.
         // Now it must query `fetchWheelchairDistance` and surface the result.
         let mockHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
         mockHealthKit.wheelchairPushesToReturn = 3_500
         mockHealthKit.wheelchairDistanceToReturn = 1_900
         mockHealthKit.distanceToReturn = 9_999 // walking distance — must be ignored
@@ -2230,7 +1986,6 @@ struct ResultTypeTests {
 
         let (service, _) = makeService(
             healthKit: mockHealthKit,
-            motion: mockMotion,
             userDefaults: testDefaults.defaults
         )
 
@@ -2247,7 +2002,6 @@ struct ResultTypeTests {
         // we should NOT continue to claim a heart rate. Verify the explicit-clear branch
         // still runs for the wheelchair-mode + sync-disabled combination.
         let mockHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
         mockHealthKit.wheelchairPushesToReturn = 5000
         mockHealthKit.heartRateToReturn = 64
         let testDefaults = TestUserDefaults()
@@ -2257,15 +2011,14 @@ struct ResultTypeTests {
 
         let (service, _) = makeService(
             healthKit: mockHealthKit,
-            motion: mockMotion,
             userDefaults: testDefaults.defaults
         )
 
         await service.refreshTodayData()
-        #expect(service.todayHeartRateBPM == 64)
+        #expect(service.todayHeartRateSample?.bpm == 64)
 
         testDefaults.defaults.set(false, forKey: AppConstants.UserDefaultsKeys.healthKitSyncEnabled)
         await service.refreshTodayData()
-        #expect(service.todayHeartRateBPM == nil)
+        #expect(service.todayHeartRateSample?.bpm == nil)
     }
 }

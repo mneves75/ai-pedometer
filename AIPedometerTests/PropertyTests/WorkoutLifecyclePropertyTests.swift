@@ -14,7 +14,7 @@ struct WorkoutLifecyclePropertyTests {
 
         for seed: UInt64 in 1...150 {
             var rng = SeededGenerator(seed: seed)
-            let machine = WorkoutStateMachine()
+            var machine = WorkoutStateMachine()
             #expect(machine.state == .idle)
 
             for step in 0..<40 {

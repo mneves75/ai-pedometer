@@ -11,7 +11,7 @@ final class DemoHealthKitService: HealthKitServiceProtocol, Sendable {
     init(
         calendar: Calendar = .autoupdatingCurrent,
         now: @escaping () -> Date = { .now },
-        isDeterministic: Bool = LaunchConfiguration.isDeterministicDemoDataEnabled()
+        isDeterministic: Bool = LaunchConfiguration.isUITesting
     ) {
         self.calendar = calendar
         self.now = now

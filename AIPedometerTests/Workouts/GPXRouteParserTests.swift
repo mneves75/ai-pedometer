@@ -430,13 +430,14 @@ struct GPXRouteParserTests {
         }
     }
 
-    @Test
-    func boundsHostileRouteNameLength() throws {
+    @Test(arguments: ["A", "\u{0301}"])
+    func boundsHostileRouteNameLength(repeated: String) throws {
         // A GPX file is an exchange format: the `<name>` element is fully attacker-controlled.
         // Without a bound it is limited only by `maxElementTextCharacters` (1,000,000), and the
         // whole string is persisted to UserDefaults and laid out by Core Text on every visit to
         // the Workouts tab, on every launch, until the route is removed.
-        let hostileName = String(repeating: "A", count: 500_000)
+        // Half a million combining marks are one `Character`, so counting characters bounds nothing.
+        let hostileName = "A" + String(repeating: repeated, count: 499_999)
         let data = Data("""
         <?xml version="1.0" encoding="UTF-8"?>
         <gpx version="1.1" creator="AIPedometerTests">
@@ -458,9 +459,8 @@ struct GPXRouteParserTests {
         // Assert a LITERAL bound, never `maxRouteNameCharacters`. Comparing the result against the
         // same constant that produced it is satisfied by any value of that constant, so raising the
         // cap back to 1,000,000 would still pass — the test would prove nothing.
-        #expect(route.name.count == 200, "A hostile <name> must be cut to the documented 200 characters")
-        #expect(route.name.count < hostileName.count)
-        #expect(route.name.allSatisfy { $0 == "A" })
+        #expect(route.name.unicodeScalars.count == 200, "A hostile <name> must be cut to the documented 200")
+        #expect(hostileName.unicodeScalars.starts(with: route.name.unicodeScalars))
     }
 
     @Test("antipodal coordinates produce finite distance and duration without NaN")

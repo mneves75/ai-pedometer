@@ -3,11 +3,11 @@ import Testing
 
 @testable import AIPedometer
 
-@Suite("Property: Streaming Markdown and Link Policy")
+@Suite("Property: Markdown and Link Policy")
 @MainActor
 struct StreamingMarkdownAndLinkPropertyTests {
-    @Test("Incremental streaming accumulation matches single-shot rendering and strips raw HTML tags")
-    func streamingChunkEquivalenceAndHTMLSanitization() throws {
+    @Test("Rendering strips raw HTML from any mix of coaching prose and tags")
+    func htmlSanitization() throws {
         let tokens = [
             "Hello ", "**walker**! ", "Steps < 5,000 ", "and > 2,000 ",
             "<script>alert(1)</script>", "<img src=x onerror=alert(1)>",
@@ -19,26 +19,12 @@ struct StreamingMarkdownAndLinkPropertyTests {
             let count = rng.nextInt(in: 2...12)
             let fullText = (0..<count).map { _ in rng.nextElement(from: tokens) }.joined()
 
-            let singleDoc = try AIChatMarkdown.parseDocument(from: fullText)
-            let singleRendered = String(AIChatMarkdown.renderAttributedString(from: singleDoc).characters)
+            let document = try AIChatMarkdown.parseDocument(from: fullText)
+            let rendered = String(AIChatMarkdown.renderAttributedString(from: document).characters)
 
-            var accumulator = AIStreamMarkdownAccumulator()
-            let scalars = Array(fullText.unicodeScalars)
-            var cursor = 0
-            while cursor < scalars.count {
-                let step = rng.nextInt(in: 1...9)
-                let nextCursor = min(cursor + step, scalars.count)
-                let prefix = String(String.UnicodeScalarView(scalars[..<nextCursor]))
-                _ = accumulator.ingest(fullContent: prefix)
-                cursor = nextCursor
-            }
-            let streamedDoc = accumulator.finalize()
-            let streamedRendered = String(AIChatMarkdown.renderAttributedString(from: streamedDoc).characters)
-
-            #expect(streamedRendered == singleRendered)
-            #expect(!streamedRendered.contains("<script"))
-            #expect(!streamedRendered.contains("<img"))
-            #expect(!streamedRendered.contains("<!--"))
+            #expect(!rendered.contains("<script"))
+            #expect(!rendered.contains("<img"))
+            #expect(!rendered.contains("<!--"))
         }
     }
 

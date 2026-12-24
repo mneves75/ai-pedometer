@@ -4,8 +4,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-IPHONE_SRC_DEFAULT="${REPO_ROOT}/output/appstore-capture-iphone/screens/ui/named"
-IPAD_SRC_DEFAULT="${REPO_ROOT}/output/appstore-capture-ipad/screens/onboarding/named"
+IPHONE_SRC_DEFAULT="${REPO_ROOT}/output/appstore-capture-iphone/screenshots"
+IPAD_SRC_DEFAULT="${REPO_ROOT}/output/appstore-capture-ipad/screenshots"
 OUT_DIR_DEFAULT="${REPO_ROOT}/output/appstore-publishing"
 
 IPHONE_SRC="${IPHONE_SRC_DEFAULT}"

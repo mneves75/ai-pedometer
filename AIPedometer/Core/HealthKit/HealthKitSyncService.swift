@@ -28,6 +28,34 @@ enum SyncStateKey: String {
     case syncVersion = "aipedometer.sync.version"
 }
 
+private enum SyncKind {
+    case coldStart, incremental, pullToRefresh
+
+    var skippedEvent: StaticString {
+        switch self {
+        case .coldStart: "sync.cold_start_skipped"
+        case .incremental: "sync.incremental_skipped"
+        case .pullToRefresh: "sync.pull_to_refresh_skipped"
+        }
+    }
+
+    var beginEvent: StaticString {
+        switch self {
+        case .coldStart: "sync.cold_start_begin"
+        case .incremental: "sync.incremental_begin"
+        case .pullToRefresh: "sync.pull_to_refresh_begin"
+        }
+    }
+
+    var completeEvent: StaticString {
+        switch self {
+        case .coldStart: "sync.cold_start_complete"
+        case .incremental: "sync.incremental_complete"
+        case .pullToRefresh: "sync.pull_to_refresh_complete"
+        }
+    }
+}
+
 // MARK: - Implementation
 
 @Observable
@@ -43,7 +71,6 @@ final class HealthKitSyncService {
     /// Current sync version - increment when sync logic changes materially
     private static let currentSyncVersion = 2
     private static let workoutExportBatchLimit = 20
-    private(set) var dailyRecordFetchCount = 0
     
     init(
         healthKitService: any HealthKitServiceProtocol,
@@ -76,91 +103,59 @@ final class HealthKitSyncService {
         }
     }
     
-    // MARK: - Cold Start Sync
-    
-    /// Performs initial full sync for new installs or after data reset.
-    /// Fetches 30 days of historical data.
+    /// Initial full sync for new installs or after data reset: 30 days of history.
     func performColdStartSync() async throws {
-        guard isSyncEnabled else {
-            Loggers.sync.info("sync.cold_start_skipped", metadata: ["reason": "sync_disabled"])
-            return
-        }
-        try await ensureAuthorization()
-        guard isSyncEnabled else { return }
-        Loggers.sync.info("sync.cold_start_begin")
-        
-        let now = now()
-        let startDate = startDate(endingAt: now, dayCount: SyncPolicy.coldStartDayCount)
-        
-        // Sync daily step records
-        try await syncDailyRecords(from: startDate, to: now)
-        guard isSyncEnabled else { return }
-        
-        // Sync workout sessions
-        try await syncWorkouts(from: startDate, to: now)
-        guard isSyncEnabled else { return }
-        
-        // Mark cold start complete
-        userDefaults.set(now.timeIntervalSince1970, forKey: SyncStateKey.lastColdStartDate.rawValue)
-        userDefaults.set(now.timeIntervalSince1970, forKey: SyncStateKey.lastSyncDate.rawValue)
-        userDefaults.set(Self.currentSyncVersion, forKey: SyncStateKey.syncVersion.rawValue)
-        
-        Loggers.sync.info("sync.cold_start_complete", metadata: ["days": "30"])
+        try await performSync(.coldStart)
     }
-    
-    // MARK: - Incremental Sync
-    
-    /// Performs incremental sync since last sync with 1-day overlap.
-    /// Overlap catches late-arriving HealthKit samples.
+
+    /// Since the last sync, with a 1-day overlap to catch late-arriving HealthKit samples.
     func performIncrementalSync() async throws {
+        try await performSync(.incremental)
+    }
+
+    /// User-initiated refresh covering the last 7 days.
+    func performPullToRefresh() async throws {
+        try await performSync(.pullToRefresh)
+    }
+
+    private func performSync(_ kind: SyncKind) async throws {
         guard isSyncEnabled else {
-            Loggers.sync.info("sync.incremental_skipped", metadata: ["reason": "sync_disabled"])
+            Loggers.sync.info(kind.skippedEvent, metadata: ["reason": "sync_disabled"])
             return
         }
         try await ensureAuthorization()
         guard isSyncEnabled else { return }
+
         let now = now()
-        let lastSync = lastSyncDate ?? now.addingTimeInterval(-SyncPolicy.coldStartWindow)
-        let startDate = lastSync.addingTimeInterval(-SyncPolicy.incrementalOverlap)
-        
-        Loggers.sync.info("sync.incremental_begin", metadata: [
+        let startDate = windowStart(for: kind, endingAt: now)
+        Loggers.sync.info(kind.beginEvent, metadata: [
             "from": startDate.ISO8601Format(),
             "to": now.ISO8601Format()
         ])
-        
+
         try await syncDailyRecords(from: startDate, to: now)
         guard isSyncEnabled else { return }
-        try await syncWorkouts(from: startDate, to: now)
+        try await exportPendingWorkouts()
         guard isSyncEnabled else { return }
-        
-        userDefaults.set(now.timeIntervalSince1970, forKey: SyncStateKey.lastSyncDate.rawValue)
-        
-        Loggers.sync.info("sync.incremental_complete")
-    }
-    
-    // MARK: - Pull to Refresh
-    
-    /// User-initiated refresh covering last 7 days.
-    func performPullToRefresh() async throws {
-        guard isSyncEnabled else {
-            Loggers.sync.info("sync.pull_to_refresh_skipped", metadata: ["reason": "sync_disabled"])
-            return
+
+        if kind == .coldStart {
+            userDefaults.set(now.timeIntervalSince1970, forKey: SyncStateKey.lastColdStartDate.rawValue)
+            userDefaults.set(Self.currentSyncVersion, forKey: SyncStateKey.syncVersion.rawValue)
         }
-        try await ensureAuthorization()
-        guard isSyncEnabled else { return }
-        let now = now()
-        let startDate = startDate(endingAt: now, dayCount: SyncPolicy.pullToRefreshDayCount)
-        
-        Loggers.sync.info("sync.pull_to_refresh_begin")
-        
-        try await syncDailyRecords(from: startDate, to: now)
-        guard isSyncEnabled else { return }
-        try await syncWorkouts(from: startDate, to: now)
-        guard isSyncEnabled else { return }
-        
         userDefaults.set(now.timeIntervalSince1970, forKey: SyncStateKey.lastSyncDate.rawValue)
-        
-        Loggers.sync.info("sync.pull_to_refresh_complete")
+        Loggers.sync.info(kind.completeEvent)
+    }
+
+    private func windowStart(for kind: SyncKind, endingAt now: Date) -> Date {
+        switch kind {
+        case .coldStart:
+            startDate(endingAt: now, dayCount: SyncPolicy.coldStartDayCount)
+        case .incremental:
+            (lastSyncDate ?? now.addingTimeInterval(-SyncPolicy.coldStartWindow))
+                .addingTimeInterval(-SyncPolicy.incrementalOverlap)
+        case .pullToRefresh:
+            startDate(endingAt: now, dayCount: SyncPolicy.pullToRefreshDayCount)
+        }
     }
 
     /// Retries only durable workout exports, suitable for a short background refresh.
@@ -175,7 +170,7 @@ final class HealthKitSyncService {
         }
         try await ensureAuthorization()
         guard isSyncEnabled else { return }
-        try await syncWorkouts(from: .distantPast, to: .now)
+        try await exportPendingWorkouts()
     }
 
     private func hasPendingWorkoutExports() throws -> Bool {
@@ -281,7 +276,6 @@ final class HealthKitSyncService {
         let predicate = #Predicate<DailyStepRecord> { record in
             record.date >= normalizedStart && record.date < endExclusive
         }
-        dailyRecordFetchCount += 1
         let existingRecords = try modelContext.fetch(FetchDescriptor<DailyStepRecord>(predicate: predicate))
         let recordsByDay = Dictionary(grouping: existingRecords) { calendar.startOfDay(for: $0.date) }
 
@@ -340,10 +334,9 @@ final class HealthKitSyncService {
         }
     }
     
-    private func syncWorkouts(from startDate: Date, to endDate: Date) async throws {
+    private func exportPendingWorkouts() async throws {
         guard isSyncEnabled else { return }
-        let descriptor = Self.pendingWorkoutExportBatchDescriptor()
-        let pending: [WorkoutSession] = try modelContext.fetch(descriptor)
+        let pending: [WorkoutSession] = try modelContext.fetch(Self.pendingWorkoutExportBatchDescriptor())
         var exportedCount = 0
         var deferredCount = 0
         var notRequiredCount = 0
@@ -359,34 +352,20 @@ final class HealthKitSyncService {
             _ = session.stableHealthKitExportIdentifier
             try modelContext.save()
 
+            let result: Result<HealthKitWorkoutSaveOutcome, any Error>
             do {
-                switch try await healthKitService.saveWorkout(session) {
-                case let .exported(workoutID):
-                    session.healthKitWorkoutID = workoutID
-                    session.healthKitExportState = HealthKitWorkoutExportState.exported
-                    session.healthKitExportFailureCount = 0
-                    session.healthKitExportLastFailureAt = nil
-                    session.healthKitExportLastErrorCode = nil
-                    exportedCount += 1
-                case .deferred:
-                    session.healthKitExportState = HealthKitWorkoutExportState.pending
-                    deferredCount += 1
-                case .notRequired:
-                    session.healthKitExportState = HealthKitWorkoutExportState.notRequired
-                    session.healthKitExportFailureCount = 0
-                    session.healthKitExportLastFailureAt = nil
-                    session.healthKitExportLastErrorCode = nil
-                    notRequiredCount += 1
-                }
-            } catch is CancellationError {
-                throw CancellationError()
+                result = .success(try await healthKitService.saveWorkout(session))
+            } catch let error as CancellationError {
+                throw error
             } catch {
-                session.healthKitExportState = HealthKitWorkoutExportState.pending
-                session.healthKitExportFailureCount += 1
-                session.healthKitExportLastFailureAt = Date.now
-                let nsError = error as NSError
-                session.healthKitExportLastErrorCode = "\(nsError.domain):\(nsError.code)"
-                failedCount += 1
+                result = .failure(error)
+            }
+            session.applyHealthKitExport(result, at: now())
+            switch result {
+            case .success(.exported): exportedCount += 1
+            case .success(.deferred): deferredCount += 1
+            case .success(.notRequired): notRequiredCount += 1
+            case .failure: failedCount += 1
             }
             try modelContext.save()
         }
@@ -396,8 +375,7 @@ final class HealthKitSyncService {
             "exported": "\(exportedCount)",
             "deferred": "\(deferredCount)",
             "not_required": "\(notRequiredCount)",
-            "failed": "\(failedCount)",
-            "range_requested": startDate < endDate ? "true" : "false"
+            "failed": "\(failedCount)"
         ])
     }
 }

@@ -1,15 +1,12 @@
-import StoreKit
 import SwiftUI
 import UIKit
 
 struct AboutView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.requestReview) private var requestReview
     @Environment(TipJarStore.self) private var tipJarStore
     private let appVersion: AppVersion
     @State private var tipJarAlert: TipJarAlert?
     @ScaledMetric(relativeTo: .largeTitle) private var heroIconSize: CGFloat = 36
-    @ScaledMetric(relativeTo: .body) private var supportIconBoxSize: CGFloat = 34
     
     init(bundle: Bundle = .main) {
         appVersion = AppVersion(info: bundle.infoDictionary ?? [:])
@@ -168,12 +165,7 @@ struct AboutView: View {
     private var supportSection: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
             HStack(spacing: DesignTokens.Spacing.sm) {
-                Image(systemName: "cup.and.saucer.fill")
-                    .font(DesignTokens.Typography.callout.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.brown)
-                    .frame(width: min(supportIconBoxSize, 46), height: min(supportIconBoxSize, 46))
-                    .background(DesignTokens.Colors.brown.opacity(0.14), in: RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.xs, style: .continuous))
-                    .accessibilityHidden(true)
+                IconBadge(systemName: "cup.and.saucer.fill", tint: DesignTokens.Colors.brown, cornerRadius: DesignTokens.CornerRadius.xs)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L10n.localized("Support AI Pedometer", comment: "Support section title in About screen"))
@@ -212,7 +204,6 @@ struct AboutView: View {
                 Task { await tipJarStore.reloadProduct() }
             }
             .glassSecondaryButton()
-            .controlSize(.small)
             .accessibilityIdentifier("tipjar_retry_button")
         }
     }
@@ -237,44 +228,34 @@ struct AboutView: View {
     }
 
     private var supportButtonLabel: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: DesignTokens.Spacing.sm) {
+        let title = Text(L10n.localized("Buy me a coffee", comment: "Tip jar button title"))
+            .font(DesignTokens.Typography.subheadline.weight(.semibold))
+            .foregroundStyle(DesignTokens.Colors.onAccent)
+            .lineLimit(1)
+            .minimumScaleFactor(0.9)
+        // The spinner takes the price's place while purchasing, so the title never moves.
+        let price = Text(tipPriceText)
+            .font(DesignTokens.Typography.subheadline.weight(.semibold))
+            .foregroundStyle(DesignTokens.Colors.onAccent.opacity(0.9))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .opacity(tipJarStore.isPurchasing ? 0 : 1)
+            .overlay {
                 if tipJarStore.isPurchasing {
                     ProgressView()
                         .tint(DesignTokens.Colors.onAccent)
                         .controlSize(.small)
                 }
-                Text(L10n.localized("Buy me a coffee", comment: "Tip jar button title"))
-                    .font(DesignTokens.Typography.subheadline.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.onAccent)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.9)
+            }
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: DesignTokens.Spacing.sm) {
+                title
                 Spacer()
-                Text(tipPriceText)
-                    .font(DesignTokens.Typography.subheadline.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.onAccent.opacity(0.9))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .layoutPriority(1)
+                price.layoutPriority(1)
             }
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
-                HStack(spacing: DesignTokens.Spacing.sm) {
-                    if tipJarStore.isPurchasing {
-                        ProgressView()
-                            .tint(DesignTokens.Colors.onAccent)
-                            .controlSize(.small)
-                    }
-                    Text(L10n.localized("Buy me a coffee", comment: "Tip jar button title"))
-                        .font(DesignTokens.Typography.subheadline.weight(.semibold))
-                        .foregroundStyle(DesignTokens.Colors.onAccent)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.9)
-                }
-                Text(tipPriceText)
-                    .font(DesignTokens.Typography.subheadline.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.onAccent.opacity(0.9))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
+                title
+                price
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -316,18 +297,10 @@ struct AboutView: View {
     // MARK: - Actions
     
     private func openAppStoreReview() {
-        switch AppConstants.reviewAction(appStoreURL: AppConstants.appStoreReviewURL) {
-        case .openURL(let url):
-            UIApplication.shared.open(url)
-        case .requestInApp:
-            Loggers.app.warning("appstore.review_unavailable", metadata: [
-                "app_store_id": AppConstants.appStoreID
-            ])
-            HapticService.shared.error()
-            requestReview()
-        }
+        guard let url = AppConstants.Links.appStoreReview else { return }
+        UIApplication.shared.open(url)
     }
-    
+
     private func openSupport() {
         guard let url = AppConstants.Links.support else { return }
         UIApplication.shared.open(url)
@@ -385,16 +358,10 @@ private struct FeatureTile: View {
     let color: Color
     let title: String
     let subtitle: String
-    @ScaledMetric(relativeTo: .body) private var iconBoxSize: CGFloat = 34
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
-            Image(systemName: icon)
-                .font(DesignTokens.Typography.callout.weight(.semibold))
-                .foregroundStyle(color)
-                .frame(width: min(iconBoxSize, 46), height: min(iconBoxSize, 46))
-                .background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.xs, style: .continuous))
-                .accessibilityHidden(true)
+            IconBadge(systemName: icon, tint: color, cornerRadius: DesignTokens.CornerRadius.xs)
 
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
                 Text(title)
@@ -429,13 +396,8 @@ private struct LinkRow: View {
             action()
         }) {
             HStack(spacing: DesignTokens.Spacing.sm) {
-                Image(systemName: icon)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(color)
-                    .frame(width: 32, height: 32)
-                    .background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.xs, style: .continuous))
-                    .accessibilityHidden(true)
-                
+                IconBadge(systemName: icon, tint: color, cornerRadius: DesignTokens.CornerRadius.xs)
+
                 Text(title)
                     .font(DesignTokens.Typography.subheadline.weight(.medium))
                     .foregroundStyle(DesignTokens.Colors.textPrimary)

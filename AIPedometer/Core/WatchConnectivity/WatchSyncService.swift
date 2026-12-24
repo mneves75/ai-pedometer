@@ -12,6 +12,8 @@ final class WatchSyncService: NSObject, WCSessionDelegate {
     }
 
     private static let durableQueueMinInterval: TimeInterval = 10 * 60
+    /// How long an unchanged step count waits before the same snapshot is delivered again.
+    private static let unchangedStepsInterval: TimeInterval = 45 * 60
     private static let payloadEncoder = JSONEncoder()
     private let userDefaults: UserDefaults
     private var senderID: UUID
@@ -59,10 +61,10 @@ final class WatchSyncService: NSObject, WCSessionDelegate {
         guard session.isPaired, session.isWatchAppInstalled else { return }
         let now = Date.now
         do {
-            // The context is a latest-wins snapshot, so it gets the same time/step-delta
-            // throttle as `sendMessage` — without it, every CMPedometer tick (several per
-            // second during a brisk walk) paid a JSON encode + plist serialization + XPC
-            // hop to the WatchConnectivity daemon.
+            // This is the only throttle for the watch, and it records a channel only once the send happened.
+            // The context is a latest-wins snapshot; without a throttle every CMPedometer tick (several per
+            // second during a brisk walk) paid a JSON encode + plist serialization + XPC hop to the
+            // WatchConnectivity daemon.
             let shouldUpdateContext = Self.shouldSendReachableMessage(
                 lastSentAt: lastContextUpdateAt,
                 lastSentData: lastContextSentData,
@@ -71,14 +73,17 @@ final class WatchSyncService: NSObject, WCSessionDelegate {
             )
 
             // If reachable, push the snapshot immediately for best UX — but throttle to avoid
-            // saturating the WC channel during a brisk walk where CMPedometer fires several
-            // updates per second. See implementation-notes.html#finding-watch-connectivity-throttle.
+            // saturating the WC channel. See implementation-notes.html#finding-watch-connectivity-throttle.
             let shouldSendMessage = session.isReachable && Self.shouldSendReachableMessage(
                 lastSentAt: lastReachableSendAt,
                 lastSentData: lastReachableSentData,
                 newData: stepData,
                 now: now
             )
+
+            // Nothing due: skip the encode entirely (hot pedometer tick path). The durable queue below is
+            // a fallback for a due snapshot that neither channel took, never a reason to send on its own.
+            guard shouldUpdateContext || shouldSendMessage else { return }
 
             // Queue userInfo as a durability mechanism, but throttle to avoid an unbounded queue.
             let shouldQueueTransfer = Self.shouldQueueDurableTransfer(
@@ -87,9 +92,6 @@ final class WatchSyncService: NSObject, WCSessionDelegate {
                 activityMode: stepData.activityMode,
                 now: now
             )
-
-            // Nothing due on any channel: skip the encode entirely (hot pedometer tick path).
-            guard shouldUpdateContext || shouldSendMessage || shouldQueueTransfer else { return }
 
             let encoded = try Self.makeEncodedPayload(
                 stepData: stepData,
@@ -241,14 +243,13 @@ final class WatchSyncService: NSObject, WCSessionDelegate {
     }
 
     /// Metadata and day changes must reach a stationary user's watch without a later pedometer tick.
-    /// Ordinary ticks retain the time/count throttle shared with application-context updates.
+    /// Ordinary ticks wait 5 seconds or 10 steps; an unchanged count waits much longer. Shared by the
+    /// reachable-message and application-context channels.
     static func shouldSendReachableMessage(
         lastSentAt: Date?,
         lastSentData: SharedStepData?,
         newData: SharedStepData,
         now: Date,
-        minInterval: TimeInterval = 5,
-        minDeltaSteps: Int = 10,
         calendar: Calendar = .autoupdatingCurrent
     ) -> Bool {
         SharedStepDataWritePolicy.shouldPersistImmediately(
@@ -256,8 +257,8 @@ final class WatchSyncService: NSObject, WCSessionDelegate {
             next: newData,
             lastPersistedAt: lastSentAt,
             now: now,
-            maximumStaleness: minInterval,
-            milestoneDelta: minDeltaSteps,
+            maximumStaleness: newData.todaySteps == lastSentData?.todaySteps ? unchangedStepsInterval : 5,
+            milestoneDelta: 10,
             calendar: calendar
         )
     }

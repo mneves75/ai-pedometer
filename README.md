@@ -14,9 +14,9 @@ AIPedometer is a modern step tracking application featuring **on-device AI coach
 ### Key Features
 
 - **Step Tracking** — HealthKit integration with real-time pedometer, Apple Watch merging, flights climbed, and latest heart-rate display
-- **AI Insights** — On-device AI analysis using Apple Foundation Models
+- **Daily and Weekly Advice** — The app computes every number and trend; Apple Foundation Models may reword the advice on device
 - **AI Coach** — Personalized coaching with local Markdown rendering and resilient fallback behavior
-- **AI Training Plans** — AI-generated workout programs adapted to your fitness level, with deterministic localized fallbacks when the model response is invalid
+- **Training Plans** — Weekly targets computed from your recent activity, with or without Apple Intelligence; the on-device model may name and describe the plan
 - **Workouts** — Live workout tracking with history, plans, Expedition Mode, and GPX route import for long walks or hikes
 - **watchOS App** — Companion app that mirrors the phone's daily step snapshot
 - **Widgets** — Lock screen and Home Screen widgets
@@ -73,7 +73,7 @@ Agent setup and verification commands live in [AGENTS.md](AGENTS.md) and the [te
 ├── AIPedometerWidgets/    # iOS widgets (Lock Screen, Home Screen)
 ├── AIPedometerTests/      # Unit tests (Swift Testing)
 ├── AIPedometerUITests/    # UI tests
-├── Shared/                # Cross-target code (Models, DesignSystem, Utilities)
+├── Shared/                # Code the widgets or the watch app also use
 ├── StoreKit/              # StoreKit Configuration for tip jar testing
 ├── Scripts/               # Build and utility scripts
 └── project.yml            # XcodeGen configuration
@@ -189,7 +189,7 @@ We welcome contributions! See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
 
 ## Version
 
-**1.1.3 (75)** reduces work when formatting measurements and activity summaries. A paired Watch can advertise support for compact snapshots. Phones keep using JSON with older watches. Changing HealthKit sync retires pending reads, and a suspended smart reminder can recover when AI becomes available again.
+**1.2.0 (76)** computes its own advice, workout ideas and training plans, so only the AI Coach needs Apple Intelligence. Elsewhere Apple Intelligence may reword a sentence.
 
 See the [release history](CHANGELOG.md), [measurement and testing guide](docs/agents/testing.md), [state models](formal/README.md) and [regression coverage](docs/agents/regression-properties.md). A version in source does not establish App Store availability.
 

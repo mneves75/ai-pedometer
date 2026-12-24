@@ -78,21 +78,11 @@ final class CoachService {
     typealias SessionBuilder = @MainActor (_ tools: [any Tool], _ instructions: String) -> (any CoachSessionProtocol)?
     typealias LiveMarkdownRenderer = @Sendable (_ document: MarkdownDocument) -> AttributedString
 
-    struct StreamRenderTelemetry: Sendable {
-        let scheduledUpdates: Int
-        let committedUpdates: Int
-        let staleDiscardedUpdates: Int
-        let staleDiscardedBeforeRender: Int
-        let staleDiscardedAfterRender: Int
-        let droppedByBackpressure: Int
-        let terminatedInputYields: Int
-        let uncommittedUpdates: Int
-        let responseLength: Int
-    }
-
-    private struct StreamRenderRequest: Sendable {
-        let generation: UInt64
-        let document: MarkdownDocument
+    /// The one turn in flight. `response` owns it: a turn is retired by cancelling that task, so
+    /// `Task.isCancelled` is its "am I still the current turn" check after every suspension.
+    private struct Turn {
+        let response: Task<Void, Never>
+        var liveRender: Task<Void, Never>?
     }
 
     private let foundationModelsService: any FoundationModelsServiceProtocol
@@ -101,40 +91,23 @@ final class CoachService {
     private let sessionBuilder: SessionBuilder
     private let liveMarkdownRenderer: LiveMarkdownRenderer
     private let now: @MainActor () -> Date
-    
+
     @ObservationIgnored private var session: (any CoachSessionProtocol)?
     @ObservationIgnored private var completedMessageIDs: Set<UUID> = []
-    @ObservationIgnored private var pendingRetryContext: String?
-    // nil marks a normal turn; zero marks a retry whose replay has been exhausted.
-    @ObservationIgnored private var lastSentRetryContextBytes: Int?
+    /// Quoted turns the live session has not seen yet. Only a completed turn stays in its transcript,
+    /// so every turn sends them again until one completes.
+    @ObservationIgnored private var pendingReplay: String?
+    @ObservationIgnored private var lastSentReplayBytes: Int?
     /// When the live session last received the user's Apple Health data; `nil` for a new session.
     @ObservationIgnored private var groundedAt: Date?
-    @ObservationIgnored private var streamAccumulator = AIStreamMarkdownAccumulator()
-    @ObservationIgnored private var streamRenderInputContinuation: AsyncStream<StreamRenderRequest>.Continuation?
-    @ObservationIgnored private var streamRenderWorkerTask: Task<Void, Never>?
-    @ObservationIgnored private var finalRenderTask: Task<AttributedString, Never>?
-    @ObservationIgnored private var finalRenderGeneration: UInt64 = 0
-    @ObservationIgnored private var activeResponseTask: Task<Void, Never>?
-    @ObservationIgnored private var activeResponseTaskGeneration: UInt64 = 0
-    @ObservationIgnored private var streamRenderGeneration: UInt64 = 0
-    @ObservationIgnored private var responseGeneration: UInt64 = 0
-    @ObservationIgnored private var streamRenderScheduledUpdates = 0
-    @ObservationIgnored private var streamRenderCommittedUpdates = 0
-    @ObservationIgnored private var streamRenderStaleDiscardedBeforeRender = 0
-    @ObservationIgnored private var streamRenderStaleDiscardedAfterRender = 0
-    @ObservationIgnored private var streamRenderDroppedByBackpressure = 0
-    @ObservationIgnored private var streamRenderTerminatedInputYields = 0
-    
+
+    private var turn: Turn?
     private(set) var messages: [ChatMessage] = []
-    private(set) var isGenerating = false
     private(set) var currentStreamedContent = ""
     private(set) var currentStreamedRenderedContent = AttributedString()
     private(set) var lastError: AIServiceError?
-    @ObservationIgnored private(set) var debugLastStreamRenderTelemetry: StreamRenderTelemetry?
 
-    var debugStreamRenderStaleDiscardedAfterRender: Int {
-        streamRenderStaleDiscardedAfterRender
-    }
+    var isGenerating: Bool { turn != nil }
 
     /// Guardrail: live markdown rendering is intentionally capped.
     /// We always render the final message, but we avoid repeated heavy renders for very large streams.
@@ -147,8 +120,8 @@ final class CoachService {
     nonisolated static let groundingDays = HealthKitDataTool.defaultDays
     /// After this, the next turn carries fresh Apple Health data again.
     nonisolated static let groundingLifetime: TimeInterval = 30 * 60
-    
-    static var suggestedQuestions: [String] {
+
+    var suggestedQuestions: [String] {
         [
             L10n.localized("How did I do this week?", comment: "Suggested AI Coach question about weekly performance"),
             L10n.localized("What's my best day for walking?", comment: "Suggested AI Coach question about best walking day"),
@@ -158,10 +131,6 @@ final class CoachService {
         ]
     }
 
-    var suggestedQuestions: [String] {
-        Self.suggestedQuestions
-    }
-    
     init(
         foundationModelsService: any FoundationModelsServiceProtocol,
         healthKitService: any HealthKitServiceProtocol,
@@ -184,222 +153,37 @@ final class CoachService {
         self.liveMarkdownRenderer = liveMarkdownRenderer ?? { document in
             AIChatMarkdown.renderAttributedString(from: document)
         }
-        
-        configureSession()
+
+        startSession()
     }
 
     func send(message: String) async {
-        guard !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        guard !isGenerating else { return }
-
-        activeResponseTaskGeneration &+= 1
-        let taskGeneration = activeResponseTaskGeneration
-        let responseTask = Task { @MainActor [self] in
-            await runResponse(message: message, taskGeneration: taskGeneration)
-        }
-        activeResponseTask = responseTask
-        await responseTask.value
-
-        if taskGeneration == activeResponseTaskGeneration {
-            activeResponseTask = nil
-        }
-    }
-
-    private func runResponse(message: String, taskGeneration: UInt64) async {
-        guard taskGeneration == activeResponseTaskGeneration else { return }
-        responseGeneration &+= 1
-        let generation = responseGeneration
-        var fullResponse = ""
-        
-        let userMessage = ChatMessage(role: .user, content: message)
-        messages.append(userMessage)
-        
-        isGenerating = true
-        currentStreamedContent = ""
-        currentStreamedRenderedContent = AttributedString()
-        streamAccumulator.reset()
-        cancelPendingResponseWork()
-        startStreamRenderPipeline()
-        streamRenderScheduledUpdates = 0
-        streamRenderCommittedUpdates = 0
-        streamRenderStaleDiscardedBeforeRender = 0
-        streamRenderStaleDiscardedAfterRender = 0
-        streamRenderDroppedByBackpressure = 0
-        streamRenderTerminatedInputYields = 0
-        debugLastStreamRenderTelemetry = nil
-        lastError = nil
-        
-        defer {
-            if generation == responseGeneration {
-                cancelPendingResponseWork()
-                let streamRenderTelemetry = makeStreamRenderTelemetry(responseLength: fullResponse.count)
-                debugLastStreamRenderTelemetry = streamRenderTelemetry
-                logStreamRenderTelemetry(streamRenderTelemetry)
-                isGenerating = false
-                currentStreamedContent = ""
-                currentStreamedRenderedContent = AttributedString()
-            }
-        }
-        
+        guard !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !isGenerating else { return }
         // Self-heal after a live availability flip: the session is built at init/foreground,
         // but availability can become available while the app runs (2026-07-20 iOS 27 bug).
-        if session == nil, foundationModelsService.availability.isAvailable {
-            configureSession()
+        if session == nil {
+            refreshSession()
         }
-
+        lastError = nil
+        let userMessage = ChatMessage(role: .user, content: message)
+        messages.append(userMessage)
         guard let session else {
-            if let reason = foundationModelsService.availability.unavailabilityReason {
-                let error = AIServiceError.modelUnavailable(reason)
-                lastError = error
-                messages.append(ChatMessage(
-                    role: .assistant,
-                    content: error.localizedDescription
-                ))
-                return
-            }
-            lastError = .sessionNotConfigured
-            messages.append(ChatMessage(
-                role: .assistant,
-                content: L10n.localized(
-                    "I'm sorry, I'm not available right now. Please try again later.",
-                    comment: "AI Coach fallback response when the model session is unavailable"
-                )
-            ))
+            appendUnavailableReply()
             return
         }
 
-        var exceededLiveMarkdownLimit = false
-
-        // The on-device model decides on its own whether to call a tool, and in practice it often asks
-        // the user for the data instead. Sending the data with the turn grounds the answer regardless.
-        let requestTime = now()
-        let groundsTurn = Self.needsGrounding(lastGroundedAt: groundedAt, now: requestTime)
-            || Self.asksAboutHealthData(message)
-        var prompt = message
-        if groundsTurn {
-            let context = await activityContext()
-            guard generation == responseGeneration else { return }
-            prompt = Self.groundedPrompt(message: message, activityContext: context, now: requestTime)
-        }
-        lastSentRetryContextBytes = pendingRetryContext?.utf8.count
-        if let pendingRetryContext {
-            if !pendingRetryContext.isEmpty {
-                prompt = "\(pendingRetryContext)\n\n\(prompt)"
-            }
-            self.pendingRetryContext = nil
-        }
-
-        do {
-            let stream = session.streamResponse(to: prompt)
-            
-            for try await newContent in stream {
-                guard generation == responseGeneration else { return }
-                guard newContent != fullResponse else { continue }
-                fullResponse = newContent
-                currentStreamedContent = newContent
-
-                if exceededLiveMarkdownLimit {
-                    continue
-                }
-
-                guard AIStreamMarkdownAccumulator.fitsLiveMarkdownLimit(newContent, limit: Self.maxLiveMarkdownChars) else {
-                    // Stop burning CPU during stream; show plain text.
-                    // We'll parse+render once at the end to keep final output correct.
-                    exceededLiveMarkdownLimit = true
-                    streamAccumulator.reset()
-                    cancelPendingStreamRendering()
-                    currentStreamedRenderedContent = AttributedString()
-                    continue
-                }
-
-                if let document = streamAccumulator.ingest(fullContent: newContent) {
-                    scheduleStreamRender(document: document)
-                }
-            }
-
-            // Render final message once (off-main) to avoid reparsing in the list.
-            let finalSignpost = Signposts.ai.begin("CoachFinalMarkdownRender")
-            defer { Signposts.ai.end("CoachFinalMarkdownRender", finalSignpost) }
-            guard generation == responseGeneration else { return }
-            guard !fullResponse.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                let mappedError = AIServiceError.invalidResponse
-                lastError = mappedError
-                messages.append(ChatMessage(
-                    role: .assistant,
-                    content: errorMessage(for: mappedError)
-                ))
-                Loggers.ai.error("ai.coach_response_empty", metadata: [
-                    "error": mappedError.logDescription
-                ])
-                return
-            }
-
-            let finalAttributed = await renderFinalAttributedResponse(
-                fullResponse: fullResponse,
-                exceededLiveMarkdownLimit: exceededLiveMarkdownLimit
-            )
-            guard generation == responseGeneration else { return }
-
-            let assistantMessage = ChatMessage(
-                role: .assistant,
-                content: fullResponse,
-                renderedContent: finalAttributed
-            )
-            messages.append(assistantMessage)
-            completedMessageIDs.insert(userMessage.id)
-            completedMessageIDs.insert(assistantMessage.id)
-            // Only a completed turn stays in the transcript; a failed one is rolled back with its data.
-            if groundsTurn {
-                groundedAt = requestTime
-            }
-
-            Loggers.ai.info("ai.coach_response_completed", metadata: [
-                "message_length": "\(fullResponse.count)"
-            ])
-        } catch {
-            if error is CancellationError || generation != responseGeneration {
-                return
-            }
-
-            let mappedError = Self.mapError(error)
-            lastError = mappedError
-
-            let hasPartialResponse = !fullResponse.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            if hasPartialResponse && shouldPreservePartialResponse(for: mappedError) {
-                let finalAttributed = await renderFinalAttributedResponse(
-                    fullResponse: fullResponse,
-                    exceededLiveMarkdownLimit: exceededLiveMarkdownLimit
-                )
-                guard generation == responseGeneration else { return }
-
-                messages.append(ChatMessage(
-                    role: .assistant,
-                    content: fullResponse,
-                    renderedContent: finalAttributed,
-                    terminalError: mappedError
-                ))
-
-                Loggers.ai.error("ai.coach_response_partial", metadata: [
-                    "error": mappedError.logDescription,
-                    "message_length": "\(fullResponse.count)"
-                ])
-                return
-            }
-            
-            messages.append(ChatMessage(
-                role: .assistant,
-                content: errorMessage(for: mappedError)
-            ))
-            
-            Loggers.ai.error("ai.coach_response_failed", metadata: [
-                "error": mappedError.logDescription
-            ])
-        }
+        // Stored before this method suspends, so a second send in the same tick sees the turn.
+        let response = Task { await respond(to: userMessage, in: session) }
+        turn = Turn(response: response)
+        await response.value
     }
-    
+
     func clearConversation() {
-        resetConversationState()
-        configureSession()
+        retireTurn()
+        messages.removeAll()
+        completedMessageIDs.removeAll()
+        lastError = nil
+        startSession()
         Loggers.ai.info("ai.coach_conversation_cleared")
     }
 
@@ -414,56 +198,242 @@ final class CoachService {
         }
         guard session == nil else { return }
         if !messages.isEmpty {
-            resetConversationState()
+            retireTurn()
+            lastError = nil
             Loggers.ai.info("ai.coach_conversation_cleared", metadata: ["reason": "session_replaced"])
         }
-        configureSession()
+        startSession()
     }
 
-    private func resetConversationState() {
-        responseGeneration &+= 1
-        cancelActiveResponseTask()
-        messages.removeAll()
-        completedMessageIDs.removeAll()
-        pendingRetryContext = nil
-        lastSentRetryContextBytes = nil
-        streamAccumulator.reset()
-        lastError = nil
-        isGenerating = false
-        currentStreamedContent = ""
-        currentStreamedRenderedContent = AttributedString()
-    }
-    
     func retryLastMessage() async {
         guard !isGenerating,
               let lastUserIndex = messages.lastIndex(where: { $0.role == .user }) else { return }
         let lastUserMessage = messages[lastUserIndex]
         // A replacement model cannot see retained bubbles. Bound recent quoted excerpts;
         // retrying the same oversized history would fill the new context window again.
-        let previousTurns = messages[..<lastUserIndex].filter { completedMessageIDs.contains($0.id) }
+        let recent = Array(messages[..<lastUserIndex].filter { completedMessageIDs.contains($0.id) }.suffix(4))
         var replayBudget = 2_048
-        if case .tokenLimitExceeded? = lastError, let lastSentRetryContextBytes {
-            replayBudget = lastSentRetryContextBytes / 2
+        if case .tokenLimitExceeded? = lastError, let lastSentReplayBytes {
+            replayBudget = lastSentReplayBytes / 2
         }
-        configureSession()
-        // Preserve an empty retry separately from an ordinary turn with no pending replay.
-        pendingRetryContext = Self.retryContext(previousTurns: previousTurns, maximumBytes: replayBudget) ?? ""
-        for message in messages[lastUserIndex...] {
-            completedMessageIDs.remove(message.id)
-        }
+        let replay = Self.replayContext(of: recent, maximumBytes: replayBudget)
+
         messages.removeSubrange(lastUserIndex...)
+        startSession(replaying: replay == nil ? [] : recent)
+        pendingReplay = replay
         await send(message: lastUserMessage.content)
     }
 
-    private static func retryContext(previousTurns: [ChatMessage], maximumBytes: Int) -> String? {
+    /// The only place a model session is built. A new session has seen none of the bubbles, so they
+    /// all go with the old one, except the turns about to be replayed to it.
+    private func startSession(replaying turns: [ChatMessage] = []) {
+        pendingReplay = nil
+        groundedAt = nil
+        guard foundationModelsService.availability.isAvailable else {
+            session = nil
+            return
+        }
+        messages = turns
+
+        let tools: [any Tool] = [
+            HealthKitDataTool(healthKitService: healthKitService, goalService: goalService),
+            GoalDataTool(goalService: goalService),
+            StreakDataTool()
+        ]
+        session = sessionBuilder(tools, Self.coachInstructions())
+    }
+
+    /// Ends the current turn, finished or not. Cancelling is what tells a suspended turn that it lost.
+    private func retireTurn() {
+        turn?.response.cancel()
+        turn?.liveRender?.cancel()
+        turn = nil
+        currentStreamedContent = ""
+        currentStreamedRenderedContent = AttributedString()
+    }
+
+    private func respond(to userMessage: ChatMessage, in session: any CoachSessionProtocol) async {
+        // Retired before it started, e.g. cleared in the same tick.
+        guard !Task.isCancelled else { return }
+        defer {
+            if !Task.isCancelled {
+                retireTurn()
+            }
+        }
+
+        var fullResponse = ""
+        var exceededLiveMarkdownLimit = false
+
+        // The on-device model decides on its own whether to call a tool, and in practice it often asks
+        // the user for the data instead. Sending the data with the turn grounds the answer regardless.
+        let message = userMessage.content
+        let requestTime = now()
+        let groundsTurn = Self.needsGrounding(lastGroundedAt: groundedAt, now: requestTime)
+            || Self.asksAboutHealthData(message)
+        var prompt = message
+        if groundsTurn {
+            let context = await activityContext()
+            guard !Task.isCancelled else { return }
+            prompt = Self.groundedPrompt(message: message, activityContext: context, now: requestTime)
+        }
+        lastSentReplayBytes = pendingReplay?.utf8.count
+        if let pendingReplay {
+            prompt = "\(pendingReplay)\n\n\(prompt)"
+        }
+
+        let (snapshots, snapshotInput) = AsyncStream.makeStream(of: String.self, bufferingPolicy: .bufferingNewest(1))
+        turn?.liveRender = liveRender(snapshots)
+
+        do {
+            for try await newContent in session.streamResponse(to: prompt) {
+                guard !Task.isCancelled else { return }
+                guard newContent != fullResponse else { continue }
+                fullResponse = newContent
+                currentStreamedContent = newContent
+
+                if exceededLiveMarkdownLimit {
+                    continue
+                }
+                if AIChatMarkdown.fitsLiveMarkdownLimit(newContent, limit: Self.maxLiveMarkdownChars) {
+                    snapshotInput.yield(newContent)
+                } else {
+                    // Stop burning CPU during stream; show plain text.
+                    // We'll render once at the end to keep final output correct.
+                    exceededLiveMarkdownLimit = true
+                    turn?.liveRender?.cancel()
+                    currentStreamedRenderedContent = AttributedString()
+                }
+            }
+
+            // A cancelled task ends the stream without throwing.
+            guard !Task.isCancelled else { return }
+            guard !fullResponse.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                let mappedError = AIServiceError.invalidResponse
+                lastError = mappedError
+                appendReply(mappedError.localizedDescription)
+                Loggers.ai.error("ai.coach_response_empty", metadata: [
+                    "error": mappedError.logDescription
+                ])
+                return
+            }
+
+            let finalAttributed = await renderFinal(fullResponse)
+            guard !Task.isCancelled else { return }
+
+            let assistantMessage = ChatMessage(
+                role: .assistant,
+                content: fullResponse,
+                renderedContent: finalAttributed
+            )
+            messages.append(assistantMessage)
+            completedMessageIDs.insert(userMessage.id)
+            completedMessageIDs.insert(assistantMessage.id)
+            // Only a completed turn stays in the transcript; a failed one is rolled back with its data.
+            pendingReplay = nil
+            if groundsTurn {
+                groundedAt = requestTime
+            }
+
+            Loggers.ai.info("ai.coach_response_completed", metadata: [
+                "message_length": "\(fullResponse.count)"
+            ])
+        } catch {
+            if error is CancellationError || Task.isCancelled {
+                return
+            }
+
+            let mappedError = Self.mapError(error)
+            lastError = mappedError
+
+            let hasPartialResponse = !fullResponse.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if hasPartialResponse && shouldPreservePartialResponse(for: mappedError) {
+                let finalAttributed = await renderFinal(fullResponse)
+                guard !Task.isCancelled else { return }
+
+                appendReply(fullResponse, renderedContent: finalAttributed, terminalError: mappedError)
+                Loggers.ai.error("ai.coach_response_partial", metadata: [
+                    "error": mappedError.logDescription,
+                    "message_length": "\(fullResponse.count)"
+                ])
+                return
+            }
+
+            appendReply(mappedError.localizedDescription)
+            Loggers.ai.error("ai.coach_response_failed", metadata: [
+                "error": mappedError.logDescription
+            ])
+        }
+    }
+
+    private func appendReply(
+        _ content: String,
+        renderedContent: AttributedString? = nil,
+        terminalError: AIServiceError? = nil
+    ) {
+        messages.append(ChatMessage(
+            role: .assistant,
+            content: content,
+            renderedContent: renderedContent,
+            terminalError: terminalError
+        ))
+    }
+
+    private func appendUnavailableReply() {
+        if let reason = foundationModelsService.availability.unavailabilityReason {
+            let error = AIServiceError.modelUnavailable(reason)
+            lastError = error
+            appendReply(error.localizedDescription)
+            return
+        }
+        lastError = .sessionNotConfigured
+        appendReply(L10n.localized(
+            "I'm sorry, I'm not available right now. Please try again later.",
+            comment: "AI Coach fallback response when the model session is unavailable"
+        ))
+    }
+
+    /// Renders the newest snapshot while the turn streams. Cancelling discards a render in flight.
+    private func liveRender(_ snapshots: AsyncStream<String>) -> Task<Void, Never> {
+        let renderer = liveMarkdownRenderer
+        return Task { [weak self] in
+            for await snapshot in snapshots {
+                try? await Task.sleep(for: Self.streamRenderDebounce)
+                guard !Task.isCancelled else { return }
+                let attributed = await Self.render(snapshot, signpost: "CoachLiveMarkdownRender", with: renderer)
+                guard !Task.isCancelled else { return }
+                self?.currentStreamedRenderedContent = attributed
+            }
+        }
+    }
+
+    private func renderFinal(_ response: String) async -> AttributedString {
+        guard response.count <= Self.maxFinalMarkdownChars else { return AttributedString(response) }
+        return await Self.render(response, signpost: "CoachFinalMarkdownRender", with: liveMarkdownRenderer)
+    }
+
+    /// Off the main actor, inheriting the caller's cancellation.
+    @concurrent
+    private nonisolated static func render(
+        _ markdown: String,
+        signpost: StaticString,
+        with renderer: LiveMarkdownRenderer
+    ) async -> AttributedString {
+        let state = Signposts.ai.begin(signpost)
+        defer { Signposts.ai.end(signpost, state) }
+        guard let document = try? AIChatMarkdown.parseDocument(from: markdown) else {
+            return AttributedString(markdown)
+        }
+        return renderer(document)
+    }
+
+    private static func replayContext(of turns: [ChatMessage], maximumBytes: Int) -> String? {
         let header = "Earlier completed conversation (recent quoted excerpts; older or longer content may be omitted):\n"
-        let recent = previousTurns.suffix(4)
-        guard !recent.isEmpty else { return nil }
-        let roleBytes = recent.reduce(0) { $0 + $1.role.rawValue.utf8.count + 2 }
-        let contentBudget = maximumBytes - header.utf8.count - roleBytes - (recent.count - 1)
-        let quoteBudget = contentBudget / recent.count
+        guard !turns.isEmpty else { return nil }
+        let roleBytes = turns.reduce(0) { $0 + $1.role.rawValue.utf8.count + 2 }
+        let contentBudget = maximumBytes - header.utf8.count - roleBytes - (turns.count - 1)
+        let quoteBudget = contentBudget / turns.count
         guard quoteBudget >= 2 else { return nil }
-        let turns = recent.map { message in
+        let quoted = turns.map { message in
             // Clip complete Characters before quoting, preserving Unicode and escaped boundaries.
             var excerpt = String(message.content.prefix(quoteBudget))
             var quoted = String(reflecting: excerpt)
@@ -473,24 +443,7 @@ final class CoachService {
             }
             return "\(message.role.rawValue): \(quoted)"
         }
-        return header + turns.joined(separator: "\n")
-    }
-    
-    private func configureSession() {
-        pendingRetryContext = nil
-        guard foundationModelsService.availability.isAvailable else {
-            session = nil
-            return
-        }
-        
-        let tools: [any Tool] = [
-            HealthKitDataTool(healthKitService: healthKitService, goalService: goalService),
-            GoalDataTool(goalService: goalService),
-            StreakDataTool()
-        ]
-
-        groundedAt = nil
-        session = sessionBuilder(tools, Self.coachInstructions())
+        return header + quoted.joined(separator: "\n")
     }
 
     /// The same text the tools return, so the model reads one format whether the data came with the
@@ -516,176 +469,6 @@ final class CoachService {
         return parts.joined(separator: "\n")
     }
 
-    private func scheduleStreamRender(document: MarkdownDocument) {
-        guard let continuation = streamRenderInputContinuation else { return }
-
-        streamRenderGeneration &+= 1
-        let generation = streamRenderGeneration
-        let request = StreamRenderRequest(generation: generation, document: document)
-        let yieldResult = continuation.yield(request)
-        switch yieldResult {
-        case .enqueued:
-            streamRenderScheduledUpdates += 1
-        case .dropped:
-            streamRenderScheduledUpdates += 1
-            streamRenderDroppedByBackpressure += 1
-        case .terminated:
-            streamRenderTerminatedInputYields += 1
-        @unknown default:
-            break
-        }
-    }
-
-    private func startStreamRenderPipeline() {
-        cancelPendingStreamRendering()
-
-        let inputStream = AsyncStream<StreamRenderRequest>(bufferingPolicy: .bufferingNewest(1)) { continuation in
-            streamRenderInputContinuation = continuation
-        }
-        let liveMarkdownRenderer = self.liveMarkdownRenderer
-
-        streamRenderWorkerTask = Task.detached(priority: .userInitiated) { [weak self] in
-            for await request in inputStream {
-                if Task.isCancelled { return }
-                try? await Task.sleep(for: Self.streamRenderDebounce)
-                if Task.isCancelled { return }
-                guard await self?.shouldRenderStreamRequest(generation: request.generation) == true else {
-                    continue
-                }
-
-                let liveSignpost = Signposts.ai.begin("CoachLiveMarkdownRender")
-                let attributed = liveMarkdownRenderer(request.document)
-                Signposts.ai.end("CoachLiveMarkdownRender", liveSignpost)
-
-                await self?.applyStreamRenderResult(generation: request.generation, attributed: attributed)
-            }
-        }
-    }
-
-    private func cancelPendingStreamRendering() {
-        streamRenderInputContinuation?.finish()
-        streamRenderInputContinuation = nil
-        streamRenderWorkerTask?.cancel()
-        streamRenderWorkerTask = nil
-        streamRenderGeneration &+= 1
-    }
-
-    private func cancelPendingResponseWork() {
-        cancelPendingStreamRendering()
-        finalRenderGeneration &+= 1
-        finalRenderTask?.cancel()
-        finalRenderTask = nil
-    }
-
-    private func cancelActiveResponseTask() {
-        activeResponseTaskGeneration &+= 1
-        activeResponseTask?.cancel()
-        activeResponseTask = nil
-        cancelPendingResponseWork()
-    }
-
-    private func renderFinalAttributedResponse(
-        fullResponse: String,
-        exceededLiveMarkdownLimit: Bool
-    ) async -> AttributedString {
-        let incrementalFinalDocument: MarkdownDocument? = exceededLiveMarkdownLimit ? nil : streamAccumulator.finalize()
-        let maxFinalMarkdownChars = Self.maxFinalMarkdownChars
-        let liveMarkdownRenderer = self.liveMarkdownRenderer
-
-        let renderTask = Task.detached(priority: .userInitiated) {
-            guard !Task.isCancelled else { return AttributedString() }
-
-            if fullResponse.count > maxFinalMarkdownChars {
-                return AttributedString(fullResponse)
-            }
-
-            if exceededLiveMarkdownLimit {
-                do {
-                    let document = try AIChatMarkdown.parseDocument(from: fullResponse)
-                    return liveMarkdownRenderer(document)
-                } catch {
-                    return AttributedString(fullResponse)
-                }
-            }
-
-            if let incrementalFinalDocument {
-                return liveMarkdownRenderer(incrementalFinalDocument)
-            }
-
-            return AttributedString(fullResponse)
-        }
-
-        finalRenderGeneration &+= 1
-        let renderGeneration = finalRenderGeneration
-        finalRenderTask?.cancel()
-        finalRenderTask = renderTask
-        let finalAttributed = await renderTask.value
-        if renderGeneration == finalRenderGeneration {
-            finalRenderTask = nil
-        }
-        return finalAttributed
-    }
-
-    private func shouldRenderStreamRequest(generation: UInt64) -> Bool {
-        guard generation == streamRenderGeneration else {
-            streamRenderStaleDiscardedBeforeRender += 1
-            return false
-        }
-        return true
-    }
-
-    private func applyStreamRenderResult(generation: UInt64, attributed: AttributedString) {
-        guard generation == streamRenderGeneration else {
-            streamRenderStaleDiscardedAfterRender += 1
-            return
-        }
-        streamRenderCommittedUpdates += 1
-        currentStreamedRenderedContent = attributed
-    }
-
-    private func makeStreamRenderTelemetry(responseLength: Int) -> StreamRenderTelemetry {
-        let staleDiscardedUpdates =
-            streamRenderStaleDiscardedBeforeRender + streamRenderStaleDiscardedAfterRender
-        let uncommittedUpdates = max(
-            0,
-            streamRenderScheduledUpdates - streamRenderCommittedUpdates - staleDiscardedUpdates
-        )
-
-        return StreamRenderTelemetry(
-            scheduledUpdates: streamRenderScheduledUpdates,
-            committedUpdates: streamRenderCommittedUpdates,
-            staleDiscardedUpdates: staleDiscardedUpdates,
-            staleDiscardedBeforeRender: streamRenderStaleDiscardedBeforeRender,
-            staleDiscardedAfterRender: streamRenderStaleDiscardedAfterRender,
-            droppedByBackpressure: streamRenderDroppedByBackpressure,
-            terminatedInputYields: streamRenderTerminatedInputYields,
-            uncommittedUpdates: uncommittedUpdates,
-            responseLength: responseLength
-        )
-    }
-
-    private func logStreamRenderTelemetry(_ telemetry: StreamRenderTelemetry) {
-        let metadata = [
-            "scheduled_updates": "\(telemetry.scheduledUpdates)",
-            "committed_updates": "\(telemetry.committedUpdates)",
-            "stale_discarded_updates": "\(telemetry.staleDiscardedUpdates)",
-            "stale_discarded_before_render": "\(telemetry.staleDiscardedBeforeRender)",
-            "stale_discarded_after_render": "\(telemetry.staleDiscardedAfterRender)",
-            "dropped_by_backpressure": "\(telemetry.droppedByBackpressure)",
-            "terminated_input_yields": "\(telemetry.terminatedInputYields)",
-            "uncommitted_updates": "\(telemetry.uncommittedUpdates)",
-            "response_length": "\(telemetry.responseLength)"
-        ]
-
-        if telemetry.staleDiscardedAfterRender > 0 {
-            Loggers.ai.warning("ai.coach_stream_render_backpressure", metadata: metadata)
-        } else if telemetry.staleDiscardedBeforeRender > 0 || telemetry.uncommittedUpdates > 0 {
-            Loggers.ai.info("ai.coach_stream_render_coalesced", metadata: metadata)
-        } else {
-            Loggers.ai.info("ai.coach_stream_render_stats", metadata: metadata)
-        }
-    }
-
     private func shouldPreservePartialResponse(for error: AIServiceError) -> Bool {
         switch error {
         case .generationFailed, .tokenLimitExceeded:
@@ -694,17 +477,13 @@ final class CoachService {
             return false
         }
     }
-    
+
     static func mapError(_ error: any Error) -> AIServiceError {
         if let aiError = error as? AIServiceError {
             return aiError
         }
-        
+
         return AIServiceError.fromFoundationModels(error) ?? .generationFailed(underlying: error.localizedDescription)
-    }
-    
-    private func errorMessage(for error: AIServiceError) -> String {
-        error.localizedDescription
     }
 }
 
@@ -715,14 +494,14 @@ extension CoachService {
             || !Calendar.current.isDate(lastGroundedAt, inSameDayAs: now)
     }
 
-    /// Headings are localized: the model quotes them back to the user, so they must read in the user's
-    /// language like the tool output they introduce.
     /// A request to look at Apple Health gets the data again with it: answering from an earlier turn's
     /// block, the model sometimes still claimed it could not access Health.
     nonisolated static func asksAboutHealthData(_ message: String) -> Bool {
         message.contains(/(?i)\b(sa[úu]de|health|healthkit)\b/)
     }
 
+    /// Headings are localized: the model quotes them back to the user, so they must read in the user's
+    /// language like the tool output they introduce.
     nonisolated static func groundedPrompt(message: String, activityContext: String, now: Date) -> String {
         let dataHeading = Localization.format(
             "Your Apple Health data, read by the app just now (%@):",

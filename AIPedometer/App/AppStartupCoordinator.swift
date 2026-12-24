@@ -10,8 +10,15 @@ final class AppStartupCoordinator {
     private let startStepTracking: () async -> Void
     private let performInitialSync: () async -> Void
 
-    private var didStart = false
-    private(set) var hasCompletedStartup = false
+    private enum Phase {
+        case waiting, starting, complete
+    }
+
+    private var phase = Phase.waiting
+
+    var hasCompletedStartup: Bool {
+        phase == .complete
+    }
 
     init(
         isTesting: @escaping () -> Bool,
@@ -32,41 +39,29 @@ final class AppStartupCoordinator {
     }
 
     func startIfNeeded(onboardingCompleted: Bool) async {
-        guard onboardingCompleted else { return }
-        guard !isTesting() else { return }
-        guard !didStart else { return }
-        didStart = true
+        guard onboardingCompleted, !isTesting(), phase == .waiting else { return }
+        phase = .starting
+
+        // Cancellation before the last step leaves `.starting` here, so a later call retries.
+        defer {
+            if phase == .starting { phase = .waiting }
+        }
 
         await refreshHealthAuthorization()
-        guard !Task.isCancelled else {
-            didStart = false
-            return
-        }
+        guard !Task.isCancelled else { return }
         refreshMotionAuthorization()
-        guard !Task.isCancelled else {
-            didStart = false
-            return
-        }
+        guard !Task.isCancelled else { return }
         scheduleAppRefresh()
-        guard !Task.isCancelled else {
-            didStart = false
-            return
-        }
+        guard !Task.isCancelled else { return }
         startWatchSync()
-        guard !Task.isCancelled else {
-            didStart = false
-            return
-        }
+        guard !Task.isCancelled else { return }
         await startStepTracking()
-        guard !Task.isCancelled else {
-            didStart = false
-            return
-        }
+        guard !Task.isCancelled else { return }
         await performInitialSync()
 
         // After the final awaited step returns, every startup side effect has already run.
         // Treat late cancellation as complete so a SwiftUI task teardown cannot re-run
         // watch/background/pedometer startup on the next view attachment.
-        hasCompletedStartup = true
+        phase = .complete
     }
 }

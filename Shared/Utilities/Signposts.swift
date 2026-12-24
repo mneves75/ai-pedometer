@@ -30,7 +30,7 @@ struct SignpostLogger: Sendable {
 }
 
 /// Predefined signpost loggers organized by category.
-/// Usage: `let state = Signposts.ai.begin("DailyInsight")` … `Signposts.ai.end("DailyInsight", state)`
+/// Usage: `let state = Signposts.ai.begin("ModelResponse")` … `Signposts.ai.end("ModelResponse", state)`
 enum Signposts {
     static let ai = SignpostLogger(
         subsystem: AppConstants.bundleIdentifier,

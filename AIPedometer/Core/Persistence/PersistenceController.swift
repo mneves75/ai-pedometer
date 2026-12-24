@@ -8,7 +8,7 @@ final class PersistenceController {
         // variables are attacker-supplied input on a device (they can be set through devicectl), and
         // honoring one here would let a Release build silently fall back to a private or in-memory store
         // instead of failing closed — masking the failure and losing data at process exit. This mirrors
-        // `LaunchConfiguration.isOverridable`, which is unconditionally false in Release.
+        // `LaunchFlag`, which a Release build ignores.
         let isPreview = PersistenceController.isRunningInXcodePreview
         return PersistenceController(
             inMemory: false,

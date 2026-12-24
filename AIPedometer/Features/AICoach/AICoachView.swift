@@ -168,6 +168,7 @@ struct AICoachView: View {
                 .padding(.vertical, DesignTokens.Spacing.md)
                 .animation(reduceMotion ? nil : DesignTokens.Animation.smooth, value: coachService.messages.count)
             }
+            .scrollDismissesKeyboard(.interactively)
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 AICoachBottomPinningPolicy.isBottomVisible(
                     contentOffsetY: geometry.contentOffset.y,
@@ -240,7 +241,7 @@ struct AICoachView: View {
                         .padding(.horizontal, DesignTokens.Spacing.md)
                         .padding(.vertical, DesignTokens.Spacing.smPlus)
                         .frame(minHeight: DesignTokens.TouchTarget.minimum)
-                        .glassCapsuleSurface(interactive: true)
+                        .glassCapsuleSurface()
                 }
                 .buttonStyle(.plain)
             }
@@ -261,25 +262,12 @@ struct AICoachView: View {
     }
 
     private func errorBanner(_ error: AIServiceError) -> some View {
-        HStack(spacing: DesignTokens.Spacing.sm) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(DesignTokens.Colors.warning)
-                .accessibilityHidden(true)
-
-            Text(error.localizedDescription)
-                .font(DesignTokens.Typography.subheadline)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-
-            Spacer()
-
-            if canRetryLastMessage && !coachService.isGenerating {
-                Button(L10n.localized("Try Again", comment: "Retry button")) {
-                    Task { await coachService.retryLastMessage() }
-                }
-                .glassSecondaryButton()
-                .controlSize(.small)
-            }
-        }
+        AIErrorRow(
+            message: error.localizedDescription,
+            onRetry: canRetryLastMessage && !coachService.isGenerating
+                ? { Task { await coachService.retryLastMessage() } }
+                : nil
+        )
         .padding(DesignTokens.Spacing.md)
         .calmCard(cornerRadius: DesignTokens.CornerRadius.lg)
     }
@@ -320,39 +308,31 @@ private struct AICoachStreamingBubbleView: View {
     let onStreamUpdate: () -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: DesignTokens.Spacing.sm) {
-            Image(systemName: "sparkles")
-                .font(DesignTokens.Typography.caption.weight(.semibold))
-                .foregroundStyle(DesignTokens.Colors.accent)
-                .frame(width: DesignTokens.IconSize.sm, height: DesignTokens.IconSize.sm)
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
-                if coachService.currentStreamedContent.isEmpty {
-                    HStack(spacing: DesignTokens.Spacing.xs) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text(L10n.localized("Thinking...", comment: "AI Coach thinking state"))
-                            .font(DesignTokens.Typography.subheadline)
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    }
-                } else if AIStreamMarkdownAccumulator.fitsLiveMarkdownLimit(
-                    coachService.currentStreamedContent,
-                    limit: CoachService.maxLiveMarkdownChars
-                ) {
-                    Text(coachService.currentStreamedRenderedContent)
-                } else {
-                    Text(coachService.currentStreamedContent)
-                        .font(DesignTokens.Typography.body)
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+        // Same bubble as the finished message, so the text keeps its line breaks when the stream
+        // ends; the hidden timestamp reserves the line the finished message adds.
+        ChatBubble(isUser: false) {
+            if coachService.currentStreamedContent.isEmpty {
+                HStack(spacing: DesignTokens.Spacing.xs) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(L10n.localized("Thinking...", comment: "AI Coach thinking state"))
+                        .font(DesignTokens.Typography.subheadline)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
+            } else if AIChatMarkdown.fitsLiveMarkdownLimit(
+                coachService.currentStreamedContent,
+                limit: CoachService.maxLiveMarkdownChars
+            ) {
+                Text(coachService.currentStreamedRenderedContent)
+            } else {
+                Text(coachService.currentStreamedContent)
+                    .font(DesignTokens.Typography.body)
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
             }
-
-            Spacer()
+        } footer: {
+            ChatTimestamp(date: .now)
+                .hidden()
         }
-        .padding(DesignTokens.Spacing.md)
-        .calmCard(cornerRadius: DesignTokens.CornerRadius.lg)
-        .frame(maxWidth: .infinity, alignment: .leading)
         .onChange(of: coachService.currentStreamedContent) { _, _ in
             onStreamUpdate()
         }
@@ -398,6 +378,9 @@ private struct AICoachComposerFooter: View {
             }
             .padding(.horizontal, DesignTokens.Spacing.sm)
             .padding(.vertical, DesignTokens.Spacing.xs)
+            // The whole field is the target, not only the line of text inside it.
+            .contentShape(Rectangle())
+            .onTapGesture { isInputFocused = true }
             .glassCard(cornerRadius: DesignTokens.CornerRadius.xxl)
 
             AIDisclaimerText()
@@ -412,6 +395,7 @@ private struct AICoachComposerFooter: View {
         guard canSend else { return }
         let message = inputText
         inputText = ""
+        HapticService.shared.tap()
         onSend(message)
     }
 }
@@ -422,10 +406,53 @@ struct ChatMessageView: View {
     private var isUser: Bool { message.role == .user }
 
     var body: some View {
-        HStack(alignment: .top, spacing: DesignTokens.Spacing.sm) {
-            if isUser { Spacer(minLength: DesignTokens.Sizing.chatBubbleGutter) }
+        ChatBubble(isUser: isUser) {
+            messageContent
+        } footer: {
+            if let terminalError = message.terminalError, !isUser {
+                Label {
+                    Text(terminalError.partialResponseNotice)
+                        .font(DesignTokens.Typography.caption)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                }
+                .foregroundStyle(DesignTokens.Colors.warning)
+                .accessibilityIdentifier("ai_coach_partial_message_notice")
+            }
 
-            if !isUser {
+            ChatTimestamp(date: message.timestamp)
+        }
+    }
+
+    @ViewBuilder
+    private var messageContent: some View {
+        if isUser {
+            Text(message.content)
+                .font(DesignTokens.Typography.body)
+                .foregroundStyle(DesignTokens.Colors.onAccent)
+        } else if let rendered = message.renderedContent {
+            Text(rendered)
+                .textSelection(.enabled)
+        } else {
+            Text(message.content)
+                .font(DesignTokens.Typography.body)
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .textSelection(.enabled)
+        }
+    }
+}
+
+/// One chat row: the coach mark for assistant turns, the bubble, and whatever sits under it.
+private struct ChatBubble<Content: View, Footer: View>: View {
+    let isUser: Bool
+    @ViewBuilder let content: () -> Content
+    @ViewBuilder let footer: () -> Footer
+
+    var body: some View {
+        HStack(alignment: .top, spacing: DesignTokens.Spacing.sm) {
+            if isUser {
+                Spacer(minLength: DesignTokens.Sizing.chatBubbleGutter)
+            } else {
                 Image(systemName: "sparkles")
                     .font(DesignTokens.Typography.caption.weight(.semibold))
                     .foregroundStyle(DesignTokens.Colors.accent)
@@ -434,7 +461,7 @@ struct ChatMessageView: View {
             }
 
             VStack(alignment: isUser ? .trailing : .leading, spacing: DesignTokens.Spacing.xxs) {
-                Group { messageContent }
+                Group(content: content)
                     .padding(.horizontal, DesignTokens.Spacing.md)
                     .padding(.vertical, DesignTokens.Spacing.smPlus)
                     .background(
@@ -450,39 +477,21 @@ struct ChatMessageView: View {
                         }
                     }
 
-                if let terminalError = message.terminalError, !isUser {
-                    Label {
-                        Text(terminalError.partialResponseNotice)
-                            .font(DesignTokens.Typography.caption)
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                    }
-                    .foregroundStyle(DesignTokens.Colors.warning)
-                    .accessibilityIdentifier("ai_coach_partial_message_notice")
-                }
-
-                Text(message.timestamp.formatted(date: .omitted, time: .shortened))
-                    .font(DesignTokens.Typography.caption2.monospacedDigit())
-                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                footer()
             }
 
             if !isUser { Spacer(minLength: DesignTokens.Sizing.chatBubbleGutter) }
         }
     }
+}
 
-    @ViewBuilder
-    private var messageContent: some View {
-        if isUser {
-            Text(message.content)
-                .font(DesignTokens.Typography.body)
-                .foregroundStyle(DesignTokens.Colors.onAccent)
-        } else if let rendered = message.renderedContent {
-            Text(rendered)
-        } else {
-            Text(message.content)
-                .font(DesignTokens.Typography.body)
-                .foregroundStyle(DesignTokens.Colors.textPrimary)
-        }
+private struct ChatTimestamp: View {
+    let date: Date
+
+    var body: some View {
+        Text(date.formatted(date: .omitted, time: .shortened))
+            .font(DesignTokens.Typography.caption2.monospacedDigit())
+            .foregroundStyle(DesignTokens.Colors.textTertiary)
     }
 }
 

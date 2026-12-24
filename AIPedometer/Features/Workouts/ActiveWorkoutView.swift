@@ -51,6 +51,7 @@ struct ActiveWorkoutView: View {
             titleVisibility: .visible
         ) {
             Button(L10n.localized("End Workout", comment: "Confirm ending workout"), role: .destructive) {
+                HapticService.shared.confirm()
                 Task { await workoutController.finishWorkout() }
             }
             .accessibilityIdentifier(A11yID.ActiveWorkout.confirmEndButton)
@@ -95,7 +96,6 @@ struct ActiveWorkoutView: View {
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.55)
-                    .contentTransition(.numericText())
 
                 Text(L10n.localized("Elapsed", comment: "Workout metric title"))
                     .font(DesignTokens.Typography.footnote.weight(.medium))
@@ -113,7 +113,6 @@ struct ActiveWorkoutView: View {
                     .foregroundStyle(DesignTokens.Colors.accent)
                     .lineLimit(1)
                     .minimumScaleFactor(0.65)
-                    .contentTransition(.numericText())
 
                 Text(L10n.localized("Steps", comment: "Workout metric title"))
                     .font(DesignTokens.Typography.footnote.weight(.medium))
@@ -160,12 +159,7 @@ struct ActiveWorkoutView: View {
 
     private func metricTile(title: String, value: String, icon: String, tint: Color) -> some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
-            Image(systemName: icon)
-                .font(DesignTokens.Typography.callout.weight(.semibold))
-                .foregroundStyle(tint)
-                .frame(width: DesignTokens.IconSize.md, height: DesignTokens.IconSize.md)
-                .background(tint.opacity(0.14), in: Circle())
-                .accessibilityHidden(true)
+            IconBadge(systemName: icon, tint: tint)
 
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
                 Text(value)
@@ -173,7 +167,6 @@ struct ActiveWorkoutView: View {
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                     .minimumScaleFactor(0.8)
-                    .contentTransition(.numericText())
 
                 Text(title)
                     .font(DesignTokens.Typography.caption)
@@ -214,7 +207,12 @@ struct ActiveWorkoutView: View {
     // MARK: - Floating Liquid Glass Action Controls
 
     private var actionButtons: some View {
-        HStack(spacing: DesignTokens.Spacing.md) {
+        // Side by side until the labels stop fitting on one line; stacked at accessibility sizes,
+        // where the bar also stops growing so it never covers the metrics it controls.
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: DesignTokens.Spacing.sm))
+            : AnyLayout(HStackLayout(spacing: DesignTokens.Spacing.md))
+        return layout {
             Button(action: togglePause) {
                 Label(pauseButtonTitle, systemImage: pauseButtonIcon)
                     .font(DesignTokens.Typography.headline)
@@ -234,6 +232,9 @@ struct ActiveWorkoutView: View {
             .glassButton()
             .accessibilityIdentifier(A11yID.ActiveWorkout.endButton)
         }
+        .lineLimit(1)
+        .minimumScaleFactor(0.75)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         .controlSize(.large)
         .glassContainer(spacing: DesignTokens.Spacing.md)
     }
@@ -245,8 +246,9 @@ struct ActiveWorkoutView: View {
         case .paused:
             workoutController.resumeWorkout()
         default:
-            break
+            return
         }
+        HapticService.shared.tap()
     }
 
     private var statusSubtitle: String {

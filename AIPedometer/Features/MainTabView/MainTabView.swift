@@ -192,7 +192,7 @@ private extension View {
     @ViewBuilder
     func applyTabBarMinimizeOnScrollIfAvailable() -> some View {
         #if os(iOS)
-        if !LaunchConfiguration.isUITesting(), #available(iOS 26, *) {
+        if !LaunchConfiguration.isUITesting, #available(iOS 26, *) {
             self.tabBarMinimizeBehavior(.onScrollDown)
         } else {
             self
@@ -243,21 +243,16 @@ extension MainTabView {
             .environment(healthAuthorization)
             .environment(trackingService)
             .environment(fmService)
-            .environment(InsightService(
-                foundationModelsService: fmService,
-                healthKitService: healthKitService,
-                goalService: goalService,
-                dataStore: dataStore
-            ))
+            .environment(InsightService(ai: fmService))
             .environment(CoachService(
                 foundationModelsService: fmService,
                 healthKitService: healthKitService,
                 goalService: goalService
             ))
             .environment(TrainingPlanService(
-                foundationModelsService: fmService,
-                healthKitService: healthKitService,
-                goalService: goalService,
+                ai: fmService,
+                health: healthKitService,
+                goals: goalService,
                 modelContext: modelContext
             ))
             .environment(WorkoutSessionController(
@@ -273,12 +268,7 @@ extension MainTabView {
                 goalService: goalService
             ))
             .environment(demoModeStore)
-            .environment(NotificationService())
-            .environment(SmartNotificationService(
-                foundationModelsService: fmService,
-                healthKitService: healthKitService,
-                goalService: goalService
-            ))
+            .environment(ReminderService(ai: fmService, health: healthKitService, goals: goalService))
             .environment(TipJarStore())
             .modelContainer(persistence.container)
     }

@@ -2,32 +2,16 @@ import SwiftUI
 import WidgetKit
 
 struct WeeklyChartWidget: Widget {
+    /// Placed widgets are saved under this name, so it never changes.
     let kind = "WeeklyChartWidget"
 
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: StepTimelineProvider()) { entry in
-            WeeklyChartWidgetView(entry: entry)
+            WidgetEntryView(entry: entry) { WeeklyChartContent(data: $0) }
         }
         .configurationDisplayName(L10n.localized("Weekly Steps", comment: "Widget display name and header for weekly steps summary"))
         .description(L10n.localized("Your recent step trend.", comment: "Widget description for weekly steps widget"))
         .supportedFamilies([.systemMedium])
-    }
-}
-
-struct WeeklyChartWidgetView: View {
-    let entry: WidgetStepEntry
-
-    var body: some View {
-        Group {
-            if let data = entry.data {
-                WeeklyChartContent(data: data)
-            } else {
-                WeeklyChartPlaceholder()
-            }
-        }
-        .containerBackground(for: .widget) {
-            DesignTokens.Colors.surface
-        }
     }
 }
 
@@ -107,49 +91,6 @@ struct WeeklyChartContent: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityTitle)
         .accessibilityValue(accessibilitySummary)
-    }
-}
-
-struct WeeklyChartPlaceholder: View {
-    private let sampleHeights: [CGFloat] = [34, 48, 42, 60, 52, 38, 66]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: DesignTokens.Spacing.smPlus) {
-            HStack {
-                Text(L10n.localized("Weekly Steps", comment: "Widget header for weekly steps summary"))
-                    .font(DesignTokens.Typography.caption.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                Spacer()
-                Text(8420.formattedSteps)
-                    .font(DesignTokens.Typography.caption.monospacedDigit().weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    .lineLimit(1)
-            }
-
-            HStack(alignment: .bottom, spacing: DesignTokens.Spacing.xsPlus) {
-                ForEach(sampleHeights.indices, id: \.self) { index in
-                    Capsule()
-                        .fill(index == sampleHeights.count - 1 ? DesignTokens.Colors.mint : DesignTokens.Colors.mint.opacity(0.4))
-                        .frame(maxWidth: 16)
-                        .frame(height: sampleHeights[index])
-                        .frame(maxWidth: .infinity)
-                }
-            }
-            .frame(height: 74)
-            .frame(maxWidth: .infinity, alignment: .bottom)
-
-            Text(
-                Localization.widgetStreakLabel(10)
-            )
-                .font(DesignTokens.Typography.caption2.monospacedDigit())
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-        }
-        .padding(DesignTokens.Spacing.md)
-        .redacted(reason: .placeholder)
     }
 }
 

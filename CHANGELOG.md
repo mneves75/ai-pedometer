@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-24
+
+Build 76. The app now works out every number, trend, target and headline itself. The on-device model may only reword one sentence of advice, a plan or a reminder.
+
+### Added
+
+- Daily suggestions, weekly trends, workout ideas, training plans and smart reminders work without Apple Intelligence. Only the AI Coach needs it.
+- Pull down on Today to refresh. Coach replies can be selected and copied. Starting, pausing and ending a workout give a haptic.
+
+### Fixed
+
+- Settings froze for minutes when a smart reminder was on and Apple Intelligence was not available. The reminder also stayed on with nothing scheduled.
+- Switching from wheelchair pushes back to steps could leave live counting off. Switching either way no longer shows the other mode's week or advice.
+- The weekly trend counted today as a finished day, so mornings looked like a drop.
+- The tip button stayed disabled for good after a purchase that could not be verified, or after an Ask to Buy request nobody answered.
+- A cancelled HealthKit export no longer counts as a failure, which moved that workout behind the others.
+- A second Coach message sent right after the first replaced it. Turns the model never saw no longer stay on screen as context.
+- An imported route name made of combining marks passed the 200-character limit at up to 1 MB. The limit now counts Unicode scalars, also for a route saved by an older version.
+- A skipped Watch update was recorded as sent, which could delay the next one.
+- The mark at the end of the Today ring cut across the ring as it filled.
+- Large numbers, large text and single-item lists no longer cut off counts, badges and buttons. Loading states, streamed replies and selections no longer move the content around them.
+
+### Changed
+
+- Reminders, live counting, startup, workouts, the Coach and the Tip Jar each keep their state in one place. [Twelve bounded models](formal/README.md) check them, and 28 deliberate faults are all caught.
+- Settings and onboarding share one goal picker, and the three onboarding pages share one layout.
+- Code that only the app uses is no longer compiled into the widgets and the watch app.
+- CI builds and tests in one step and reads the sources directly for CodeQL. UI tests cover the same checks in 11 journeys instead of 34 tests.
+- 54 unit tests that checked nothing, or copied another test, are gone.
+- pnpm 12.30.1, codeql-action 4.39.7 and upload-pages-artifact 5.0.1.
+
+### Store
+
+- The listing, the review notes and the first onboarding page say that only the AI Coach needs Apple Intelligence.
+- The site and SECURITY.md name the Apple map behind an imported route instead of saying that the app sends nothing.
+
 ## [1.1.3] - 2026-12-12
 
 Build 75.

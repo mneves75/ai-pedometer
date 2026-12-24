@@ -14,18 +14,12 @@ protocol StepTrackingServiceProtocol: AnyObject {
 @Observable
 @MainActor
 final class StepTrackingService: StepTrackingServiceProtocol {
-    private struct LiveStepBaseline: Sendable {
-        let dayStart: Date
-        let stepsOffset: Int
-        let distanceOffset: Double
-        let floorsOffset: Int
-    }
-
-    private struct LiveBaselineSeed: Sendable {
-        let dayStart: Date
-        let steps: Int
-        let distance: Double
-        let floors: Int
+    private struct RefreshContext {
+        let startOfDay: Date
+        let requestedAt: Date
+        let mode: ActivityTrackingMode
+        let syncEnabled: Bool
+        let generation: Int
     }
 
     private let healthKitService: any HealthKitServiceProtocol
@@ -40,16 +34,8 @@ final class StepTrackingService: StepTrackingServiceProtocol {
     @ObservationIgnored private let now: @MainActor () -> Date
     @ObservationIgnored private let sendToWatch: @MainActor (SharedStepData) -> Void
     @ObservationIgnored private var activitySettings: ActivitySettings
-    @ObservationIgnored private var liveBaseline: LiveStepBaseline?
-    @ObservationIgnored private var pendingBaseline: LiveBaselineSeed?
-    @ObservationIgnored private var lastLiveSnapshot: PedometerSnapshot?
-    @ObservationIgnored private var liveSnapshotDayStart: Date?
-    @ObservationIgnored private var liveStreamDayStart: Date?
-    @ObservationIgnored private var lastWidgetReloadAt: Date?
-    @ObservationIgnored private var lastWidgetReloadSteps: Int?
-    @ObservationIgnored private var lastWidgetReloadMode: ActivityTrackingMode?
-    @ObservationIgnored private var lastWatchSentData: SharedStepData?
-    @ObservationIgnored private var lastWatchSentAt: Date?
+    @ObservationIgnored private var livePedometer: LivePedometer = .stopped(nil)
+    @ObservationIgnored private var lastWidgetReload: (at: Date, steps: Int, mode: ActivityTrackingMode)?
     @ObservationIgnored private var refreshChain: Task<Void, Never>?
     @ObservationIgnored private var liveStreamGeneration = 0
     @ObservationIgnored private var settingsGeneration = 0
@@ -67,13 +53,6 @@ final class StepTrackingService: StepTrackingServiceProtocol {
     private(set) var todayFloors: Int = 0
     private(set) var todayCalories: Double = 0
     private(set) var todayHeartRateSample: HeartRateSample?
-
-    /// Convenience for callers that only want the BPM value (e.g. AI prompts). Kept as a
-    /// computed property so the `Observable` macro still observes through the underlying
-    /// `todayHeartRateSample` storage.
-    var todayHeartRateBPM: Double? {
-        todayHeartRateSample?.bpm
-    }
     private(set) var currentGoal: Int = AppConstants.defaultDailyGoal
     private(set) var currentStreak: Int = 0
     private(set) var lastUpdated: Date = .now
@@ -109,7 +88,7 @@ final class StepTrackingService: StepTrackingServiceProtocol {
     }
 
     func start() async {
-        refreshActivitySettings()
+        activitySettings = ActivitySettings.current(userDefaults: userDefaults)
         var resolvedHealthAuth: Bool?
         if HealthKitSyncSettings.isEnabled(userDefaults: userDefaults) {
             resolvedHealthAuth = await ensureHealthAuthorizationIfNeeded()
@@ -117,8 +96,7 @@ final class StepTrackingService: StepTrackingServiceProtocol {
             Loggers.sync.info("healthkit.authorization_skipped", metadata: ["reason": "sync_disabled"])
         }
 
-        let startOfDay = calculator.startOfDay(for: now())
-        configureLiveUpdates(for: activitySettings.activityMode, startOfDay: startOfDay)
+        configureLiveUpdates(startOfDay: calculator.startOfDay(for: now()))
 
         if let activeTask = refreshChain,
            !activeTask.isCancelled,
@@ -131,18 +109,7 @@ final class StepTrackingService: StepTrackingServiceProtocol {
     }
 
     func applySettingsChange() async {
-        let previousSettings = activitySettings
-        refreshActivitySettings()
-
-        if activitySettings.activityMode != previousSettings.activityMode {
-            let startOfDay = calculator.startOfDay(for: now())
-            invalidatePendingRefreshes()
-            configureLiveUpdates(for: activitySettings.activityMode, startOfDay: startOfDay)
-            if previousSettings.activityMode == .steps, activitySettings.activityMode == .wheelchairPushes {
-                emitStepTrackingFormalTrace(action: "SwitchToWheelchair", capturedStartOfDay: startOfDay, refreshInFlight: isRefreshInFlight)
-            }
-        }
-
+        adoptActivitySettings()
         await refreshTodayData()
         _ = await refreshWeeklySummaries()
         await refreshStreak()
@@ -163,13 +130,13 @@ final class StepTrackingService: StepTrackingServiceProtocol {
     }
 
     private func refreshTodayData(preauthorizedHealthAvailable: Bool?) async {
-        // Serialize overlapping refreshes. This method is `async` with many `await`
+        // Serialize overlapping refreshes. A refresh is `async` with many `await`
         // suspension points, and several independent callers (app foreground, background
         // refresh, pull-to-refresh, settings changes) can invoke it concurrently. Without
-        // serialization two interleaved runs can overwrite `todaySteps`/`liveBaseline` with an
-        // older-but-stale HealthKit read, making the displayed count visibly regress and
-        // corrupting the live baseline until the next clean refresh. Chaining each run after
-        // the previous one guarantees every invocation's body executes atomically, in order.
+        // serialization two interleaved runs can overwrite `todaySteps` and the live baseline
+        // with an older-but-stale HealthKit read, making the displayed count visibly regress
+        // until the next clean refresh. Chaining each run after the previous one guarantees
+        // every invocation's body executes atomically, in order.
         let previous = refreshChain
         refreshInFlightActivityMode = ActivitySettings.current(userDefaults: userDefaults).activityMode
         let task = Task { @MainActor [weak self] in
@@ -185,175 +152,33 @@ final class StepTrackingService: StepTrackingServiceProtocol {
         }
     }
 
-    private func performRefreshTodayData(preauthorizedHealthAvailable: Bool? = nil) async {
+    private func performRefreshTodayData(preauthorizedHealthAvailable: Bool?) async {
         guard !Task.isCancelled else { return }
-        refreshActivitySettings()
+        adoptActivitySettings()
         let currentDate = now()
-        let startOfDay = calculator.startOfDay(for: currentDate)
-        let context = refreshContext(startOfDay: startOfDay)
-        let capturedMode = context.mode
-        let hasStalePreviousDayTotals = (
-            todaySteps > 0
-                || todayDistance > 0
-                || todayFloors > 0
-                || todayHeartRateSample != nil
-        ) && calculator.didCrossMidnight(previousDate: lastUpdated, currentDate: currentDate)
-        if hasStalePreviousDayTotals {
+        let hasTotals = todaySteps > 0 || todayDistance > 0 || todayFloors > 0 || todayHeartRateSample != nil
+        if hasTotals, calculator.didCrossMidnight(previousDate: lastUpdated, currentDate: currentDate) {
             resetTodayForRollover(at: currentDate)
         }
-        rollWeeklySummariesIfNeeded(to: currentDate)
-        restartLiveUpdatesIfStaleDay(for: capturedMode, startOfDay: startOfDay, currentDate: currentDate)
+        let context = beginDayRead(at: currentDate)
         isRefreshInFlight = true
-        refreshInFlightActivityMode = capturedMode
+        refreshInFlightActivityMode = context.mode
         defer {
             isRefreshInFlight = false
             refreshInFlightActivityMode = nil
-            emitStepTrackingFormalTrace(action: "CommitRefresh", capturedStartOfDay: startOfDay, refreshInFlight: false)
+            emitStepTrackingFormalTrace(action: "CommitRefresh", capturedStartOfDay: context.startOfDay, refreshInFlight: false)
         }
         if formalInitialDayStart == nil {
-            formalInitialDayStart = startOfDay
+            formalInitialDayStart = context.startOfDay
         }
-        formalCapturedStartOfDay = startOfDay
-        formalCapturedMode = capturedMode
-        emitStepTrackingFormalTrace(action: "BeginRefresh", capturedStartOfDay: startOfDay, refreshInFlight: true)
-        guard context.syncEnabled else {
-            isUsingMotionFallback = true
-            if capturedMode == .steps {
-                await refreshTodayDataFromMotion(context)
-            } else {
-                clearCurrentActivityData(markStale: true)
-            }
+        formalCapturedStartOfDay = context.startOfDay
+        formalCapturedMode = context.mode
+        emitStepTrackingFormalTrace(action: "BeginRefresh", capturedStartOfDay: context.startOfDay, refreshInFlight: true)
+
+        guard let activity = await readTodayActivity(context, preauthorizedHealthAvailable: preauthorizedHealthAvailable) else {
             return
         }
-
-        // HealthKit read access cannot be inferred reliably; always attempt queries.
-        // If HealthKit is unavailable, fall back to Motion for steps.
-        let healthAvailable: Bool
-        if let preauthorizedHealthAvailable {
-            healthAvailable = preauthorizedHealthAvailable
-        } else {
-            healthAvailable = await ensureHealthAuthorizationIfNeeded()
-        }
-        if abortRefreshIfStale(context) { return }
-        if !healthAvailable {
-            isUsingMotionFallback = true
-            if capturedMode == .steps {
-                await refreshTodayDataFromMotion(context)
-            } else {
-                resetLiveState()
-                todaySteps = 0
-                todayDistance = 0
-                todayFloors = 0
-                todayCalories = 0
-                // HealthKit is unavailable for every read type, so the latest heart-rate value
-                // can no longer be trusted. Clear it explicitly here (the steps path clears it
-                // implicitly by failing earlier).
-                todayHeartRateSample = nil
-                lastUpdated = currentDate
-                updateSharedData()
-            }
-            return
-        }
-
-        do {
-            switch capturedMode {
-            case .steps:
-                let hkSteps = try await healthKitService.fetchSteps(from: startOfDay, to: currentDate)
-                if abortRefreshIfStale(context) { return }
-
-                // If HealthKit returns 0, attempt Motion as a heuristic: if Motion has steps,
-                // HealthKit is likely missing read access and would otherwise show "0".
-                if hkSteps == 0 {
-                    do {
-                        let motionSnapshot = try await motionService.query(from: startOfDay, to: currentDate)
-                        if abortRefreshIfStale(context) { return }
-                        if motionSnapshot.steps > 0 {
-                            Loggers.health.info("healthkit.steps_zero_using_motion", metadata: [
-                                "motionSteps": "\(motionSnapshot.steps)"
-                            ])
-                            isUsingMotionFallback = true
-                            // HR is independent of step samples. Always attempt a fresh fetch so we
-                            // honor the latest BPM (or fade to "No Data" when there is no recent sample).
-                            let sample = await resolveLatestHeartRate(start: startOfDay, end: currentDate)
-                            if abortRefreshIfStale(context) { return }
-                            let attempt = HeartRateRefreshAttempt(attempted: true, sample: sample)
-                            applyMotionSnapshot(
-                                motionSnapshot,
-                                startOfDay: startOfDay,
-                                heartRate: attempt
-                            )
-                            return
-                        }
-                    } catch {
-                        if abortRefreshIfStale(context) { return }
-                        Loggers.health.info("healthkit.steps_zero_using_motion", metadata: [
-                            "motionError": String(describing: error)
-                        ])
-                        isUsingMotionFallback = true
-                        let sample = await resolveLatestHeartRate(start: startOfDay, end: currentDate)
-                        if abortRefreshIfStale(context) { return }
-                        let attempt = HeartRateRefreshAttempt(attempted: true, sample: sample)
-                        clearCurrentActivityData(markStale: true, heartRate: attempt)
-                        return
-                    }
-                }
-
-                isUsingMotionFallback = false
-                async let distanceResult = resolveDistance(steps: hkSteps, start: startOfDay, end: currentDate)
-                async let floorsResult = resolveFloors(start: startOfDay, end: currentDate)
-                async let heartRateResult = resolveLatestHeartRate(start: startOfDay, end: currentDate)
-                let (distance, floors, heartRate) = await (distanceResult, floorsResult, heartRateResult)
-                if abortRefreshIfStale(context) { return }
-                todaySteps = hkSteps
-                todayDistance = distance
-                todayFloors = floors
-                todayCalories = Double(hkSteps) * AppConstants.Metrics.caloriesPerStep
-                todayHeartRateSample = heartRate
-                lastUpdated = currentDate
-                seedLiveBaseline(
-                    startOfDay: startOfDay,
-                    healthKitSteps: hkSteps,
-                    healthKitDistance: distance,
-                    healthKitFloors: floors
-                )
-                updateSharedData()
-                evaluateBadges(steps: hkSteps, streak: nil, distance: distance)
-                Loggers.tracking.info("steps.refresh_today", metadata: ["steps": "\(hkSteps)"])
-
-            case .wheelchairPushes:
-                isUsingMotionFallback = false
-                let pushes = try await healthKitService.fetchWheelchairPushes(from: startOfDay, to: currentDate)
-                if abortRefreshIfStale(context) { return }
-                async let distanceResult = resolveDistance(steps: pushes, start: startOfDay, end: currentDate)
-                async let floorsResult = resolveFloors(start: startOfDay, end: currentDate)
-                async let heartRateResult = resolveLatestHeartRate(start: startOfDay, end: currentDate)
-                let (distance, floors, heartRate) = await (distanceResult, floorsResult, heartRateResult)
-                if abortRefreshIfStale(context) { return }
-                todaySteps = pushes
-                todayDistance = distance
-                todayFloors = floors
-                todayCalories = Double(pushes) * AppConstants.Metrics.caloriesPerStep
-                todayHeartRateSample = heartRate
-                lastUpdated = currentDate
-                liveBaseline = nil
-                pendingBaseline = nil
-                updateSharedData()
-                evaluateBadges(steps: pushes, streak: nil, distance: distance)
-                Loggers.tracking.info("pushes.refresh_today", metadata: ["pushes": "\(pushes)"])
-            }
-        } catch {
-            if abortRefreshIfStale(context) { return }
-            Loggers.tracking.error("steps.refresh_failed", metadata: ["error": String(describing: error)])
-            if capturedMode == .steps {
-                Loggers.motion.info("motion.refresh_fallback", metadata: [
-                    "reason": "healthkit_error"
-                ])
-                isUsingMotionFallback = true
-                await refreshTodayDataFromMotion(context)
-            } else {
-                clearCurrentActivityData(markStale: true)
-            }
-        }
+        commit(activity, context)
     }
 
     /// Keep the serialization chain, but don't let Dashboard join a retired request.
@@ -376,20 +201,20 @@ final class StepTrackingService: StepTrackingServiceProtocol {
             }
             return
         }
+        func isCurrent() -> Bool {
+            generation == streakRefreshGeneration
+                && !calculator.didCrossMidnight(previousDate: capturedStartOfDay, currentDate: now())
+                && ActivitySettings.current(userDefaults: userDefaults).activityMode == capturedMode
+                && HealthKitSyncSettings.isEnabled(userDefaults: userDefaults)
+        }
         do {
             let result = try await streakCalculator.calculateCurrentStreak()
-            guard generation == streakRefreshGeneration,
-                  !calculator.didCrossMidnight(previousDate: capturedStartOfDay, currentDate: now()),
-                  ActivitySettings.current(userDefaults: userDefaults).activityMode == capturedMode,
-                  HealthKitSyncSettings.isEnabled(userDefaults: userDefaults) else { return }
+            guard isCurrent() else { return }
             currentStreak = result.count
             updateSharedData()
             evaluateBadges(steps: nil, streak: result.count)
         } catch {
-            guard generation == streakRefreshGeneration,
-                  !calculator.didCrossMidnight(previousDate: capturedStartOfDay, currentDate: now()),
-                  ActivitySettings.current(userDefaults: userDefaults).activityMode == capturedMode,
-                  HealthKitSyncSettings.isEnabled(userDefaults: userDefaults) else { return }
+            guard isCurrent() else { return }
             Loggers.tracking.error("streak.refresh_failed", metadata: ["error": String(describing: error)])
         }
     }
@@ -410,7 +235,7 @@ final class StepTrackingService: StepTrackingServiceProtocol {
                 && !calculator.didCrossMidnight(previousDate: capturedStartOfDay, currentDate: now())
                 && HealthKitSyncSettings.isEnabled(userDefaults: userDefaults)
         }
-        if !LaunchConfiguration.isUITesting() {
+        if !LaunchConfiguration.isUITesting {
             let healthAvailable = await ensureHealthAuthorizationIfNeeded()
             guard isCurrent() else {
                 return .success(())
@@ -478,232 +303,153 @@ final class StepTrackingService: StepTrackingServiceProtocol {
     /// Triggers the system prompt for Motion & Fitness permissions (if needed).
     /// This is used from onboarding/settings flows.
     func requestMotionAccessProbe() async {
-        refreshActivitySettings()
-        let currentDate = now()
-        let startOfDay = calculator.startOfDay(for: currentDate)
-        rollWeeklySummariesIfNeeded(to: currentDate)
-        restartLiveUpdatesIfStaleDay(
-            for: activitySettings.activityMode,
-            startOfDay: startOfDay,
-            currentDate: currentDate
-        )
-        await refreshTodayDataFromMotion(refreshContext(startOfDay: startOfDay))
+        adoptActivitySettings()
+        let context = beginDayRead(at: now())
+        guard var activity = await readFromMotion(context) else { return }
+        // A permission probe does not change which source the dashboard says it is using.
+        activity.usesMotionFallback = isUsingMotionFallback
+        commit(activity, context)
     }
 
-    private func ensureHealthAuthorizationIfNeeded() async -> Bool {
-        // Unit/UI tests use mock HealthKit services; avoid querying real authorization state,
-        // but still exercise the "requestAuthorization" call so tests can verify integration.
-        if LaunchConfiguration.isTesting() {
-            do {
-                try await healthKitService.requestAuthorization()
-            } catch {
-                Loggers.health.warning("healthkit.authorization_request_failed_in_tests", metadata: [
-                    "error": error.localizedDescription
-                ])
-            }
-            return true
+    func flushSharedData() {
+        dataStore.flush()
+    }
+
+    // MARK: - Read
+
+    /// Reads today's figures. `nil` means the request was retired while it waited: publish nothing.
+    private func readTodayActivity(
+        _ context: RefreshContext,
+        preauthorizedHealthAvailable: Bool?
+    ) async -> TodayActivity? {
+        guard context.syncEnabled else {
+            if context.mode == .steps { return await readFromMotion(context) }
+            return TodayActivity(source: .unavailable, lastUpdated: .distantPast, usesMotionFallback: true)
         }
 
-        await healthAuthorization.refreshStatus()
-        switch healthAuthorization.status {
-        case .unavailable:
-            return false
-        case .requested:
-            return true
-        case .shouldRequest:
-            do {
-                try await healthKitService.requestAuthorization()
-            } catch {
-                Loggers.health.warning("healthkit.authorization_request_failed", metadata: [
-                    "error": error.localizedDescription
-                ])
-            }
-            await healthAuthorization.refreshStatus()
-            // Even if the user denies, HealthKit will not necessarily throw. Keep attempting queries.
-            return healthAuthorization.status != .unavailable
+        // HealthKit read access cannot be inferred reliably; always attempt queries.
+        // If HealthKit is unavailable, fall back to Motion for steps.
+        let healthAvailable: Bool
+        if let preauthorizedHealthAvailable {
+            healthAvailable = preauthorizedHealthAvailable
+        } else {
+            healthAvailable = await ensureHealthAuthorizationIfNeeded()
         }
-    }
-
-    private func updateLiveData(from snapshot: PedometerSnapshot, generation: Int) {
-        guard generation == liveStreamGeneration else { return }
-        guard activitySettings.activityMode == .steps else { return }
-        let currentDate = now()
-        let currentDayStart = calculator.startOfDay(for: currentDate)
-        if let activeStreamDayStart = liveStreamDayStart ?? liveSnapshotDayStart,
-           calculator.didCrossMidnight(previousDate: activeStreamDayStart, currentDate: currentDate) {
-            resetTodayForRollover(at: currentDate)
-            configureLiveUpdates(for: .steps, startOfDay: currentDayStart)
-            emitStepTrackingFormalTrace(action: "MidnightRollover", capturedStartOfDay: activeStreamDayStart, refreshInFlight: isRefreshInFlight)
-            return
+        if abortRefreshIfStale(context) { return nil }
+        guard healthAvailable else {
+            if context.mode == .steps { return await readFromMotion(context) }
+            // HealthKit is unavailable for every read type, so no cached heart rate can be trusted either.
+            return TodayActivity(source: .unavailable, lastUpdated: context.requestedAt, usesMotionFallback: true)
         }
-        lastLiveSnapshot = snapshot
-        seedPendingBaselineIfNeeded(using: snapshot, currentDate: currentDate)
-        let baseline = currentBaseline(currentDate: currentDate)
-        let steps = snapshot.steps + (baseline?.stepsOffset ?? 0)
-        let distance = activitySettings.distanceMode == .manual
-            ? Double(steps) * activitySettings.manualStepLength
-            : snapshot.distance + (baseline?.distanceOffset ?? 0)
-        let floors = snapshot.floorsAscended + (baseline?.floorsOffset ?? 0)
-        todaySteps = steps
-        todayDistance = distance
-        todayFloors = floors
-        todayCalories = Double(steps) * AppConstants.Metrics.caloriesPerStep
-        lastUpdated = currentDate
-        rollWeeklySummariesIfNeeded(to: currentDate)
-        updateSharedData()
-    }
 
-    private func refreshActivitySettings() {
-        activitySettings = ActivitySettings.current(userDefaults: userDefaults)
-    }
-
-    private func configureLiveUpdates(for mode: ActivityTrackingMode, startOfDay: Date) {
-        liveStreamGeneration &+= 1
-        let generation = liveStreamGeneration
-        motionService.stopLiveUpdates()
-        liveStreamDayStart = nil
-        resetLiveState()
-
-        guard mode == .steps else { return }
-
-        liveStreamDayStart = startOfDay
-        liveSnapshotDayStart = startOfDay
         do {
-            try motionService.startLiveUpdates(from: startOfDay) { [weak self] snapshot in
-                guard let self else { return }
-                self.updateLiveData(from: snapshot, generation: generation)
-            }
+            return try await readFromHealthKit(context)
         } catch {
-            Loggers.motion.warning("motion.start_failed", metadata: ["error": String(describing: error)])
+            if abortRefreshIfStale(context) { return nil }
+            Loggers.tracking.error("steps.refresh_failed", metadata: ["error": String(describing: error)])
+            guard context.mode == .steps else {
+                return TodayActivity(source: .unavailable, lastUpdated: .distantPast, usesMotionFallback: false)
+            }
+            Loggers.motion.info("motion.refresh_fallback", metadata: ["reason": "healthkit_error"])
+            return await readFromMotion(context)
         }
     }
 
-    private func restartLiveUpdatesIfStaleDay(
-        for mode: ActivityTrackingMode,
-        startOfDay: Date,
-        currentDate: Date
-    ) {
-        guard let activeDayStart = liveStreamDayStart ?? liveSnapshotDayStart,
-              calculator.didCrossMidnight(previousDate: activeDayStart, currentDate: currentDate) else {
-            return
-        }
-        configureLiveUpdates(for: mode, startOfDay: startOfDay)
-    }
+    private func readFromHealthKit(_ context: RefreshContext) async throws -> TodayActivity? {
+        let start = context.startOfDay
+        let end = context.requestedAt
+        let count = context.mode == .steps
+            ? try await healthKitService.fetchSteps(from: start, to: end)
+            : try await healthKitService.fetchWheelchairPushes(from: start, to: end)
+        if abortRefreshIfStale(context) { return nil }
 
-    private func resetLiveState() {
-        liveBaseline = nil
-        pendingBaseline = nil
-        lastLiveSnapshot = nil
-        liveSnapshotDayStart = nil
-    }
-
-    private func resetTodayForRollover(at date: Date) {
-        todaySteps = 0
-        todayDistance = 0
-        todayFloors = 0
-        todayCalories = 0
-        todayHeartRateSample = nil
-        rollWeeklySummariesIfNeeded(to: date)
-        lastUpdated = date
-        updateSharedData()
-    }
-
-    private func rollWeeklySummariesIfNeeded(to currentDate: Date) {
-        guard !weeklySummaries.isEmpty else { return }
-        guard let latestDate = weeklySummaries.map(\.date).max() else { return }
-        let daysElapsed = calculator.calendarDaysBetween(from: latestDate, to: currentDate)
-        guard daysElapsed != 0 else { return }
-        guard daysElapsed > 0 else {
-            weeklySummaries = []
-            return
-        }
-
-        let targetCount = weeklySummaries.count
-        let currentDayStart = calculator.startOfDay(for: currentDate)
-        let sorted = weeklySummaries.sorted { $0.date < $1.date }
-        let retained = daysElapsed >= targetCount ? [] : Array(sorted.dropFirst(daysElapsed))
-        let missingCount = targetCount - retained.count
-        var rolled = retained
-        rolled.reserveCapacity(targetCount)
-        for offset in stride(from: missingCount - 1, through: 0, by: -1) {
-            let dayDate = calculator.addingDays(-offset, to: currentDayStart) ?? currentDayStart
-            rolled.append(
-                DailyStepSummary(
-                    date: dayDate,
-                    steps: 0,
-                    distance: 0,
-                    floors: 0,
-                    calories: 0,
-                    goal: currentGoal
+        // If HealthKit returns 0 steps it is likely missing read access and would otherwise show "0",
+        // so ask Motion whether it has any.
+        if context.mode == .steps, count == 0 {
+            do {
+                let snapshot = try await motionService.query(from: start, to: end)
+                if abortRefreshIfStale(context) { return nil }
+                if snapshot.steps > 0 {
+                    Loggers.health.info("healthkit.steps_zero_using_motion", metadata: [
+                        "motionSteps": "\(snapshot.steps)"
+                    ])
+                    // HR is independent of step samples. Always attempt a fresh fetch so we honor the
+                    // latest BPM (or fade to "No Data" when there is no recent sample).
+                    let heartRate = await resolveLatestHeartRate(start: start, end: end)
+                    if abortRefreshIfStale(context) { return nil }
+                    return motionActivity(snapshot, heartRate: heartRate)
+                }
+            } catch {
+                if abortRefreshIfStale(context) { return nil }
+                Loggers.health.info("healthkit.steps_zero_using_motion", metadata: [
+                    "motionError": String(describing: error)
+                ])
+                let heartRate = await resolveLatestHeartRate(start: start, end: end)
+                if abortRefreshIfStale(context) { return nil }
+                return TodayActivity(
+                    source: .unavailable, heartRate: heartRate, lastUpdated: .distantPast, usesMotionFallback: true
                 )
+            }
+        }
+
+        async let distance = resolveDistance(steps: count, start: start, end: end)
+        async let floors = resolveFloors(start: start, end: end)
+        async let heartRate = resolveLatestHeartRate(start: start, end: end)
+        let (resolvedDistance, resolvedFloors, sample) = await (distance, floors, heartRate)
+        if abortRefreshIfStale(context) { return nil }
+        return TodayActivity(
+            source: .healthKit,
+            steps: count,
+            distance: resolvedDistance,
+            floors: resolvedFloors,
+            heartRate: sample,
+            lastUpdated: end,
+            usesMotionFallback: false
+        )
+    }
+
+    private func readFromMotion(_ context: RefreshContext) async -> TodayActivity? {
+        guard !Task.isCancelled else { return nil }
+        guard activitySettings.activityMode == .steps else {
+            Loggers.motion.info("motion.refresh_skipped", metadata: ["reason": "unsupported_mode"])
+            return TodayActivity(source: .unavailable, lastUpdated: .distantPast, usesMotionFallback: true)
+        }
+        // Heart-rate samples are independent of the step path. With sync on we query HealthKit so a
+        // transient step-query failure never wipes a real Apple Watch BPM, and the display fades to
+        // "No Data" when there is no recent sample. With sync off we must not query it at all.
+        var heartRate: HeartRateSample?
+        if context.syncEnabled {
+            heartRate = await resolveLatestHeartRate(start: context.startOfDay, end: now())
+            if abortRefreshIfStale(context) { return nil }
+        }
+        do {
+            let snapshot = try await motionService.query(from: context.startOfDay, to: now())
+            if abortRefreshIfStale(context) { return nil }
+            return motionActivity(snapshot, heartRate: heartRate)
+        } catch {
+            if abortRefreshIfStale(context) { return nil }
+            Loggers.motion.warning("motion.refresh_failed", metadata: ["error": String(describing: error)])
+            return TodayActivity(
+                source: .unavailable, heartRate: heartRate, lastUpdated: .distantPast, usesMotionFallback: true
             )
         }
-        weeklySummaries = rolled
     }
 
-    private func evaluateBadges(steps: Int?, streak: Int?, distance: Double? = nil) {
-        var earnedTypes = badgeService.earnedBadgeTypes()
+    // MARK: - Resolve
 
-        if let steps {
-            let stepBadges = BadgeDefinitions.all.filter {
-                $0.type.category == .steps && steps >= $0.requiredValue
-            }
-            for badge in stepBadges {
-                let unlocked = badgeService.unlock(
-                    badge.type,
-                    metadata: [
-                        "steps": "\(steps)",
-                        "required": "\(badge.requiredValue)"
-                    ],
-                    existingBadgeTypes: earnedTypes
-                )
-                if unlocked {
-                    earnedTypes.insert(badge.type)
-                }
-            }
-        }
-
-        if let streak {
-            let streakBadges = BadgeDefinitions.all.filter {
-                $0.type.category == .streak && streak >= $0.requiredValue
-            }
-            for badge in streakBadges {
-                let unlocked = badgeService.unlock(
-                    badge.type,
-                    metadata: [
-                        "streak": "\(streak)",
-                        "required": "\(badge.requiredValue)"
-                    ],
-                    existingBadgeTypes: earnedTypes
-                )
-                if unlocked {
-                    earnedTypes.insert(badge.type)
-                }
-            }
-        }
-
-        if let distance {
-            // `distance` is the day's walking/running distance in meters, matched against the
-            // meter thresholds in BadgeDefinitions. HealthKit sums come from any writer app, and
-            // `Int(_: Double)` traps on non-finite values and on finite ones at or beyond 2^63.
-            let distanceMeters = HealthCount.clamped(distance)
-            let distanceBadges = BadgeDefinitions.all.filter {
-                $0.type.category == .distance && distanceMeters >= $0.requiredValue
-            }
-            for badge in distanceBadges {
-                let unlocked = badgeService.unlock(
-                    badge.type,
-                    metadata: [
-                        "distance": "\(distanceMeters)",
-                        "required": "\(badge.requiredValue)"
-                    ],
-                    existingBadgeTypes: earnedTypes
-                )
-                if unlocked {
-                    earnedTypes.insert(badge.type)
-                }
-            }
-        }
+    private func motionActivity(_ snapshot: PedometerSnapshot, heartRate: HeartRateSample?) -> TodayActivity {
+        let usesPedometerDistance = activitySettings.distanceMode == .automatic && snapshot.distance > 0
+        return TodayActivity(
+            source: .motion(snapshot),
+            steps: snapshot.steps,
+            distance: usesPedometerDistance
+                ? snapshot.distance
+                : Double(snapshot.steps) * activitySettings.manualStepLength,
+            floors: snapshot.floorsAscended,
+            heartRate: heartRate,
+            lastUpdated: now(),
+            usesMotionFallback: true
+        )
     }
 
     private func resolveDistance(steps: Int, start: Date, end: Date) async -> Double {
@@ -716,8 +462,6 @@ final class StepTrackingService: StepTrackingServiceProtocol {
                 case .steps:
                     return try await healthKitService.fetchDistance(from: start, to: end)
                 case .wheelchairPushes:
-                    // Surface the real `distanceWheelchair` sample. Previous behavior hardcoded
-                    // zero and silently shipped a worse UX to wheelchair users.
                     return try await healthKitService.fetchWheelchairDistance(from: start, to: end)
                 }
             } catch {
@@ -756,215 +500,114 @@ final class StepTrackingService: StepTrackingServiceProtocol {
         }
     }
 
-    private struct HeartRateRefreshAttempt {
-        let attempted: Bool
-        let sample: HeartRateSample?
-    }
+    // MARK: - Commit
 
-    private func refreshTodayDataFromMotion(_ context: RefreshContext) async {
-        let startOfDay = context.startOfDay
-        guard !Task.isCancelled else { return }
-        guard activitySettings.activityMode == .steps else {
-            Loggers.motion.info("motion.refresh_skipped", metadata: ["reason": "unsupported_mode"])
-            clearCurrentActivityData(markStale: true)
-            return
-        }
-        // Heart-rate samples are independent of the step path. When sync is enabled we explicitly
-        // re-query HealthKit so a transient step-query failure never wipes a real Apple Watch BPM,
-        // and so the display naturally fades to "No Data" when there is no recent sample. Sync
-        // disabled means we must not query HealthKit, so clear any previously cached BPM.
-        let heartRateAttempt: HeartRateRefreshAttempt
-        if context.syncEnabled {
-            let sample = await resolveLatestHeartRate(start: startOfDay, end: now())
-            if abortRefreshIfStale(context) { return }
-            heartRateAttempt = HeartRateRefreshAttempt(attempted: true, sample: sample)
-        } else {
-            heartRateAttempt = HeartRateRefreshAttempt(attempted: true, sample: nil)
-        }
-        do {
-            let snapshot = try await motionService.query(from: startOfDay, to: now())
-            if abortRefreshIfStale(context) { return }
-            applyMotionSnapshot(snapshot, startOfDay: startOfDay, heartRate: heartRateAttempt)
-        } catch {
-            if abortRefreshIfStale(context) { return }
-            Loggers.motion.warning("motion.refresh_failed", metadata: ["error": String(describing: error)])
-            clearCurrentActivityData(markStale: true, heartRate: heartRateAttempt)
-        }
-    }
+    private func commit(_ activity: TodayActivity, _ context: RefreshContext) {
+        isUsingMotionFallback = activity.usesMotionFallback
+        todaySteps = activity.steps
+        todayDistance = activity.distance
+        todayFloors = activity.floors
+        todayCalories = Double(activity.steps) * AppConstants.Metrics.caloriesPerStep
+        todayHeartRateSample = activity.heartRate
+        lastUpdated = activity.lastUpdated
 
-    private func applyMotionSnapshot(
-        _ snapshot: PedometerSnapshot,
-        startOfDay: Date,
-        heartRate: HeartRateRefreshAttempt = HeartRateRefreshAttempt(attempted: false, sample: nil)
-    ) {
-        let distance = resolveMotionDistance(snapshot: snapshot)
-        todaySteps = snapshot.steps
-        todayDistance = distance
-        todayFloors = snapshot.floorsAscended
-        todayCalories = Double(snapshot.steps) * AppConstants.Metrics.caloriesPerStep
-        // Only mutate HR when we actually queried for it. That keeps a known-good sample on screen
-        // through transient step-query failures, while still flipping to "No Data" the moment a
-        // refresh attempt comes back empty (the Apple Watch app's behavior).
-        // See implementation-notes.html#finding-heart-rate-clobber.
-        if heartRate.attempted {
-            todayHeartRateSample = heartRate.sample
+        switch activity.source {
+        case .healthKit where context.mode == .steps:
+            livePedometer.seed(
+                LiveStepTotals(steps: activity.steps, distance: activity.distance, floors: activity.floors)
+            )
+        case .motion(let snapshot):
+            livePedometer.adopt(snapshot)
+        case .healthKit, .unavailable:
+            livePedometer.dropBaseline()
         }
-        lastUpdated = now()
-        seedMotionBaseline(snapshot: snapshot, startOfDay: startOfDay)
         updateSharedData()
-        evaluateBadges(steps: snapshot.steps, streak: nil, distance: distance)
-        Loggers.tracking.info("steps.refresh_today_motion", metadata: ["steps": "\(snapshot.steps)"])
+
+        if case .unavailable = activity.source { return }
+        evaluateBadges(steps: activity.steps, streak: nil, distance: activity.distance)
+        if case .motion = activity.source {
+            Loggers.tracking.info("steps.refresh_today_motion", metadata: ["steps": "\(activity.steps)"])
+        } else if context.mode == .steps {
+            Loggers.tracking.info("steps.refresh_today", metadata: ["steps": "\(activity.steps)"])
+        } else {
+            Loggers.tracking.info("pushes.refresh_today", metadata: ["pushes": "\(activity.steps)"])
+        }
     }
 
-    private func clearCurrentActivityData(
-        markStale: Bool,
-        heartRate: HeartRateRefreshAttempt = HeartRateRefreshAttempt(attempted: true, sample: nil)
-    ) {
+    // MARK: - Settings and day
+
+    /// The one place that takes on changed settings mid-session. The stream is reconciled against the mode
+    /// it was configured for, so a refresh that reads a new mode first cannot hide the change.
+    private func adoptActivitySettings() {
+        let previousMode = livePedometer.mode ?? activitySettings.activityMode
+        activitySettings = ActivitySettings.current(userDefaults: userDefaults)
+        if activitySettings.activityMode != previousMode {
+            let startOfDay = calculator.startOfDay(for: now())
+            invalidatePendingRefreshes()
+            // Steps are not pushes: showing the old week with the new unit would be wrong.
+            weeklySummaries = []
+            configureLiveUpdates(startOfDay: startOfDay)
+            if activitySettings.activityMode == .wheelchairPushes {
+                emitStepTrackingFormalTrace(action: "SwitchToWheelchair", capturedStartOfDay: startOfDay, refreshInFlight: isRefreshInFlight)
+            }
+        } else if case .stopped(.steps?) = livePedometer {
+            // The last start failed; try again.
+            configureLiveUpdates(startOfDay: calculator.startOfDay(for: now()))
+        }
+    }
+
+    /// Brings the weekly window and the live stream to `date`'s day and captures what the read depends on.
+    private func beginDayRead(at date: Date) -> RefreshContext {
+        let startOfDay = calculator.startOfDay(for: date)
+        rollWeeklySummariesIfNeeded(to: date)
+        restartLiveUpdatesIfStaleDay(startOfDay: startOfDay, currentDate: date)
+        return RefreshContext(
+            startOfDay: startOfDay,
+            requestedAt: date,
+            mode: activitySettings.activityMode,
+            syncEnabled: HealthKitSyncSettings.isEnabled(userDefaults: userDefaults),
+            generation: settingsGeneration
+        )
+    }
+
+    /// Whether the request behind `context` was retired while it waited. A day that changed under it also
+    /// rolls today's figures and the live stream over.
+    private func abortRefreshIfStale(_ context: RefreshContext) -> Bool {
+        guard !Task.isCancelled else { return true }
+        let currentNow = now()
+        if calculator.didCrossMidnight(previousDate: context.startOfDay, currentDate: currentNow) {
+            let displaysOldDay = calculator.didCrossMidnight(previousDate: lastUpdated, currentDate: currentNow)
+            let streamsOldDay = livePedometer.day.map {
+                calculator.didCrossMidnight(previousDate: $0, currentDate: currentNow)
+            } ?? false
+            if displaysOldDay || streamsOldDay {
+                configureLiveUpdates(startOfDay: calculator.startOfDay(for: currentNow))
+            }
+            if displaysOldDay {
+                resetTodayForRollover(at: currentNow)
+            }
+            return true
+        }
+        return context.generation != settingsGeneration
+            || context.mode != activitySettings.activityMode
+            || context.syncEnabled != HealthKitSyncSettings.isEnabled(userDefaults: userDefaults)
+    }
+
+    private func resetTodayForRollover(at date: Date) {
         todaySteps = 0
         todayDistance = 0
         todayFloors = 0
         todayCalories = 0
-        if heartRate.attempted {
-            todayHeartRateSample = heartRate.sample
-        }
-        lastUpdated = markStale ? .distantPast : now()
-        resetLiveState()
+        todayHeartRateSample = nil
+        rollWeeklySummariesIfNeeded(to: date)
+        lastUpdated = date
         updateSharedData()
     }
 
-    private func resolveMotionDistance(snapshot: PedometerSnapshot) -> Double {
-        switch activitySettings.distanceMode {
-        case .manual:
-            return Double(snapshot.steps) * activitySettings.manualStepLength
-        case .automatic:
-            if snapshot.distance > 0 {
-                return snapshot.distance
-            }
-            return Double(snapshot.steps) * activitySettings.manualStepLength
+    private func rollWeeklySummariesIfNeeded(to currentDate: Date) {
+        if let rolled = weeklySummaries.rolled(to: currentDate, goal: currentGoal, calculator: calculator) {
+            weeklySummaries = rolled
         }
-    }
-
-    private func seedMotionBaseline(snapshot: PedometerSnapshot, startOfDay: Date) {
-        restartLiveUpdatesIfStaleDay(
-            for: activitySettings.activityMode,
-            startOfDay: startOfDay,
-            currentDate: startOfDay
-        )
-        lastLiveSnapshot = snapshot
-        liveSnapshotDayStart = startOfDay
-        liveBaseline = LiveStepBaseline(
-            dayStart: startOfDay,
-            stepsOffset: 0,
-            distanceOffset: 0,
-            floorsOffset: 0
-        )
-        pendingBaseline = nil
-    }
-
-    private func updateSharedData() {
-        let timestamp = now()
-        let shared = SharedStepData(
-            todaySteps: todaySteps,
-            goalSteps: currentGoal,
-            goalProgress: Double(todaySteps) / Double(max(currentGoal, 1)),
-            currentStreak: currentStreak,
-            lastUpdated: lastUpdated,
-            weeklySteps: weeklySummaries.map(\.steps),
-            activityMode: activitySettings.activityMode
-        )
-        dataStore.update(shared)
-        if shouldSendToWatch(shared, at: timestamp) {
-            lastWatchSentData = shared
-            lastWatchSentAt = timestamp
-            sendToWatch(shared)
-        }
-
-        // Widgets should reflect new data, but StepTrackingService can update very frequently.
-        // Throttle reloads to avoid spamming WidgetKit (and to reduce battery impact).
-        reloadWidgetsIfNeeded(steps: todaySteps)
-    }
-
-    private func shouldSendToWatch(_ next: SharedStepData, at timestamp: Date) -> Bool {
-        guard let lastWatchSentData, let lastWatchSentAt else { return true }
-        let effectiveStaleness: TimeInterval = next.todaySteps == lastWatchSentData.todaySteps ? 45 * 60 : 5
-        return SharedStepDataWritePolicy.shouldPersistImmediately(
-            previous: lastWatchSentData,
-            next: next,
-            lastPersistedAt: lastWatchSentAt,
-            now: timestamp,
-            maximumStaleness: effectiveStaleness,
-            milestoneDelta: 10
-        )
-    }
-
-    func flushSharedData() {
-        dataStore.flush()
-    }
-
-    private func reloadWidgetsIfNeeded(steps: Int) {
-        #if canImport(WidgetKit)
-        let now = now()
-        let mode = activitySettings.activityMode
-        guard Self.shouldReloadWidgets(
-            lastReloadAt: lastWidgetReloadAt,
-            lastReloadSteps: lastWidgetReloadSteps,
-            newSteps: steps,
-            lastReloadMode: lastWidgetReloadMode,
-            newMode: mode,
-            now: now
-        ) else {
-            return
-        }
-
-        // WidgetKit may service the reload immediately, so make the latest payload durable first.
-        dataStore.flush()
-        lastWidgetReloadAt = now
-        lastWidgetReloadSteps = steps
-        lastWidgetReloadMode = mode
-
-        WidgetCenter.shared.reloadTimelines(ofKind: WidgetKinds.stepCount)
-        WidgetCenter.shared.reloadTimelines(ofKind: WidgetKinds.progressRing)
-        WidgetCenter.shared.reloadTimelines(ofKind: WidgetKinds.weeklyChart)
-        Signposts.sync.event("WidgetTimelinesReloaded")
-        #endif
-    }
-
-    /// Pure decision for the widget-reload throttle. Exposed at module scope so it can be
-    /// tested without standing up `WidgetCenter`.
-    ///
-    /// Rules (in order):
-    /// 1. Never reloaded yet → reload.
-    /// 2. Day changed since the last push → reload (defeats the post-midnight blackout where
-    ///    `0 - yesterdaysTotal < 0` and the delta guard suppresses the reload, leaving the
-    ///    home-screen widget stuck on yesterday's count for up to 5 minutes).
-    /// 3. Within 5-minute throttle AND step delta &lt; 200 → skip.
-    /// 4. Otherwise → reload.
-    static func shouldReloadWidgets(
-        lastReloadAt: Date?,
-        lastReloadSteps: Int?,
-        newSteps: Int,
-        lastReloadMode: ActivityTrackingMode? = nil,
-        newMode: ActivityTrackingMode? = nil,
-        now: Date,
-        calendar: Calendar = .autoupdatingCurrent,
-        minInterval: TimeInterval = 5 * 60,
-        minDeltaSteps: Int = 200
-    ) -> Bool {
-        // Mode switches relabel every widget (steps vs pushes), so they bypass the throttle.
-        if let lastReloadMode, let newMode, lastReloadMode != newMode { return true }
-        guard let last = lastReloadAt else { return true }
-
-        if !calendar.isDate(last, inSameDayAs: now) {
-            return true
-        }
-
-        if now.timeIntervalSince(last) < minInterval {
-            if let lastSteps = lastReloadSteps, abs(newSteps - lastSteps) < minDeltaSteps {
-                return false
-            }
-        }
-
-        return true
     }
 
     private func mergeCurrentDaySummaryIfNeeded(
@@ -974,8 +617,7 @@ final class StepTrackingService: StepTrackingServiceProtocol {
         guard activityMode == .steps else { return summary }
         // Use the service's `calculator` (same calendar instance as every other day-boundary
         // decision here) instead of a one-off `Calendar.current`, so the current-day merge stays
-        // consistent with `seedLiveBaseline`/`currentBaseline` and is exercisable under a fixed
-        // test calendar.
+        // consistent with the live stream and is exercisable under a fixed test calendar.
         let currentDate = now()
         guard !calculator.didCrossMidnight(previousDate: summary.date, currentDate: currentDate) else {
             return summary
@@ -987,110 +629,167 @@ final class StepTrackingService: StepTrackingServiceProtocol {
         let mergedSteps = max(summary.steps, todaySteps)
         guard mergedSteps != summary.steps else { return summary }
 
-        let mergedDistance = max(summary.distance, todayDistance)
-        let mergedFloors = max(summary.floors, todayFloors)
         return DailyStepSummary(
             date: summary.date,
             steps: mergedSteps,
-            distance: mergedDistance,
-            floors: mergedFloors,
+            distance: max(summary.distance, todayDistance),
+            floors: max(summary.floors, todayFloors),
             calories: Double(mergedSteps) * AppConstants.Metrics.caloriesPerStep,
             goal: summary.goal
         )
     }
 
-    private func currentBaseline(currentDate: Date) -> LiveStepBaseline? {
-        guard let baseline = liveBaseline else { return nil }
-        guard !calculator.didCrossMidnight(previousDate: baseline.dayStart, currentDate: currentDate) else {
-            liveBaseline = nil
-            return nil
-        }
-        return baseline
-    }
+    // MARK: - Live pedometer
 
-    private func seedLiveBaseline(
-        startOfDay: Date,
-        healthKitSteps: Int,
-        healthKitDistance: Double,
-        healthKitFloors: Int
-    ) {
-        // Keep live updates at max(HealthKit, CMPedometer) to avoid double-counting Apple Watch steps.
-        guard activitySettings.activityMode == .steps else {
-            liveBaseline = nil
-            pendingBaseline = nil
+    private func configureLiveUpdates(startOfDay: Date) {
+        liveStreamGeneration &+= 1
+        let generation = liveStreamGeneration
+        motionService.stopLiveUpdates()
+        let mode = activitySettings.activityMode
+        guard mode == .steps else {
+            livePedometer = .stopped(mode)
             return
         }
-        if let snapshot = lastLiveSnapshot,
-           let snapshotDayStart = liveSnapshotDayStart,
-           !calculator.didCrossMidnight(previousDate: snapshotDayStart, currentDate: startOfDay) {
-            liveBaseline = LiveStepBaseline(
-                dayStart: startOfDay,
-                stepsOffset: max(healthKitSteps - snapshot.steps, 0),
-                distanceOffset: max(healthKitDistance - snapshot.distance, 0),
-                floorsOffset: max(healthKitFloors - snapshot.floorsAscended, 0)
-            )
-            pendingBaseline = nil
-        } else {
-            pendingBaseline = LiveBaselineSeed(
-                dayStart: startOfDay,
-                steps: healthKitSteps,
-                distance: healthKitDistance,
-                floors: healthKitFloors
-            )
-            liveBaseline = nil
-        }
-    }
 
-    private func seedPendingBaselineIfNeeded(using snapshot: PedometerSnapshot, currentDate: Date) {
-        guard let pendingBaseline else { return }
-        guard !calculator.didCrossMidnight(previousDate: pendingBaseline.dayStart, currentDate: currentDate) else {
-            self.pendingBaseline = nil
-            return
-        }
-        liveBaseline = LiveStepBaseline(
-            dayStart: pendingBaseline.dayStart,
-            stepsOffset: max(pendingBaseline.steps - snapshot.steps, 0),
-            distanceOffset: max(pendingBaseline.distance - snapshot.distance, 0),
-            floorsOffset: max(pendingBaseline.floors - snapshot.floorsAscended, 0)
-        )
-        self.pendingBaseline = nil
-    }
-
-    private struct RefreshContext {
-        let startOfDay: Date
-        let mode: ActivityTrackingMode
-        let syncEnabled: Bool
-        let generation: Int
-    }
-
-    private func refreshContext(startOfDay: Date) -> RefreshContext {
-        RefreshContext(
-            startOfDay: startOfDay,
-            mode: activitySettings.activityMode,
-            syncEnabled: HealthKitSyncSettings.isEnabled(userDefaults: userDefaults),
-            generation: settingsGeneration
-        )
-    }
-
-    private func abortRefreshIfStale(_ context: RefreshContext) -> Bool {
-        guard !Task.isCancelled else { return true }
-        let currentNow = now()
-        if calculator.didCrossMidnight(previousDate: context.startOfDay, currentDate: currentNow) {
-            let newDayStart = calculator.startOfDay(for: currentNow)
-            let needsLiveReset = calculator.didCrossMidnight(previousDate: lastUpdated, currentDate: currentNow)
-                || (liveStreamDayStart ?? liveSnapshotDayStart).map { calculator.didCrossMidnight(previousDate: $0, currentDate: currentNow) } == true
-            if needsLiveReset {
-                configureLiveUpdates(for: activitySettings.activityMode, startOfDay: newDayStart)
+        livePedometer = .starting(day: startOfDay, seed: nil)
+        do {
+            try motionService.startLiveUpdates(from: startOfDay) { [weak self] snapshot in
+                guard let self else { return }
+                self.updateLiveData(from: snapshot, generation: generation)
             }
-            if calculator.didCrossMidnight(previousDate: lastUpdated, currentDate: currentNow) {
-                resetTodayForRollover(at: currentNow)
+        } catch {
+            livePedometer = .stopped(.steps)
+            Loggers.motion.warning("motion.start_failed", metadata: ["error": String(describing: error)])
+        }
+    }
+
+    private func restartLiveUpdatesIfStaleDay(startOfDay: Date, currentDate: Date) {
+        guard let day = livePedometer.day,
+              calculator.didCrossMidnight(previousDate: day, currentDate: currentDate) else {
+            return
+        }
+        configureLiveUpdates(startOfDay: startOfDay)
+    }
+
+    private func updateLiveData(from snapshot: PedometerSnapshot, generation: Int) {
+        guard generation == liveStreamGeneration else { return }
+        guard activitySettings.activityMode == .steps else { return }
+        let currentDate = now()
+        if let streamDay = livePedometer.day,
+           calculator.didCrossMidnight(previousDate: streamDay, currentDate: currentDate) {
+            resetTodayForRollover(at: currentDate)
+            configureLiveUpdates(startOfDay: calculator.startOfDay(for: currentDate))
+            emitStepTrackingFormalTrace(action: "MidnightRollover", capturedStartOfDay: streamDay, refreshInFlight: isRefreshInFlight)
+            return
+        }
+        let totals = livePedometer.receive(snapshot)
+        todaySteps = totals.steps
+        todayDistance = activitySettings.distanceMode == .manual
+            ? Double(totals.steps) * activitySettings.manualStepLength
+            : totals.distance
+        todayFloors = totals.floors
+        todayCalories = Double(totals.steps) * AppConstants.Metrics.caloriesPerStep
+        lastUpdated = currentDate
+        rollWeeklySummariesIfNeeded(to: currentDate)
+        updateSharedData()
+    }
+
+    // MARK: - Publish
+
+    private func ensureHealthAuthorizationIfNeeded() async -> Bool {
+        // Unit/UI tests use mock HealthKit services; avoid querying real authorization state,
+        // but still exercise the "requestAuthorization" call so tests can verify integration.
+        if LaunchConfiguration.isTesting {
+            do {
+                try await healthKitService.requestAuthorization()
+            } catch {
+                Loggers.health.warning("healthkit.authorization_request_failed_in_tests", metadata: [
+                    "error": error.localizedDescription
+                ])
             }
             return true
         }
-        return context.generation != settingsGeneration
-            || context.mode != activitySettings.activityMode
-            || context.syncEnabled != HealthKitSyncSettings.isEnabled(userDefaults: userDefaults)
+
+        await healthAuthorization.refreshStatus()
+        switch healthAuthorization.status {
+        case .unavailable:
+            return false
+        case .requested:
+            return true
+        case .shouldRequest:
+            do {
+                try await healthKitService.requestAuthorization()
+            } catch {
+                Loggers.health.warning("healthkit.authorization_request_failed", metadata: [
+                    "error": error.localizedDescription
+                ])
+            }
+            await healthAuthorization.refreshStatus()
+            // Even if the user denies, HealthKit will not necessarily throw. Keep attempting queries.
+            return healthAuthorization.status != .unavailable
+        }
     }
+
+    private func updateSharedData() {
+        let shared = SharedStepData(
+            todaySteps: todaySteps,
+            goalSteps: currentGoal,
+            goalProgress: Double(todaySteps) / Double(max(currentGoal, 1)),
+            currentStreak: currentStreak,
+            lastUpdated: lastUpdated,
+            weeklySteps: weeklySummaries.map(\.steps),
+            activityMode: activitySettings.activityMode
+        )
+        dataStore.update(shared)
+        // Every snapshot is offered: only the watch service knows whether one was delivered, so it throttles.
+        sendToWatch(shared)
+
+        // Widgets should reflect new data, but StepTrackingService can update very frequently.
+        // Throttle reloads to avoid spamming WidgetKit (and to reduce battery impact).
+        reloadWidgetsIfNeeded(steps: todaySteps)
+    }
+
+    private func reloadWidgetsIfNeeded(steps: Int) {
+        #if canImport(WidgetKit)
+        let now = now()
+        let mode = activitySettings.activityMode
+        guard Self.shouldReloadWidgets(
+            lastReloadAt: lastWidgetReload?.at,
+            lastReloadSteps: lastWidgetReload?.steps,
+            newSteps: steps,
+            lastReloadMode: lastWidgetReload?.mode,
+            newMode: mode,
+            now: now
+        ) else {
+            return
+        }
+
+        // WidgetKit may service the reload immediately, so make the latest payload durable first.
+        dataStore.flush()
+        lastWidgetReload = (now, steps, mode)
+
+        WidgetCenter.shared.reloadAllTimelines()
+        Signposts.sync.event("WidgetTimelinesReloaded")
+        #endif
+    }
+
+    private func evaluateBadges(steps: Int?, streak: Int?, distance: Double? = nil) {
+        // Distance is the day's meters, matched against the meter thresholds. HealthKit sums come from any
+        // writer app, and `Int(_: Double)` traps on non-finite and huge values, hence the clamp.
+        let reached: [(category: BadgeCategory, key: String, value: Int?)] = [
+            (.steps, "steps", steps),
+            (.streak, "streak", streak),
+            (.distance, "distance", distance.map { HealthCount.clamped($0) }),
+        ]
+        for (category, key, value) in reached {
+            guard let value else { continue }
+            for badge in BadgeDefinitions.all where badge.type.category == category && value >= badge.requiredValue {
+                badgeService.unlock(badge.type, metadata: [key: "\(value)", "required": "\(badge.requiredValue)"])
+            }
+        }
+    }
+
+    // MARK: - Formal trace
 
     func emitStepTrackingFormalTrace(
         action: String?,
@@ -1115,7 +814,7 @@ final class StepTrackingService: StepTrackingServiceProtocol {
                 "capturedMode": .string(effectiveCapturedMode == .steps ? "steps" : "wheelchair"),
                 "concurrentFetches": .int(refreshInFlight ? 1 : 0),
                 "mode": .string(activitySettings.activityMode == .steps ? "steps" : "wheelchair"),
-                "hasLiveBaseline": .bool(liveBaseline != nil || pendingBaseline != nil)
+                "hasLiveBaseline": .bool(livePedometer.hasBaseline)
             ]
         ))
     }

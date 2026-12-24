@@ -54,31 +54,14 @@ struct DashboardView: View {
     @Environment(FoundationModelsService.self) private var aiService
     @Environment(HealthKitAuthorization.self) private var healthAuthorization
 
-    @State private var animateProgress = false
-    @State private var dailyInsight: DailyInsight?
-    @State private var insightError: AIServiceError?
-    @State private var insightRequestID = UUID()
+    @State private var hasLoadedToday = false
     @State private var showHealthHelp = false
-    @ScaledMetric(relativeTo: .largeTitle) private var progressValueFontSize = DesignTokens.FontSize.md
-
     // Hidden easter egg: tapping the ring's center triggers a local confetti burst
     // (automatically suppressed under Reduce Motion).
     @State private var secretTapCount = 0
     @State private var celebrateSecret = false
     @State private var secretTapTask: Task<Void, Never>?
     private static let secretTapThreshold = 7
-
-    private let progressRingSize: CGFloat = DesignTokens.Sizing.progressRing
-    private let progressRingLineWidth: CGFloat = DesignTokens.Sizing.progressRingLineWidth
-
-    private struct LoadTrigger: Hashable {
-        let activityModeRaw: String
-    }
-
-    private struct InsightTrigger: Hashable {
-        let activityModeRaw: String
-        let aiAvailable: Bool
-    }
 
     private var activityMode: ActivityTrackingMode {
         ActivityTrackingMode(rawValue: activityModeRaw) ?? .steps
@@ -94,7 +77,7 @@ struct DashboardView: View {
     }
 
     /// Quarter-goal bucket (0...4) used to fire a light haptic at 25/50/75%.
-    static func milestoneBucket(progress: Double) -> Int {
+    private static func milestoneBucket(progress: Double) -> Int {
         guard progress > 0 else { return 0 }
         return min(Int(progress * 4), 4)
     }
@@ -123,7 +106,7 @@ struct DashboardView: View {
                 heroSection
                 statsGridSection
                 healthPermissionBanner
-                aiInsightSection
+                adviceSection
             }
             .padding(.horizontal, DesignTokens.Spacing.mdPlus)
             .padding(.top, DesignTokens.Spacing.sm)
@@ -137,10 +120,6 @@ struct DashboardView: View {
         }
         .tabBarAwareScrollContentBottomInset()
         .accessibilityIdentifier(A11yID.Dashboard.view)
-        .uiTestMarker(
-            A11yID.AIAvailability.banner,
-            when: !aiService.availability.isAvailable
-        )
         .background {
             AmbientZenithBackground()
         }
@@ -151,11 +130,6 @@ struct DashboardView: View {
                 profileButton
             }
         }
-        .onAppear {
-            withAnimation(reduceMotion ? nil : DesignTokens.Animation.smooth.delay(0.1)) {
-                animateProgress = true
-            }
-        }
         .sensoryFeedback(.success, trigger: goalReached) { _, newValue in newValue }
         .sensoryFeedback(trigger: Self.milestoneBucket(progress: progress)) { oldValue, newValue in
             (newValue > oldValue && newValue < 4) ? .impact(weight: .light) : nil
@@ -163,14 +137,12 @@ struct DashboardView: View {
         .sheet(isPresented: $showHealthHelp) {
             HealthAccessHelpSheet()
         }
-        .task(id: LoadTrigger(activityModeRaw: activityModeRaw)) {
-            await trackingService.refreshForDashboardAppearance()
+        .refreshable {
+            await trackingService.refreshTodayData()
         }
-        .task(id: InsightTrigger(
-            activityModeRaw: activityModeRaw,
-            aiAvailable: aiService.availability.isAvailable
-        )) {
-            await loadDailyInsight()
+        .task(id: activityModeRaw) {
+            await trackingService.refreshForDashboardAppearance()
+            if !Task.isCancelled { hasLoadedToday = true }
         }
     }
 
@@ -194,125 +166,17 @@ struct DashboardView: View {
 
     private var heroSection: some View {
         VStack(spacing: DesignTokens.Spacing.mdPlus) {
-            progressRingSection
+            DailyProgressRing(
+                steps: trackingService.todaySteps,
+                goal: trackingService.currentGoal,
+                progress: progress,
+                unitName: activityMode.unitName,
+                onCenterTap: registerSecretTap
+            )
             streakPill
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, DesignTokens.Spacing.sm)
-    }
-
-    private var progressRingSection: some View {
-        ZStack {
-            progressRingBackground
-            progressRingForeground
-            progressRingTip
-            progressRingContent
-                .contentShape(Circle())
-                .onTapGesture {
-                    registerSecretTap()
-                }
-        }
-        .frame(width: progressRingSize, height: progressRingSize)
-        .goalCelebration(trigger: goalReached)
-        .accessibilityElement(children: .combine)
-        .accessibleProgress(
-            label: Localization.format(
-                "Daily %@ progress",
-                comment: "Accessibility label for daily progress, with unit name",
-                activityMode.unitName
-            ),
-            value: progress,
-            valueDescription: Localization.format(
-                "%@ of %@ %@",
-                comment: "Accessibility value for daily progress with current and goal counts",
-                trackingService.todaySteps.formattedSteps,
-                trackingService.currentGoal.formattedSteps,
-                activityMode.unitName
-            )
-        )
-        .uiTestMarker(A11yID.Dashboard.steps(trackingService.todaySteps))
-        .uiTestMarker(A11yID.Dashboard.goal(trackingService.currentGoal))
-    }
-
-    private var progressRingBackground: some View {
-        Circle()
-            .stroke(lineWidth: progressRingLineWidth)
-            .foregroundStyle(DesignTokens.Colors.borderMuted.opacity(0.45))
-    }
-
-    private var progressRingForeground: some View {
-        Circle()
-            .trim(from: 0, to: animateProgress ? progress : 0)
-            .stroke(
-                AngularGradient(
-                    colors: [
-                        DesignTokens.Colors.mint,
-                        DesignTokens.Colors.cyan,
-                        DesignTokens.Colors.accent,
-                        DesignTokens.Colors.mint
-                    ],
-                    center: .center,
-                    startAngle: .degrees(-90),
-                    endAngle: .degrees(270)
-                ),
-                style: StrokeStyle(lineWidth: progressRingLineWidth, lineCap: .round)
-            )
-            .rotationEffect(.degrees(-90))
-            .shadow(
-                color: DesignTokens.Colors.accent.opacity(animateProgress && progress > 0 ? 0.25 : 0),
-                radius: DesignTokens.Spacing.smPlus
-            )
-    }
-
-    private var progressRingTip: some View {
-        let radius = (progressRingSize - progressRingLineWidth) / 2
-        let angle = Angle.degrees((animateProgress ? progress : 0) * 360 - 90)
-        return Circle()
-            .fill(DesignTokens.Colors.inverseText)
-            .frame(width: progressRingLineWidth * 0.65, height: progressRingLineWidth * 0.65)
-            .overlay {
-                Circle()
-                    .fill(DesignTokens.Colors.accent)
-                    .frame(width: progressRingLineWidth * 0.32, height: progressRingLineWidth * 0.32)
-            }
-            .shadow(color: DesignTokens.Colors.accent.opacity(0.45), radius: DesignTokens.Spacing.xsPlus)
-            .offset(x: radius * cos(angle.radians), y: radius * sin(angle.radians))
-            .opacity(progress > 0 ? 1 : 0)
-            .animation(reduceMotion ? nil : DesignTokens.Animation.smooth, value: animateProgress)
-    }
-
-    private var progressRingContent: some View {
-        VStack(spacing: DesignTokens.Spacing.xxs) {
-            Text(trackingService.todaySteps.formattedSteps)
-                .font(.system(size: progressValueFontSize, weight: .bold, design: .rounded))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.65)
-                .accessibilityIdentifier(A11yID.Dashboard.progressValue)
-                .contentTransition(.numericText())
-
-            Text(
-                Localization.format(
-                    "of %@ %@",
-                    comment: "Label for progress ring showing goal and unit",
-                    trackingService.currentGoal.formattedSteps,
-                    activityMode.unitName
-                )
-            )
-            .font(DesignTokens.Typography.subheadline)
-            .foregroundStyle(DesignTokens.Colors.textSecondary)
-            .lineLimit(2)
-            .minimumScaleFactor(0.75)
-            .multilineTextAlignment(.center)
-            .padding(.horizontal, DesignTokens.Spacing.md)
-            .padding(.vertical, 2)
-            .accessibilityIdentifier(A11yID.Dashboard.progressGoal)
-
-            Text("\(ProgressClamp.percent(progress))%")
-                .font(DesignTokens.Typography.footnote.weight(.semibold).monospacedDigit())
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                .accessibilityHidden(true)
-        }
     }
 
     /// Anchors the streak directly under the hero ring so the metrics grid stays a clean 2x2 with zero orphan card.
@@ -320,34 +184,46 @@ struct DashboardView: View {
         let title = L10n.localized("Streak", comment: "Dashboard stat card title for current streak")
         let value = Localization.streakDays(trackingService.currentStreak)
 
-        return HStack(spacing: DesignTokens.Spacing.sm) {
-            Image(systemName: "flame.fill")
-                .font(DesignTokens.Typography.subheadline.weight(.semibold))
-                .foregroundStyle(DesignTokens.Colors.orange)
-                .accessibilityHidden(true)
+        // One line in a capsule; at accessibility sizes the value drops under the title so neither
+        // word breaks mid-syllable.
+        let stacked = dynamicTypeSize.isAccessibilitySize
+        let layout = stacked
+            ? AnyLayout(VStackLayout(spacing: DesignTokens.Spacing.xxs))
+            : AnyLayout(HStackLayout(spacing: DesignTokens.Spacing.sm))
+        let shape = stacked
+            ? AnyShape(RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.lg, style: .continuous))
+            : AnyShape(Capsule())
 
-            Text(title)
-                .font(DesignTokens.Typography.subheadline)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                .accessibilityIdentifier(A11yID.Dashboard.statCardTitle(A11yID.Dashboard.streakStatCard))
+        return layout {
+            HStack(spacing: DesignTokens.Spacing.sm) {
+                Image(systemName: "flame.fill")
+                    .font(DesignTokens.Typography.subheadline.weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.orange)
+                    .accessibilityHidden(true)
 
-            Circle()
-                .fill(DesignTokens.Colors.textSecondary)
-                .frame(width: 3, height: 3)
-                .accessibilityHidden(true)
+                Text(title)
+                    .font(DesignTokens.Typography.subheadline)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    .accessibilityIdentifier(A11yID.Dashboard.statCardTitle(A11yID.Dashboard.streakStatCard))
+            }
+
+            if !stacked {
+                Circle()
+                    .fill(DesignTokens.Colors.textSecondary)
+                    .frame(width: 3, height: 3)
+                    .accessibilityHidden(true)
+            }
 
             Text(value)
                 .font(DesignTokens.Typography.subheadline.weight(.semibold).monospacedDigit())
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
-                .contentTransition(.numericText())
                 .accessibilityIdentifier(A11yID.Dashboard.statCardValue(A11yID.Dashboard.streakStatCard))
         }
         .padding(.horizontal, DesignTokens.Spacing.md)
         .padding(.vertical, DesignTokens.Spacing.sm)
-        .background(DesignTokens.Colors.surfaceElevated, in: Capsule())
+        .background(DesignTokens.Colors.surfaceElevated, in: shape)
         .overlay {
-            Capsule()
-                .strokeBorder(DesignTokens.Colors.borderMuted.opacity(0.45), lineWidth: 0.75)
+            shape.stroke(DesignTokens.Colors.borderMuted.opacity(0.45), lineWidth: 0.75)
         }
         .accessibleStatistic(title: title, value: value)
         .accessibilityIdentifier(A11yID.Dashboard.streakStatCard)
@@ -437,12 +313,7 @@ struct DashboardView: View {
         if healthKitSyncEnabled && (healthAuthorization.status == .shouldRequest || trackingService.isUsingMotionFallback) {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.smPlus) {
                 HStack(spacing: DesignTokens.Spacing.sm) {
-                    Image(systemName: "heart.slash")
-                        .font(DesignTokens.Typography.callout.weight(.semibold))
-                        .foregroundStyle(DesignTokens.Colors.accent)
-                        .frame(width: DesignTokens.IconSize.md, height: DesignTokens.IconSize.md)
-                        .background(DesignTokens.Colors.accentSoft, in: Circle())
-                        .accessibilityHidden(true)
+                    IconBadge(systemName: "heart.slash")
 
                     VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
                         Text(L10n.localized("Health Access Needed", comment: "Dashboard banner title when HealthKit is not authorized"))
@@ -498,40 +369,169 @@ struct DashboardView: View {
         return L10n.localized("Enable Health access to improve history and insights.", comment: "Dashboard banner description when HealthKit not authorized")
     }
 
-    // MARK: - AI Insight
+    // MARK: - Advice
 
     @ViewBuilder
-    private var aiInsightSection: some View {
-        if aiService.availability.isAvailable {
-            AIInsightCard(
-                insight: dailyInsight,
-                isLoading: insightService.isGeneratingDailyInsight,
-                error: insightError,
-                onRefresh: { Task { await loadDailyInsight(forceRefresh: true) } },
-                onRetry: { Task { await loadDailyInsight() } }
+    private var adviceSection: some View {
+        // `.distantPast` means that neither Health nor Motion could be read, so there is nothing to talk about.
+        if !hasLoadedToday || trackingService.lastUpdated != .distantPast {
+            let stage = DailyStage(count: trackingService.todaySteps, goal: trackingService.currentGoal)
+            let mode = activityMode
+            let canWrite = aiService.canWrite(for: mode)
+            AdviceCard(
+                title: L10n.localized("Your Day", comment: "Dashboard card with a sentence about today and a suggestion"),
+                fact: stage.headline,
+                ownAdvice: stage.suggestion,
+                isLoading: !hasLoadedToday,
+                ask: canWrite ? { await insightService.suggestion(for: stage, mode: mode, insteadOf: $0) } : nil
             )
-        } else if case .unavailable(let reason) = aiService.availability {
-            AIAvailabilityBanner(reason: reason)
+            .id([stage, mode, canWrite, hasLoadedToday] as [AnyHashable])
         }
     }
+}
 
-    private func loadDailyInsight(forceRefresh: Bool = false) async {
-        let requestID = UUID()
-        insightRequestID = requestID
-        let requestedMode = activityMode
-        guard aiService.availability.isAvailable else { return }
+// MARK: - Daily Progress Ring
 
-        insightError = nil
-        do {
-            let insight = try await insightService.generateDailyInsight(forceRefresh: forceRefresh)
-            guard !Task.isCancelled, insightRequestID == requestID,
-                  activityMode == requestedMode, aiService.availability.isAvailable else { return }
-            dailyInsight = insight
-            insightError = nil
-        } catch {
-            guard !Task.isCancelled, insightRequestID == requestID,
-                  activityMode == requestedMode, aiService.availability.isAvailable else { return }
-            insightError = error
+/// Hero ring: today's count against the goal. Takes plain values so previews and the debug stress
+/// gallery can feed it worst-case data.
+struct DailyProgressRing: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .largeTitle) private var progressValueFontSize = DesignTokens.FontSize.md
+
+    let steps: Int
+    let goal: Int
+    let progress: Double
+    let unitName: String
+    var onCenterTap: () -> Void = {}
+
+    private let progressRingSize: CGFloat = DesignTokens.Sizing.progressRing
+    private let progressRingLineWidth: CGFloat = DesignTokens.Sizing.progressRingLineWidth
+
+    var body: some View {
+        // The ring has a fixed size, so at accessibility sizes only the count stays inside it and
+        // the goal line moves below, where it can wrap instead of running over the stroke.
+        let labelsBelow = dynamicTypeSize.isAccessibilitySize
+        return VStack(spacing: DesignTokens.Spacing.sm) {
+            ZStack {
+                progressRingBackground
+                progressRingForeground
+                progressRingTip
+                VStack(spacing: DesignTokens.Spacing.xxs) {
+                    countLabel
+                    if !labelsBelow { goalLabels }
+                }
+                // Widest chord that still clears the stroke.
+                .frame(width: progressRingSize - 2 * (progressRingLineWidth + DesignTokens.Spacing.md))
+                .contentShape(Circle())
+                .onTapGesture {
+                    onCenterTap()
+                }
+            }
+            .frame(width: progressRingSize, height: progressRingSize)
+            .animation(reduceMotion ? nil : DesignTokens.Animation.smooth, value: steps)
+            .goalCelebration(trigger: progress >= 1)
+
+            if labelsBelow { goalLabels }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibleProgress(
+            label: Localization.format(
+                "Daily %@ progress",
+                comment: "Accessibility label for daily progress, with unit name",
+                unitName
+            ),
+            value: progress,
+            valueDescription: Localization.format(
+                "%@ of %@ %@",
+                comment: "Accessibility value for daily progress with current and goal counts",
+                steps.formattedSteps,
+                goal.formattedSteps,
+                unitName
+            )
+        )
+        .uiTestMarker(A11yID.Dashboard.steps(steps))
+        .uiTestMarker(A11yID.Dashboard.goal(goal))
+    }
+
+    private var progressRingBackground: some View {
+        Circle()
+            .stroke(lineWidth: progressRingLineWidth)
+            .foregroundStyle(DesignTokens.Colors.borderMuted.opacity(0.45))
+    }
+
+    private var progressRingForeground: some View {
+        Circle()
+            .trim(from: 0, to: progress)
+            .stroke(
+                AngularGradient(
+                    colors: [
+                        DesignTokens.Colors.mint,
+                        DesignTokens.Colors.cyan,
+                        DesignTokens.Colors.accent,
+                        DesignTokens.Colors.mint
+                    ],
+                    center: .center,
+                    startAngle: .degrees(-90),
+                    endAngle: .degrees(270)
+                ),
+                style: StrokeStyle(lineWidth: progressRingLineWidth, lineCap: .round)
+            )
+            .rotationEffect(.degrees(-90))
+            .shadow(
+                color: DesignTokens.Colors.accent.opacity(progress > 0 ? 0.25 : 0),
+                radius: DesignTokens.Spacing.smPlus
+            )
+    }
+
+    private var progressRingTip: some View {
+        Circle()
+            .fill(DesignTokens.Colors.inverseText)
+            .frame(width: progressRingLineWidth * 0.65, height: progressRingLineWidth * 0.65)
+            .overlay {
+                Circle()
+                    .fill(DesignTokens.Colors.accent)
+                    .frame(width: progressRingLineWidth * 0.32, height: progressRingLineWidth * 0.32)
+            }
+            .shadow(color: DesignTokens.Colors.accent.opacity(0.45), radius: DesignTokens.Spacing.xsPlus)
+            .offset(y: -progressRingSize / 2)
+            // Turned rather than moved, so it stays on the ring while the ring fills.
+            .rotationEffect(.degrees(progress * 360))
+            .opacity(progress > 0 ? 1 : 0)
+    }
+
+    private var countLabel: some View {
+        Text(steps.formattedSteps)
+            .font(.system(size: progressValueFontSize, weight: .bold, design: .rounded))
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.3)
+            .accessibilityIdentifier(A11yID.Dashboard.progressValue)
+            .contentTransition(.numericText())
+    }
+
+    private var goalLabels: some View {
+        VStack(spacing: DesignTokens.Spacing.xxs) {
+            Text(
+                Localization.format(
+                    "of %@ %@",
+                    comment: "Label for progress ring showing goal and unit",
+                    goal.formattedSteps,
+                    unitName
+                )
+            )
+            .font(DesignTokens.Typography.subheadline)
+            .foregroundStyle(DesignTokens.Colors.textSecondary)
+            .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
+            .minimumScaleFactor(0.75)
+            .multilineTextAlignment(.center)
+            .padding(.vertical, 2)
+            .accessibilityIdentifier(A11yID.Dashboard.progressGoal)
+
+            Text("\(ProgressClamp.percent(progress))%")
+                .font(DesignTokens.Typography.footnote.weight(.semibold).monospacedDigit())
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+                .accessibilityHidden(true)
         }
     }
 }
@@ -567,12 +567,7 @@ struct StatCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.smPlus) {
-            Image(systemName: icon)
-                .font(DesignTokens.Typography.callout.weight(.semibold))
-                .foregroundStyle(color)
-                .frame(width: DesignTokens.IconSize.md, height: DesignTokens.IconSize.md)
-                .background(color.opacity(0.14), in: Circle())
-                .accessibilityHidden(true)
+            IconBadge(systemName: icon, tint: color)
 
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
                 Text(value)
@@ -623,11 +618,6 @@ struct StatCard: View {
     ))
     .environment(healthAuthorization)
     .environment(fmService)
-    .environment(InsightService(
-        foundationModelsService: fmService,
-        healthKitService: healthKitService,
-        goalService: goalService,
-        dataStore: SharedDataStore()
-    ))
+    .environment(InsightService(ai: fmService))
     .environment(demoModeStore)
 }

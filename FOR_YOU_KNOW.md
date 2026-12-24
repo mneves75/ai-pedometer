@@ -53,13 +53,12 @@ in memory, instead of up to 400 serial per-day queries. Inside the actor, bind
 `calendar` to a local `let` before `enumerateStatistics`, or Swift 6 reports a
 sending-risk data race.
 
-`InsightService` serializes Foundation Models access through a generation-tagged
-flight. Incompatible callers wait and re-evaluate after invalidation or week
-rollover. Obsolete generations cannot repopulate the cache.
+The app computes every number, trend and target. The on-device model may only replace one sentence of advice, the
+words of a plan or a reminder, so when it is missing, slow or wrong the app's own sentence stays. `InsightService`
+keys `SingleFlightCache` by the prompt, and the prompt names no activity mode: ask `canWrite(for:)` before the
+cache, or someone who switched to wheelchair pushes sees the walking idea from before.
 
-Badge celebrations use UUID ownership. Dismissal, failure, cancellation and
-replacement invalidate that owner before a late response can publish or clear
-state. Inspect ownership cleanup before changing the view.
+Badge celebrations are plain rules and need no model.
 
 > **Superseded in `1.1.2`**: `HealthKitSyncService.fetchEarnedBadgeCount()` was removed along with the dead AI context snapshot builder. `BadgeService.deduplicateBadges` remains the single deduplication contract if a future caller counts earned badges.
 
@@ -81,10 +80,11 @@ matching the dashboard. It is overlap-based, not an end-of-day instant, because 
 `setGoal` shared one `now` can hold a gap at the boundary. `goal(for:)` keeps exact-instant semantics.
 The current goal is only a fallback when no historical goal exists.
 
-Settings runs smart-reminder recovery from three `.task(id:)` modifiers, and every scheduling path uses
-one request identifier. `SettingsSideEffects.resumeSuspendedSmartReminder` therefore lets a stale
-completion defer to a newer owner that also schedules, instead of cancelling that owner's request; the
-current owner cancels if its own attempt fails.
+`ReminderService.reconcile()` is the only code that talks to iOS about reminders. It compares the saved
+preferences with the notifications iOS is holding and fixes the difference, one run at a time, so launch,
+Settings and the background refresh can all call it without knowing about each other. The code before it
+answered each change with its own schedule or cancel call, and one of those calls waited for the notification
+daemon on the main thread: Settings froze for minutes.
 
 ## Health and AI boundaries
 
@@ -118,8 +118,7 @@ Paid Apps Agreement, banking and tax next.
 A notification permission read never writes a reminder preference. `.notDetermined` (a fresh install or a
 restore to a new device) and `.denied` both leave the saved choice as is; Settings explains why nothing is
 delivered and offers Allow Notifications or Open Settings. Pending requests survive a denial and deliver
-again once the user allows notifications. The suspended-smart-reminder resume has one owner,
-`SmartNotificationService.resumeSuspendedReminderIfNeeded`, which only reads the permission.
+again once the user allows notifications.
 
 Only the iOS app owns HealthKit. Widgets read `SharedStepData` from app-group
 UserDefaults; the watch receives snapshots through WatchConnectivity and has
@@ -152,9 +151,12 @@ not a bound on what the handle yields. `GPXRouteParser` validates XML and builds
 summary; `ImportedRouteStorage` retains only the last summary. Keep file ingest out of
 `WorkoutsView`.
 
-`TrainingPlanRecord.currentWorkoutRecommendation` and
-`currentWorkoutRecommendationSummary` own current-week selection, intent,
-difficulty and estimated duration. Views consume those projections.
+`WorkoutSuggestion` owns the workout offered today: intent, reason, target and minutes, from the
+active plan's `currentWeekTarget` or from recent days. Views only show it.
+
+With `@Observable`, `didSet` runs for assignments in `init` when the property has a default value. A
+`didSet` that persists state therefore also runs when `init` restores that state. It restarted the Tip
+Jar's 24-hour wait on every launch until 1.2.0.
 
 HealthKit statistics include samples from every app the user lets write that type, so a sum is
 lower-trust input: it can be non-finite or beyond `Int`, where `Int(_: Double)` traps (reproduced

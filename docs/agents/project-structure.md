@@ -4,7 +4,8 @@
 - `AIPedometer/`: main iOS app target source.
 - `AIPedometerWatch/`: watchOS companion app.
 - `AIPedometerWidgets/`: iOS widgets and Live Activities.
-- `Shared/`: shared models, services, utilities, and resources used across targets.
+- `Shared/`: models, services, utilities, and resources that the widgets or the watch app also use. It compiles
+  once per target, so code that only the app needs belongs in `AIPedometer/`.
 - `Shared/Resources/`: cross-target assets and the `Localizable.xcstrings` catalog.
 - `AIPedometerTests/` and `AIPedometerUITests/`: unit and UI tests.
 
@@ -21,6 +22,6 @@
   receives data through WatchConnectivity and intentionally has no HealthKit or app-group entitlement.
 
 ## Ownership Notes
-- GPX file access, security-scoped reads, file-size preflight, parsing handoff, and persisted route storage are owned by `Shared/Utilities/GPXRouteImporter.swift`.
-- GPX XML validation and coordinate parsing are owned by `Shared/Utilities/GPXRouteParser.swift`.
-- Active training-plan workout recommendation projection is owned by `TrainingPlanRecord`; Workouts should consume the model projection instead of duplicating current-week mapping rules.
+- GPX file access, security-scoped reads, file-size preflight, parsing handoff, and persisted route storage are owned by `AIPedometer/Core/Routes/GPXRouteImporter.swift`.
+- GPX XML validation and coordinate parsing are owned by `AIPedometer/Core/Routes/GPXRouteParser.swift`.
+- `WorkoutSuggestion` owns what Workouts offers today, from the active plan's current week or from recent days. `TrainingPlanRecord.currentWeekTarget` owns which week that is.

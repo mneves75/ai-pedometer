@@ -21,8 +21,7 @@ enum AppLaunchWiring {
         startWatchSync: @escaping () -> Void,
         performAutomaticSync: @escaping () async throws -> Bool,
         refreshAIAvailability: @escaping () -> Void,
-        refreshCoachSession: @escaping () -> Void,
-        clearInsightCacheIfNeeded: @escaping () -> Void
+        refreshCoachSession: @escaping () -> Void
     ) -> Coordinators {
         let startup = AppStartupCoordinator(
             isTesting: isTesting,
@@ -47,7 +46,6 @@ enum AppLaunchWiring {
             refreshMotionAuthorization: refreshMotionAuthorization,
             refreshAIAvailability: refreshAIAvailability,
             refreshCoachSession: refreshCoachSession,
-            clearInsightCacheIfNeeded: clearInsightCacheIfNeeded,
             refreshTodayData: { await trackingService.refreshTodayData() },
             refreshStreak: { await trackingService.refreshStreak() },
             performForegroundRefresh: {

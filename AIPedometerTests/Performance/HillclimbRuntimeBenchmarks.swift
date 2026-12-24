@@ -62,8 +62,7 @@ struct HillclimbRuntimeBenchmarks {
             startWatchSync: {},
             performAutomaticSync: { false },
             refreshAIAvailability: {},
-            refreshCoachSession: {},
-            clearInsightCacheIfNeeded: {}
+            refreshCoachSession: {}
         )
 
         let dashboardTask = Task { @MainActor in await service.refreshForDashboardAppearance() }

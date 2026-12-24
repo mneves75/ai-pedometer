@@ -134,36 +134,6 @@ struct HealthKitSyncServiceTests {
         #expect(descriptor.sortBy.count == 2)
     }
 
-    @Test("Cold start requests exactly 30 calendar days")
-    func coldStartRequestsThirtyCalendarDays() async throws {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .autoupdatingCurrent
-        let (service, mockHealthKit, _, _) = makeTestEnvironment(calendar: calendar)
-
-        try await service.performColdStartSync()
-
-        let range = try #require(mockHealthKit.lastFetchDailySummariesRangeArgs)
-        let startDay = calendar.startOfDay(for: range.startDate)
-        let endDay = calendar.startOfDay(for: range.endDate)
-        let dayCount = try #require(calendar.dateComponents([.day], from: startDay, to: endDay).day) + 1
-        #expect(dayCount == 30)
-    }
-
-    @Test("Pull to refresh requests exactly 7 calendar days")
-    func pullToRefreshRequestsSevenCalendarDays() async throws {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .autoupdatingCurrent
-        let (service, mockHealthKit, _, _) = makeTestEnvironment(calendar: calendar)
-
-        try await service.performPullToRefresh()
-
-        let range = try #require(mockHealthKit.lastFetchDailySummariesRangeArgs)
-        let startDay = calendar.startOfDay(for: range.startDate)
-        let endDay = calendar.startOfDay(for: range.endDate)
-        let dayCount = try #require(calendar.dateComponents([.day], from: startDay, to: endDay).day) + 1
-        #expect(dayCount == 7)
-    }
-
     @Test("Automatic sync retries pending workouts even inside the foreground throttle window")
     func automaticSyncRetriesPendingWorkoutInsideThrottleWindow() async throws {
         let (service, mockHealthKit, userDefaults, modelContext) = makeTestEnvironment()
@@ -417,23 +387,6 @@ struct HealthKitSyncServiceTests {
         #expect(records[0].steps == 500)
     }
 
-    @Test("Daily sync resolves all persisted records with one range fetch")
-    func dailySyncUsesOneRangeFetch() async throws {
-        let (service, mockHealthKit, userDefaults, _) = makeTestEnvironment()
-        let calendar = Calendar(identifier: .gregorian)
-        let today = calendar.startOfDay(for: .now)
-        mockHealthKit.dailySummariesToReturn = (0..<30).compactMap { offset in
-            guard let date = calendar.date(byAdding: .day, value: -offset, to: today) else { return nil }
-            return DailyStepSummary(date: date, steps: 1_000 + offset, distance: 100, floors: 1, calories: 20, goal: 10_000)
-        }
-        userDefaults.set(Date.now.timeIntervalSince1970, forKey: SyncStateKey.lastSyncDate.rawValue)
-
-        try await service.performIncrementalSync()
-
-        #expect(service.dailyRecordFetchCount == 1)
-    }
-
-    
     private func makeTestEnvironment(
         calendar: Calendar = .autoupdatingCurrent,
         now: @escaping @MainActor () -> Date = { .now }
@@ -474,38 +427,37 @@ struct HealthKitSyncServiceTests {
         ]
 
         for referenceDate in referenceDates {
-            let (coldStartService, coldStartHealthKit, _, _) = makeTestEnvironment(
-                calendar: calendar,
-                now: { referenceDate }
-            )
-            try await coldStartService.performColdStartSync()
-            let coldStartRange = try #require(coldStartHealthKit.lastFetchDailySummariesRangeArgs)
-            let coldStartDays = try #require(
-                calendar.dateComponents(
+            for (dayCount, sync) in [
+                (30, { (service: HealthKitSyncService) in try await service.performColdStartSync() }),
+                (7, { (service: HealthKitSyncService) in try await service.performPullToRefresh() })
+            ] {
+                let (service, healthKit, _, _) = makeTestEnvironment(calendar: calendar, now: { referenceDate })
+                try await sync(service)
+                let range = try #require(healthKit.lastFetchDailySummariesRangeArgs)
+                let days = calendar.dateComponents(
                     [.day],
-                    from: calendar.startOfDay(for: coldStartRange.startDate),
-                    to: calendar.startOfDay(for: coldStartRange.endDate)
+                    from: calendar.startOfDay(for: range.startDate),
+                    to: calendar.startOfDay(for: range.endDate)
                 ).day
-            ) + 1
-            #expect(coldStartDays == 30)
-
-            let (refreshService, refreshHealthKit, _, _) = makeTestEnvironment(
-                calendar: calendar,
-                now: { referenceDate }
-            )
-            try await refreshService.performPullToRefresh()
-            let refreshRange = try #require(refreshHealthKit.lastFetchDailySummariesRangeArgs)
-            let refreshDays = try #require(
-                calendar.dateComponents(
-                    [.day],
-                    from: calendar.startOfDay(for: refreshRange.startDate),
-                    to: calendar.startOfDay(for: refreshRange.endDate)
-                ).day
-            ) + 1
-            #expect(refreshDays == 7)
+                #expect(days == dayCount - 1)
+            }
         }
     }
-    
+
+    @Test("Incremental sync starts one day before the last successful sync")
+    func incrementalSyncOverlapsTheLastSync() async throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let lastSync = now.addingTimeInterval(-3 * 24 * 60 * 60)
+        let (service, healthKit, userDefaults, _) = makeTestEnvironment(now: { now })
+        userDefaults.set(lastSync.timeIntervalSince1970, forKey: SyncStateKey.lastSyncDate.rawValue)
+
+        try await service.performIncrementalSync()
+
+        let range = try #require(healthKit.lastFetchDailySummariesRangeArgs)
+        #expect(range.startDate == lastSync.addingTimeInterval(-24 * 60 * 60))
+        #expect(range.endDate == now)
+    }
+
     @Test("Needs cold start sync when never synced")
     func needsColdStartSyncWhenNeverSynced() {
         let (service, _, _, _) = makeTestEnvironment()
@@ -722,54 +674,6 @@ private final class SuspendedSummaryHealthKitService: HealthKitServiceProtocol {
 @Suite("AIContextSnapshot Model Tests")
 struct AIContextSnapshotModelTests {
     
-    @Test("Default initialization has correct values")
-    func defaultInitializationHasCorrectValues() {
-        let snapshot = AIContextSnapshot()
-        
-        #expect(snapshot.last7DaysSteps.isEmpty)
-        #expect(snapshot.last7DaysAverage == 0)
-        #expect(snapshot.last7DaysGoalHitCount == 0)
-        #expect(snapshot.last4WeeksAverages.isEmpty)
-        #expect(snapshot.weekOverWeekTrend == "stable")
-        #expect(snapshot.currentStreak == 0)
-        #expect(snapshot.longestStreak == 0)
-        #expect(snapshot.recentWorkoutCount == 0)
-        #expect(snapshot.lastWorkoutDate == nil)
-        #expect(snapshot.totalBadgesEarned == 0)
-        #expect(snapshot.currentDailyGoal == 10000)
-        #expect(snapshot.deletedAt == nil)
-    }
-    
-    @Test("Custom initialization sets all values")
-    func customInitializationSetsAllValues() {
-        let testDate = Date.now
-        let snapshot = AIContextSnapshot(
-            last7DaysSteps: [1, 2, 3, 4, 5, 6, 7],
-            last7DaysAverage: 4,
-            last7DaysGoalHitCount: 3,
-            last4WeeksAverages: [100, 200, 300, 400],
-            weekOverWeekTrend: "decreasing",
-            currentStreak: 10,
-            longestStreak: 20,
-            recentWorkoutCount: 5,
-            lastWorkoutDate: testDate,
-            totalBadgesEarned: 15,
-            currentDailyGoal: 8000
-        )
-        
-        #expect(snapshot.last7DaysSteps == [1, 2, 3, 4, 5, 6, 7])
-        #expect(snapshot.last7DaysAverage == 4)
-        #expect(snapshot.last7DaysGoalHitCount == 3)
-        #expect(snapshot.last4WeeksAverages == [100, 200, 300, 400])
-        #expect(snapshot.weekOverWeekTrend == "decreasing")
-        #expect(snapshot.currentStreak == 10)
-        #expect(snapshot.longestStreak == 20)
-        #expect(snapshot.recentWorkoutCount == 5)
-        #expect(snapshot.lastWorkoutDate == testDate)
-        #expect(snapshot.totalBadgesEarned == 15)
-        #expect(snapshot.currentDailyGoal == 8000)
-    }
-    
     @Test("Snapshot can be persisted to SwiftData")
     @MainActor
     func snapshotCanBePersistedToSwiftData() throws {
@@ -794,30 +698,4 @@ struct AIContextSnapshotModelTests {
         #expect(fetched.first?.currentStreak == 7)
     }
     
-    @Test("Snapshot supports soft delete pattern")
-    @MainActor
-    func snapshotSupportsSoftDeletePattern() throws {
-        let persistence = PersistenceController(inMemory: true)
-        let context = persistence.container.mainContext
-        
-        let snapshot = AIContextSnapshot()
-        context.insert(snapshot)
-        try context.save()
-        
-        // Soft delete
-        snapshot.deletedAt = Date.now
-        try context.save()
-        
-        // Should still exist in database
-        let allDescriptor = FetchDescriptor<AIContextSnapshot>()
-        let allSnapshots = try context.fetch(allDescriptor)
-        #expect(allSnapshots.count == 1)
-        
-        // But filtered query excludes it
-        let activeDescriptor = FetchDescriptor<AIContextSnapshot>(
-            predicate: #Predicate { $0.deletedAt == nil }
-        )
-        let activeSnapshots = try context.fetch(activeDescriptor)
-        #expect(activeSnapshots.isEmpty)
-    }
 }

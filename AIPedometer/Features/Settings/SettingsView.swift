@@ -1,6 +1,5 @@
 import SwiftUI
 import UIKit
-import UserNotifications
 
 struct SettingsView: View {
     @AppStorage(AppConstants.UserDefaultsKeys.onboardingCompleted) private var onboardingCompleted = true
@@ -10,29 +9,15 @@ struct SettingsView: View {
     @AppStorage(AppConstants.UserDefaultsKeys.healthKitSyncEnabled) private var healthKitEnabled = true
     @AppStorage(AppConstants.UserDefaultsKeys.notificationsEnabled) private var notificationsEnabled = false
     @AppStorage(AppConstants.UserDefaultsKeys.smartRemindersEnabled) private var smartRemindersEnabled = false
-    // Set when delivery stopped because on-device AI became unavailable, so the reminder comes back when
-    // it returns. Cleared whenever the user acts on the toggle.
-    @AppStorage(AppConstants.UserDefaultsKeys.smartRemindersSuspended) private var smartRemindersSuspended = false
     @Environment(HealthKitAuthorization.self) private var healthAuthorization
     @Environment(StepTrackingService.self) private var trackingService
     @Environment(HealthKitSyncService.self) private var healthKitSyncService
     @Environment(DemoModeStore.self) private var demoModeStore
-    @Environment(NotificationService.self) private var notificationService
-    @Environment(SmartNotificationService.self) private var smartNotificationService
+    @Environment(ReminderService.self) private var reminderService
     @Environment(FoundationModelsService.self) private var aiService
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.isPresented) private var isPresented
     @Environment(\.scenePhase) private var scenePhase
     private let appVersion = AppVersion()
     @State private var showGoalEditor = false
-    /// `nil` until the first read, so no permission notice flashes before the status is known.
-    @State private var notificationStatus: UNAuthorizationStatus?
-    @State private var showNotificationAlert = false
-    @State private var notificationAlertMessage = ""
-    @State private var notificationAlertOffersSettings = false
-    @State private var isUpdatingNotifications = false
-    @State private var isUpdatingSmartReminders = false
-    @State private var smartReminderUpdateGeneration = 0
     @State private var showHealthHelp = false
 
     private var activityMode: ActivityTrackingMode {
@@ -43,10 +28,6 @@ struct SettingsView: View {
     private var distanceMode: DistanceEstimationMode {
         get { DistanceEstimationMode(rawValue: distanceModeRaw) ?? .automatic }
         nonmutating set { distanceModeRaw = newValue.rawValue }
-    }
-
-    private var showsCustomBackButton: Bool {
-        isPresented && LaunchConfiguration.isUITesting()
     }
 
     var body: some View {
@@ -63,36 +44,19 @@ struct SettingsView: View {
         .accessibilityIdentifier(A11yID.Settings.list)
         .uiTestMarker(A11yID.Settings.marker)
         .navigationTitle(L10n.localized("Settings", comment: "Settings navigation title"))
-        .navigationBarBackButtonHidden(showsCustomBackButton)
-        .toolbar {
-            if showsCustomBackButton {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        Label(L10n.localized("Back", comment: "Back button label"), systemImage: "chevron.backward")
-                    }
-                    .accessibilityIdentifier("settings_back_button")
-                }
-            }
-        }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(AmbientZenithBackground())
         .task {
-            await refreshNotificationStatus()
             await healthAuthorization.refreshStatus()
         }
         .task(id: aiService.availability.isAvailable) {
-            await enforceSmartReminderAccessIfNeeded()
+            await reminderService.reconcile()
         }
         .onChange(of: scenePhase) { _, phase in
-            // Returning from iOS Settings is how permissions change; reread both.
+            // Returning from iOS Settings is how the permission changes. The app rechecks reminders itself.
             guard phase == .active else { return }
-            Task {
-                await refreshNotificationStatus()
-                await healthAuthorization.refreshStatus()
-            }
+            Task { await healthAuthorization.refreshStatus() }
         }
         .sheet(isPresented: $showGoalEditor) {
             GoalEditorSheet(
@@ -114,16 +78,6 @@ struct SettingsView: View {
         .sheet(isPresented: $showHealthHelp) {
             HealthAccessHelpSheet()
         }
-        .alert(L10n.localized("Notifications", comment: "Alert title for notification settings"), isPresented: $showNotificationAlert) {
-            if notificationAlertOffersSettings {
-                Button(L10n.localized("Open Settings", comment: "Button to open system settings")) {
-                    openNotificationSettings()
-                }
-            }
-            Button(L10n.localized("OK", comment: "Dismiss alert button"), role: .cancel) {}
-        } message: {
-            Text(notificationAlertMessage)
-        }
     }
 
     private var goalsSection: some View {
@@ -132,16 +86,20 @@ struct SettingsView: View {
                 HapticService.shared.tap()
                 showGoalEditor = true
             } label: {
-                HStack {
+                // LabeledContent stacks the value under the label once large text stops fitting.
+                LabeledContent {
+                    HStack(spacing: DesignTokens.Spacing.xs) {
+                        Text(Localization.format("%@ %@", comment: "A count and its unit", trackingService.currentGoal.formattedSteps, activityMode.unitName))
+                            .font(DesignTokens.Typography.body.monospacedDigit())
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        Image(systemName: "chevron.right")
+                            .font(DesignTokens.Typography.caption)
+                            .foregroundStyle(DesignTokens.Colors.textTertiary)
+                            .accessibilityHidden(true)
+                    }
+                } label: {
                     Label(L10n.localized("Daily Goal"), systemImage: activityMode.iconName)
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    Spacer()
-                    Text("\(trackingService.currentGoal.formattedSteps) \(activityMode.unitName)")
-                        .font(DesignTokens.Typography.body.monospacedDigit())
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    Image(systemName: "chevron.right")
-                        .font(DesignTokens.Typography.caption)
-                        .foregroundStyle(DesignTokens.Colors.textTertiary)
                 }
             }
             .accessibleButton(
@@ -163,36 +121,17 @@ struct SettingsView: View {
     private var activityTrackingSection: some View {
         Section {
             ForEach(ActivityTrackingMode.allCases, id: \.self) { mode in
-                Button {
+                SelectableSettingsRow(
+                    symbol: mode.iconName,
+                    title: mode.localizedName,
+                    detail: mode.localizedDescription,
+                    isSelected: activityMode == mode
+                ) {
                     guard activityMode != mode else { return }
                     HapticService.shared.selection()
                     activityModeRaw = mode.rawValue
                     Task { await trackingService.applySettingsChange() }
-                } label: {
-                    HStack {
-                        Image(systemName: mode.iconName)
-                            .font(DesignTokens.Typography.title2)
-                            .foregroundStyle(activityMode == mode ? DesignTokens.Colors.accent : DesignTokens.Colors.textSecondary)
-                            .frame(width: DesignTokens.IconSize.md)
-                        VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
-                            Text(mode.localizedName)
-                                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                            Text(mode.localizedDescription)
-                                .font(DesignTokens.Typography.caption)
-                                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        }
-                        Spacer()
-                        if activityMode == mode {
-                            Image(systemName: "checkmark")
-                                .foregroundStyle(DesignTokens.Colors.accent)
-                                .fontWeight(.semibold)
-                        }
-                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(mode.localizedName)
-                .accessibilityHint(mode.localizedDescription)
-                .accessibilityAddTraits(activityMode == mode ? .isSelected : [])
             }
         } header: {
             Text(L10n.localized("Activity Tracking", comment: "Settings section header for activity tracking"))
@@ -205,48 +144,26 @@ struct SettingsView: View {
     private var distanceEstimationSection: some View {
         Section {
             ForEach(DistanceEstimationMode.allCases, id: \.self) { mode in
-                Button {
+                SelectableSettingsRow(
+                    symbol: mode == .automatic ? "waveform.path.ecg" : "ruler",
+                    title: mode.localizedName,
+                    detail: mode == .automatic ? mode.localizedDescription : nil,
+                    isSelected: distanceMode == mode
+                ) {
                     guard distanceMode != mode else { return }
                     HapticService.shared.selection()
                     distanceModeRaw = mode.rawValue
                     Task { await trackingService.applySettingsChange() }
-                } label: {
-                    HStack {
-                        Image(systemName: mode == .automatic ? "waveform.path.ecg" : "ruler")
-                            .font(DesignTokens.Typography.title2)
-                            .foregroundStyle(distanceMode == mode ? DesignTokens.Colors.accent : DesignTokens.Colors.textSecondary)
-                            .frame(width: DesignTokens.IconSize.md)
-                        VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
-                            Text(mode.localizedName)
-                                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                            if mode == .automatic {
-                                Text(mode.localizedDescription)
-                                    .font(DesignTokens.Typography.caption)
-                                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                            }
-                        }
-                        Spacer()
-                        if distanceMode == mode {
-                            Image(systemName: "checkmark")
-                                .foregroundStyle(DesignTokens.Colors.accent)
-                                .fontWeight(.semibold)
-                        }
-                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(mode.localizedName)
-                .accessibilityAddTraits(distanceMode == mode ? .isSelected : [])
             }
 
             if distanceMode == .manual {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
-                    HStack {
-                        Text(L10n.localized("Step Length", comment: "Settings label for step length"))
-                        Spacer()
-                        Text(Formatters.stepLengthString(meters: manualStepLength))
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                            .monospacedDigit()
-                    }
+                    LabeledContent(
+                        L10n.localized("Step Length", comment: "Settings label for step length"),
+                        value: Formatters.stepLengthString(meters: manualStepLength)
+                    )
+                    .monospacedDigit()
                     Slider(
                         value: $manualStepLength,
                         in: 0.4...1.2,
@@ -287,10 +204,9 @@ struct SettingsView: View {
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
             }
-            .disabled(isUpdatingNotifications)
-            .onChange(of: notificationsEnabled) { _, newValue in
+            .onChange(of: notificationsEnabled) { _, isOn in
                 HapticService.shared.selection()
-                Task { await updateDailyReminder(enabled: newValue) }
+                Task { await reminderService.reconcile(mayAsk: isOn) }
             }
             .accessibilityIdentifier(A11yID.Settings.notificationsToggle)
             .accessibilityLabel(L10n.localized("Daily Goal Reminder", comment: "Settings toggle for daily reminder"))
@@ -298,18 +214,18 @@ struct SettingsView: View {
 
             smartRemindersRow
 
-            notificationPermissionNotice
+            reminderProblemNotice
 
             Button {
                 showHealthHelp = true
             } label: {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
-                    HStack {
-                        Label(L10n.localized("Health Access", comment: "Settings row label for HealthKit access"), systemImage: "heart.text.square")
-                            .foregroundStyle(DesignTokens.Colors.accent)
-                        Spacer()
+                    LabeledContent {
                         Text(healthAccessStatusText)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    } label: {
+                        Label(L10n.localized("Health Access", comment: "Settings row label for HealthKit access"), systemImage: "heart.text.square")
+                            .foregroundStyle(DesignTokens.Colors.accent)
                     }
                     if let detail = healthAccessDetailText {
                         Text(detail)
@@ -374,12 +290,12 @@ struct SettingsView: View {
             NavigationLink {
                 AboutView()
             } label: {
-                HStack {
-                    Label(L10n.localized("About", comment: "Settings row that opens About screen"), systemImage: "info.circle")
-                    Spacer()
+                LabeledContent {
                     Text(appVersion.display)
                         .font(DesignTokens.Typography.body.monospacedDigit())
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
+                } label: {
+                    Label(L10n.localized("About", comment: "Settings row that opens About screen"), systemImage: "info.circle")
                 }
             }
             .accessibilityIdentifier(A11yID.Settings.aboutRow)
@@ -401,6 +317,12 @@ struct SettingsView: View {
                 HealthKitDebugView()
             } label: {
                 Label(L10n.localized("HealthKit Debug", comment: "Navigation label for HealthKit debug diagnostics view"), systemImage: "heart.text.square")
+            }
+
+            NavigationLink {
+                UIStressGalleryView()
+            } label: {
+                Label { Text(verbatim: "UI Stress Gallery") } icon: { Image(systemName: "rectangle.3.group") }
             }
 
             Toggle(isOn: $demoModeStore.useFakeData) {
@@ -446,15 +368,14 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
                     Label(L10n.localized("Smart Reminders", comment: "Settings toggle for AI reminders"), systemImage: "sparkles")
                         .foregroundStyle(DesignTokens.Colors.accent)
-                    Text(L10n.localized("AI-generated reminders based on your progress.", comment: "Smart reminders description"))
+                    Text(L10n.localized("A morning nudge. Apple Intelligence adapts its words to your recent activity.", comment: "Smart reminders description"))
                         .font(DesignTokens.Typography.caption)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
             }
-            .disabled(isUpdatingSmartReminders || (!aiService.availability.isAvailable && !smartRemindersEnabled))
-            .onChange(of: smartRemindersEnabled) { _, newValue in
+            .onChange(of: smartRemindersEnabled) { _, isOn in
                 HapticService.shared.selection()
-                Task { await updateSmartReminders(enabled: newValue) }
+                Task { await reminderService.reconcile(mayAsk: isOn) }
             }
             .accessibilityIdentifier(A11yID.Settings.smartNotificationsToggle)
             .accessibilityLabel(L10n.localized("Smart Reminders", comment: "Settings toggle for AI reminders"))
@@ -495,37 +416,21 @@ struct SettingsView: View {
         }
     }
 
-    /// Reads the permission only. A reminder the user turned on stays on when iOS stops delivering it:
-    /// only the user clears that preference, and delivery resumes when they allow notifications again.
-    private func refreshNotificationStatus() async {
-        notificationStatus = await notificationService.authorizationStatus()
-    }
-
-    /// Shown while a saved reminder cannot be delivered, with the one action that fixes it.
+    /// Shown while a reminder the user turned on cannot be delivered, with the one action that fixes it.
     @ViewBuilder
-    private var notificationPermissionNotice: some View {
-        if let status = notificationStatus, !status.allowsDelivery,
-           notificationsEnabled || smartRemindersEnabled {
+    private var reminderProblemNotice: some View {
+        if let problem = reminderService.problem {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
-                Label(
-                    status == .notDetermined
-                        ? L10n.localized("Allow notifications so your reminders can be delivered.", comment: "Settings notice when reminders are on but notification permission was never granted")
-                        : L10n.localized("Notifications are off for AI Pedometer in iOS Settings. Your reminders stay saved and resume when you turn notifications back on.", comment: "Settings notice when reminders are on but notifications are turned off in iOS Settings"),
-                    systemImage: "bell.slash"
-                )
-                .font(DesignTokens.Typography.caption)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                Button {
+                Label(message(for: problem), systemImage: "bell.slash")
+                    .font(DesignTokens.Typography.caption)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                Button(actionTitle(for: problem)) {
                     HapticService.shared.tap()
-                    if status == .notDetermined {
-                        Task { await allowNotificationsForSavedReminders() }
-                    } else {
+                    if problem == .permissionDenied {
                         openNotificationSettings()
+                    } else {
+                        Task { await reminderService.reconcile(mayAsk: true) }
                     }
-                } label: {
-                    Text(status == .notDetermined
-                        ? L10n.localized("Allow Notifications", comment: "Button that asks iOS for notification permission for saved reminders")
-                        : L10n.localized("Open Settings", comment: "Button to open system settings"))
                 }
                 .accessibilityIdentifier(A11yID.Settings.notificationPermissionButton)
             }
@@ -534,180 +439,26 @@ struct SettingsView: View {
         }
     }
 
-    /// The user asked for permission from the notice: schedule the reminders they had already turned on.
-    private func allowNotificationsForSavedReminders() async {
-        guard await ensureNotificationAuthorization() else { return }
-        let plan = SettingsSideEffects.savedRemindersToReschedule(
-            dailyEnabled: notificationsEnabled,
-            smartEnabled: smartRemindersEnabled,
-            aiAvailability: aiService.availability
-        )
-        if smartRemindersEnabled { smartRemindersSuspended = true }
-        if plan.daily {
-            await updateDailyReminder(enabled: true, restoringSaved: true)
-        }
-        if plan.smart {
-            await resumeSavedSmartReminder()
+    private func message(for problem: ReminderProblem) -> String {
+        switch problem {
+        case .permissionNotRequested:
+            L10n.localized("Allow notifications so your reminders can be delivered.", comment: "Settings notice when reminders are on but notification permission was never granted")
+        case .permissionDenied:
+            L10n.localized("Notifications are off for AI Pedometer in iOS Settings. Your reminders stay saved and resume when you turn notifications back on.", comment: "Settings notice when reminders are on but notifications are turned off in iOS Settings")
+        case .schedulingFailed:
+            L10n.localized("Unable to schedule notifications. Please try again.", comment: "Settings notice when scheduling notifications fails")
         }
     }
 
-    private func updateDailyReminder(enabled: Bool, restoringSaved: Bool = false) async {
-        isUpdatingNotifications = true
-        defer { isUpdatingNotifications = false }
-
-        if enabled {
-            if !restoringSaved, !(await ensureNotificationAuthorization()) {
-                notificationsEnabled = false
-                return
-            }
-            do {
-                try await notificationService.scheduleDailyGoalReminder(
-                    hour: AppConstants.Notifications.defaultDailyReminderHour,
-                    minute: AppConstants.Notifications.defaultDailyReminderMinute
-                )
-                Loggers.app.info("notifications.daily_goal_enabled")
-            } catch {
-                if !restoringSaved { notificationsEnabled = false }
-                showNotificationAlert(
-                    message: L10n.localized("Unable to schedule notifications. Please try again.", comment: "Alert when scheduling notifications fails"),
-                    offersSettings: false
-                )
-                Loggers.app.error("notifications.daily_goal_failed", metadata: ["error": error.localizedDescription])
-            }
-        } else {
-            notificationService.cancelDailyGoalReminder()
-            Loggers.app.info("notifications.daily_goal_disabled")
+    private func actionTitle(for problem: ReminderProblem) -> String {
+        switch problem {
+        case .permissionNotRequested:
+            L10n.localized("Allow Notifications", comment: "Button that asks iOS for notification permission for saved reminders")
+        case .permissionDenied:
+            L10n.localized("Open Settings", comment: "Button to open system settings")
+        case .schedulingFailed:
+            L10n.localized("Try Again", comment: "Retry button")
         }
-    }
-
-    private func updateSmartReminders(enabled: Bool) async {
-        guard enabled == smartRemindersEnabled else { return }
-        smartRemindersSuspended = false
-        smartReminderUpdateGeneration &+= 1
-        let updateGeneration = smartReminderUpdateGeneration
-        isUpdatingSmartReminders = true
-        defer {
-            if smartReminderUpdateGeneration == updateGeneration {
-                isUpdatingSmartReminders = false
-            }
-        }
-
-        guard !enabled || aiService.availability.isAvailable else {
-            smartRemindersSuspended = true
-            if case .unavailable(let reason) = aiService.availability {
-                showNotificationAlert(message: reason.userFacingMessage, offersSettings: false)
-            }
-            return
-        }
-
-        if enabled {
-            let result = await SettingsSideEffects.scheduleSmartReminderIfCurrent(
-                isCurrent: { smartReminderUpdateGeneration == updateGeneration },
-                isEnabled: { smartRemindersEnabled },
-                aiAvailability: { aiService.availability },
-                ensureAuthorization: { await ensureNotificationAuthorization() },
-                scheduleReminder: {
-                    await smartNotificationService.scheduleMotivationalReminder(
-                        at: AppConstants.Notifications.defaultSmartReminderHour,
-                        minute: AppConstants.Notifications.defaultSmartReminderMinute
-                    )
-                },
-                cancelReminders: { smartNotificationService.cancelAllSmartNotifications() }
-            )
-
-            switch result {
-            case .scheduled:
-                Loggers.ai.info("notifications.smart_enabled")
-            case .stale:
-                if smartReminderUpdateGeneration == updateGeneration,
-                   smartRemindersEnabled, !aiService.availability.isAvailable {
-                    smartRemindersSuspended = true
-                }
-            case .authorizationDenied:
-                smartNotificationService.cancelAllSmartNotifications()
-                smartRemindersEnabled = false
-            case .scheduleFailed:
-                smartNotificationService.cancelAllSmartNotifications()
-                smartRemindersEnabled = false
-                showNotificationAlert(
-                    message: L10n.localized("Unable to schedule notifications. Please try again.", comment: "Alert when scheduling notifications fails"),
-                    offersSettings: false
-                )
-            }
-        } else {
-            smartNotificationService.cancelAllSmartNotifications()
-            Loggers.ai.info("notifications.smart_disabled")
-        }
-    }
-
-    private func resumeSavedSmartReminder() async {
-        await smartNotificationService.resumeSuspendedReminderIfNeeded(isNotificationAuthorized: {
-            await notificationService.authorizationStatus().allowsDelivery
-        })
-    }
-
-    private func enforceSmartReminderAccessIfNeeded() async {
-        switch SettingsSideEffects.smartReminderAccessDecision(
-            isEnabled: smartRemindersEnabled,
-            aiAvailability: aiService.availability
-        ) {
-        case .keep:
-            // Recovery only: a reminder that is already scheduled is left alone, so opening Settings does
-            // not regenerate it with the model. Nobody asked for this, so it never prompts or alerts.
-            await resumeSavedSmartReminder()
-        case .disableUnavailableAI:
-            // Suspend rather than erase: unavailability is often transient (the model can still be
-            // downloading), and only the user clears the preference.
-            smartReminderUpdateGeneration &+= 1
-            smartNotificationService.cancelAllSmartNotifications()
-            smartRemindersSuspended = true
-            isUpdatingSmartReminders = false
-            Loggers.ai.info("notifications.smart_suspended", metadata: ["reason": "ai_unavailable"])
-        }
-    }
-
-    private func ensureNotificationAuthorization() async -> Bool {
-        let status = await notificationService.authorizationStatus()
-        notificationStatus = status
-
-        switch status {
-        case .authorized, .provisional, .ephemeral:
-            return true
-        case .notDetermined:
-            do {
-                let granted = try await notificationService.requestAuthorization()
-                let updatedStatus = await notificationService.authorizationStatus()
-                notificationStatus = updatedStatus
-                if granted {
-                    return true
-                }
-            } catch {
-                showNotificationAlert(
-                    message: L10n.localized("Unable to request notification permissions.", comment: "Alert when notification permission request fails"),
-                    offersSettings: false
-                )
-                return false
-            }
-            showNotificationAlert(
-                message: L10n.localized("Notifications are disabled. Enable them in Settings.", comment: "Alert message when notifications are denied"),
-                offersSettings: true
-            )
-            return false
-        case .denied:
-            showNotificationAlert(
-                message: L10n.localized("Notifications are disabled. Enable them in Settings.", comment: "Alert message when notifications are denied"),
-                offersSettings: true
-            )
-            return false
-        @unknown default:
-            return false
-        }
-    }
-
-    private func showNotificationAlert(message: String, offersSettings: Bool) {
-        notificationAlertMessage = message
-        notificationAlertOffersSettings = offersSettings
-        showNotificationAlert = true
     }
 
     private func openNotificationSettings() {
@@ -716,90 +467,68 @@ struct SettingsView: View {
     }
 }
 
+/// One choice in a single-selection settings list: symbol, title, optional detail and a checkmark.
+private struct SelectableSettingsRow: View {
+    let symbol: String
+    let title: String
+    var detail: String?
+    let isSelected: Bool
+    let action: () -> Void
+    @ScaledMetric(relativeTo: .title2) private var symbolWidth = DesignTokens.IconSize.md
+
+    var body: some View {
+        Button(action: action) {
+            HStack {
+                // The symbol and its column stop growing at the first accessibility size, so the
+                // glyph never runs into the title and the text keeps most of the row.
+                Image(systemName: symbol)
+                    .font(DesignTokens.Typography.title2)
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                    .foregroundStyle(isSelected ? DesignTokens.Colors.accent : DesignTokens.Colors.textSecondary)
+                    .frame(width: min(symbolWidth, 48))
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
+                    Text(title)
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    if let detail {
+                        Text(detail)
+                            .font(DesignTokens.Typography.caption)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    }
+                }
+                Spacer()
+                // Always laid out: the detail text keeps its line breaks when the choice changes.
+                Image(systemName: "checkmark")
+                    .foregroundStyle(DesignTokens.Colors.accent)
+                    .fontWeight(.semibold)
+                    .opacity(isSelected ? 1 : 0)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityHint(detail ?? "")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
 struct GoalEditorSheet: View {
-    let initialGoal: Int
     let unitName: String
     let onSave: (Int) async -> Bool
     @Environment(\.dismiss) private var dismiss
-    @State private var tempGoal: Double
+    @State private var goal: Double
     @State private var isSaving = false
     @State private var showSaveError = false
-    @ScaledMetric(relativeTo: .largeTitle) private var goalValueFontSize = DesignTokens.FontSize.xl
-
-    private var boundedGoalValueFontSize: CGFloat {
-        min(max(goalValueFontSize, DesignTokens.FontSize.xl), DesignTokens.FontSize.xxl)
-    }
 
     init(initialGoal: Int, unitName: String, onSave: @escaping (Int) async -> Bool) {
-        self.initialGoal = initialGoal
         self.unitName = unitName
         self.onSave = onSave
-        _tempGoal = State(initialValue: Double(initialGoal))
+        _goal = State(initialValue: Double(initialGoal))
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: DesignTokens.Spacing.xl) {
-                    Spacer(minLength: DesignTokens.Spacing.sm)
-
-                    VStack(spacing: DesignTokens.Spacing.xxs) {
-                        Text(Int(tempGoal).formattedSteps)
-                            .font(.system(size: boundedGoalValueFontSize, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                            .contentTransition(.numericText(value: tempGoal))
-                            .accessibilityIdentifier(A11yID.GoalEditor.value)
-
-                        Text(
-                            Localization.format(
-                                "%@ per day",
-                                comment: "Label in goal editor showing unit per day",
-                                unitName
-                            )
-                        )
-                        .font(DesignTokens.Typography.subheadline.weight(.medium))
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    }
-
-                    VStack(spacing: DesignTokens.Spacing.md) {
-                        VStack(spacing: DesignTokens.Spacing.sm) {
-                            HStack(spacing: DesignTokens.Spacing.sm) {
-                                goalPresetButtons(OnboardingGoalPreset.values.prefix(2))
-                            }
-                            HStack(spacing: DesignTokens.Spacing.sm) {
-                                goalPresetButtons(OnboardingGoalPreset.values.suffix(2))
-                            }
-                        }
-                        .glassContainer(spacing: DesignTokens.Spacing.sm)
-
-                        Slider(value: $tempGoal, in: 1000...30000, step: 500)
-                            .tint(DesignTokens.Colors.accent)
-                            .accessibilityIdentifier(A11yID.GoalEditor.slider)
-                            .accessibilityLabel(
-                                Localization.format(
-                                    "Daily %@ goal",
-                                    comment: "Accessibility label for daily goal slider with unit",
-                                    unitName
-                                )
-                            )
-                            .accessibilityValue(
-                                Localization.format(
-                                    "%@ %@",
-                                    comment: "Accessibility value showing current goal and unit",
-                                    Int(tempGoal).formattedSteps,
-                                    unitName
-                                )
-                            )
-                    }
+                GoalPicker(goal: $goal, unitName: unitName)
                     .padding(DesignTokens.Spacing.mdPlus)
-                    .calmCard(cornerRadius: DesignTokens.CornerRadius.xl)
-                    .padding(.horizontal, DesignTokens.Spacing.mdPlus)
-
-                    Spacer(minLength: DesignTokens.Spacing.sm)
-                }
-                .padding(.vertical, DesignTokens.Spacing.md)
             }
             .background(AmbientZenithBackground())
             .navigationTitle(L10n.localized("Daily Goal", comment: "Goal editor navigation title"))
@@ -815,7 +544,7 @@ struct GoalEditorSheet: View {
                     Button(L10n.localized("Save", comment: "Button to save changes")) {
                         Task { @MainActor in
                             isSaving = true
-                            let didSave = await onSave(Int(tempGoal))
+                            let didSave = await onSave(Int(goal))
                             isSaving = false
                             if didSave {
                                 HapticService.shared.confirm()
@@ -828,7 +557,7 @@ struct GoalEditorSheet: View {
                     }
                     .fontWeight(.semibold)
                     .disabled(isSaving)
-                    .accessibilityIdentifier(A11yID.GoalEditor.saveButton)
+                    .accessibilityIdentifier(A11yID.GoalPicker.saveButton)
                 }
             }
             .alert(
@@ -840,28 +569,6 @@ struct GoalEditorSheet: View {
             ) {
                 Button(L10n.localized("OK", comment: "Dismiss alert button"), role: .cancel) {}
             }
-        }
-    }
-
-    private func goalPresetButtons(_ values: ArraySlice<Int>) -> some View {
-        ForEach(values, id: \.self) { value in
-            let isSelected = Int(tempGoal) == value
-            Button {
-                HapticService.shared.tap()
-                tempGoal = Double(value)
-            } label: {
-                Text(value.formattedSteps)
-                    .font(DesignTokens.Typography.subheadline.weight(.semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(isSelected ? DesignTokens.Colors.onAccent : DesignTokens.Colors.textPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                    .frame(maxWidth: .infinity, minHeight: DesignTokens.TouchTarget.minimum)
-                    .padding(.horizontal, DesignTokens.Spacing.xs)
-                    .selectableGlassCapsule(isSelected: isSelected)
-            }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(isSelected ? .isSelected : [])
         }
     }
 }
@@ -889,19 +596,14 @@ struct GoalEditorSheet: View {
         ))
         .environment(healthAuthorization)
         .environment(demoModeStore)
-        // SettingsView reads six more services from the environment. Without them the
+        // SettingsView reads five more services from the environment. Without them the
         // preview crashes at runtime even though it builds successfully.
         .environment(HealthKitSyncService(
             healthKitService: demoHealthService,
             modelContext: modelContext,
             goalService: goalService
         ))
-        .environment(NotificationService())
-        .environment(SmartNotificationService(
-            foundationModelsService: fmService,
-            healthKitService: demoHealthService,
-            goalService: goalService
-        ))
+        .environment(ReminderService(ai: fmService, health: demoHealthService, goals: goalService))
         .environment(fmService)
 }
 

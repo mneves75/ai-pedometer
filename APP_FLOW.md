@@ -29,20 +29,20 @@ NavigationSplitView sidebar:
 
 ## Dashboard
 - Daily header
-- AI Insight card (if Apple Intelligence is available)
+- Daily suggestion card, with or without Apple Intelligence (it may reword it and can offer another)
 - Progress ring
 - Stats grid with distance, calories, floors, latest heart rate, and streak
 - Profile button routes to Settings
 
 ## History
 - Weekly summary chart
-- Weekly trend AI card (if Apple Intelligence is available)
+- Weekly trend card, with or without Apple Intelligence (it may reword the advice)
 - Daily history rows
 - Empty/loading/error states
 
 ## Workouts
 - Active workout banner (if active) -> ActiveWorkoutView sheet
-- AI workout recommendation (if Apple Intelligence is available)
+- Workout suggestion computed from recent activity
 - Expedition Mode toggle for reduced live metrics cadence during long workouts
 - Routes & GPX card for importing a route file and reviewing distance, estimated time, elevation gain, waypoints, and a MapKit route preview
 - Start workout action
@@ -57,7 +57,7 @@ NavigationSplitView sidebar:
 - Discard action (toolbar)
 
 ## Training Plans
-- Empty state -> Create plan (AI generation needs Apple Intelligence)
+- Empty state -> Create plan (the app computes the weekly targets; Apple Intelligence may write the name and description)
 - List of plans -> Plan detail
 - CreatePlanSheet for new plan
 
@@ -74,7 +74,7 @@ NavigationSplitView sidebar:
   streak (refreshed after 30 minutes, a new day, or a message about Apple Health); tools fetch longer periods
 
 ## Settings
-- Daily goal editor sheet
+- Daily goal sheet (the same picker as onboarding)
 - Activity tracking mode
 - Distance estimation mode
 - Notifications + Smart reminders (a notice with Allow Notifications / Open Settings when a saved

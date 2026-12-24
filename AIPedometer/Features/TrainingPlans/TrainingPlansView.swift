@@ -26,16 +26,14 @@ struct TrainingPlansView: View {
         .uiTestMarker(A11yID.TrainingPlans.marker)
         .navigationTitle(L10n.localized("Training Plans", comment: "Training plans navigation title"))
         .toolbar {
-            if canCreatePlan {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showingCreateSheet = true
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                    .accessibilityIdentifier(A11yID.TrainingPlans.createButton)
-                    .accessibilityLabel(L10n.localized("Create Plan", comment: "Accessibility label for create plan button"))
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    showingCreateSheet = true
+                } label: {
+                    Image(systemName: "plus")
                 }
+                .accessibilityIdentifier(A11yID.TrainingPlans.createButton)
+                .accessibilityLabel(L10n.localized("Create Plan", comment: "Accessibility label for create plan button"))
             }
         }
         .sheet(isPresented: $showingCreateSheet) {
@@ -46,45 +44,26 @@ struct TrainingPlansView: View {
 
     @ViewBuilder
     private var content: some View {
-        if !plans.isEmpty {
-            plansList
-        } else if case .unavailable(let reason) = aiService.availability {
-            unavailableView(reason: reason)
-        } else {
+        if plans.isEmpty {
             emptyStateView
+        } else {
+            plansList
         }
-    }
-
-    private func unavailableView(reason: AIUnavailabilityReason) -> some View {
-        VStack(spacing: DesignTokens.Spacing.lg) {
-            AIUnavailableStateView(reason: reason)
-            AIDisclaimerText()
-                .padding(.horizontal, DesignTokens.Spacing.md)
-        }
-        .padding(.horizontal, DesignTokens.Spacing.md)
     }
 
     private var emptyStateView: some View {
-        VStack(spacing: DesignTokens.Spacing.md) {
-            ContentUnavailableView {
-                Label(L10n.localized("No Training Plans", comment: "Empty state title for training plans"), systemImage: "figure.walk.motion")
-            } description: {
-                Text(L10n.localized("Create your first AI-powered training plan to start your fitness journey.", comment: "Empty state description for training plans"))
-            } actions: {
-                if canCreatePlan {
-                    Button {
-                        showingCreateSheet = true
-                    } label: {
-                        Text(L10n.localized("Create Plan", comment: "Empty state button to create plan"))
-                    }
-                    .glassButton()
-                    .accessibilityIdentifier(A11yID.TrainingPlans.createButton)
-                }
+        ContentUnavailableView {
+            Label(L10n.localized("No Training Plans", comment: "Empty state title for training plans"), systemImage: "figure.walk.motion")
+        } description: {
+            Text(L10n.localized("Pick a goal and get daily targets for four weeks.", comment: "Empty state description for training plans"))
+        } actions: {
+            Button(L10n.localized("Create Plan", comment: "Empty state button to create plan")) {
+                showingCreateSheet = true
             }
-
-            AIDisclaimerText()
-                .padding(.horizontal, DesignTokens.Spacing.md)
+            .glassButton()
+            .accessibilityIdentifier(A11yID.TrainingPlans.createButton)
         }
+        .scrollsWhenTooTall()
     }
 
     private var plansList: some View {
@@ -99,8 +78,10 @@ struct TrainingPlansView: View {
                 }
                 .onDelete(perform: deletePlans)
             } footer: {
-                AIDisclaimerText()
-                    .padding(.vertical, DesignTokens.Spacing.xs)
+                if aiService.canWrite(for: activityMode) {
+                    AIDisclaimerText()
+                        .padding(.vertical, DesignTokens.Spacing.xs)
+                }
             }
         }
         .scrollContentBackground(.hidden)
@@ -111,10 +92,6 @@ struct TrainingPlansView: View {
             planService.deletePlan(plans[index])
         }
     }
-
-    private var canCreatePlan: Bool {
-        aiService.availability.isAvailable
-    }
 }
 
 struct PlanRowView: View {
@@ -124,13 +101,15 @@ struct PlanRowView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
-            HStack {
+            HStack(alignment: .firstTextBaseline) {
                 Text(plan.name)
                     .font(DesignTokens.Typography.headline)
 
-                Spacer()
+                Spacer(minLength: DesignTokens.Spacing.sm)
 
+                // A long plan name wraps; the status never does.
                 statusBadge
+                    .fixedSize()
             }
 
             Text(plan.planDescription)
@@ -217,23 +196,31 @@ struct PlanDetailView: View {
                     ProgressView(value: plan.progressPercentage)
                         .tint(DesignTokens.Colors.accent)
 
-                    HStack {
-                        Text(
-                            Localization.format(
-                                "Started: %@",
-                                comment: "Training plan start date label",
-                                plan.startDate.formatted(Self.startDateStyle)
-                            )
+                    let started = Text(
+                        Localization.format(
+                            "Started: %@",
+                            comment: "Training plan start date label",
+                            plan.startDate.formatted(Self.startDateStyle)
                         )
-                        Spacer()
-                        Text(
-                            Localization.format(
-                                "Week %lld of %lld",
-                                comment: "Training plan week progress label",
-                                Int64(plan.currentWeek),
-                                Int64(plan.weeklyTargets.count)
-                            )
+                    )
+                    let week = Text(
+                        Localization.format(
+                            "Week %lld of %lld",
+                            comment: "Training plan week progress label",
+                            Int64(plan.currentWeek),
+                            Int64(plan.weeklyTargets.count)
                         )
+                    )
+                    ViewThatFits(in: .horizontal) {
+                        HStack {
+                            started
+                            Spacer(minLength: DesignTokens.Spacing.sm)
+                            week
+                        }
+                        VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
+                            started
+                            week
+                        }
                     }
                     .font(DesignTokens.Typography.caption.monospacedDigit())
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
@@ -276,9 +263,6 @@ struct PlanDetailView: View {
                 }
             }
 
-            Section {
-                AIDisclaimerText()
-            }
         }
         .navigationTitle(plan.name)
         .navigationBarTitleDisplayMode(.large)
@@ -302,8 +286,9 @@ struct WeeklyTargetRow: View {
             } else {
                 HStack {
                     weekTitleSection
-                    Spacer()
+                    Spacer(minLength: DesignTokens.Spacing.sm)
                     targetDailyStepsSection
+                        .fixedSize()
                 }
             }
         }
@@ -360,18 +345,17 @@ struct CreatePlanSheet: View {
     @Environment(TrainingPlanService.self) private var planService
     @Environment(\.dismiss) private var dismiss
 
-    @State private var selectedGoal: TrainingGoalType = .reach10k
+    @State private var selectedGoal: TrainingGoal = .reach10k
     @State private var selectedLevel: FitnessLevel = .beginner
     @State private var daysPerWeek: Int = 5
-    @State private var isGenerating = false
-    @State private var error: AIServiceError?
+    @State private var saveFailed = false
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
                     Picker(L10n.localized("Goal", comment: "Training plan goal picker label"), selection: $selectedGoal) {
-                        ForEach(TrainingGoalType.allCases, id: \.self) { goal in
+                        ForEach(TrainingGoal.allCases, id: \.self) { goal in
                             VStack(alignment: .leading) {
                                 Text(goal.displayName)
                                 Text(goal.description)
@@ -415,39 +399,20 @@ struct CreatePlanSheet: View {
                     Text(L10n.localized("Availability", comment: "Training plan availability section header"))
                 }
 
-                if isGenerating {
-                    Section {
-                        HStack(spacing: DesignTokens.Spacing.sm) {
-                            ProgressView()
-                            Text(L10n.localized("Creating your personalized plan...", comment: "Training plan creation loading text"))
-                                .font(DesignTokens.Typography.subheadline)
-                                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        }
-                    }
-                } else if let error {
-                    Section {
-                        Text(error.localizedDescription)
-                            .foregroundStyle(DesignTokens.Colors.red)
-                            .font(DesignTokens.Typography.subheadline)
-                    }
-                }
-
-                Section {
-                    AIDisclaimerText()
-                }
             }
-            .disabled(isGenerating)
+            .disabled(planService.isCreating)
             .navigationTitle(L10n.localized("Create Plan", comment: "Create plan navigation title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(L10n.localized("Cancel", comment: "Cancel button")) { dismiss() }
-                        .disabled(isGenerating)
+                        .disabled(planService.isCreating)
                 }
 
                 ToolbarItem(placement: .confirmationAction) {
-                    if isGenerating {
+                    if planService.isCreating {
                         ProgressView()
+                            .accessibilityLabel(L10n.localized("Creating your personalized plan...", comment: "Training plan creation loading text"))
                     } else {
                         Button(L10n.localized("Create", comment: "Create button")) {
                             Task { await createPlan() }
@@ -455,26 +420,20 @@ struct CreatePlanSheet: View {
                     }
                 }
             }
-            .interactiveDismissDisabled(isGenerating)
+            .interactiveDismissDisabled(planService.isCreating)
+            .alert(
+                L10n.localized("Could not save your plan. Please try again.", comment: "Training plan save error"),
+                isPresented: $saveFailed
+            ) {}
         }
     }
 
     private func createPlan() async {
-        isGenerating = true
-        error = nil
-
-        do {
-            _ = try await planService.generatePlan(
-                goal: selectedGoal,
-                level: selectedLevel,
-                daysPerWeek: daysPerWeek
-            )
+        if await planService.createPlan(goal: selectedGoal, level: selectedLevel, daysPerWeek: daysPerWeek) {
             dismiss()
-        } catch {
-            self.error = error
+        } else {
+            saveFailed = true
         }
-
-        isGenerating = false
     }
 }
 
@@ -489,9 +448,9 @@ struct CreatePlanSheet: View {
         TrainingPlansView()
     }
     .environment(TrainingPlanService(
-        foundationModelsService: fmService,
-        healthKitService: HealthKitServiceFallback(demoModeStore: demoModeStore),
-        goalService: GoalService(persistence: persistence),
+        ai: fmService,
+        health: HealthKitServiceFallback(demoModeStore: demoModeStore),
+        goals: GoalService(persistence: persistence),
         modelContext: persistence.container.mainContext
     ))
     .environment(demoModeStore)

@@ -5,7 +5,15 @@ open gaps only. Procedures live in [docs/agents/](docs/agents/), engineering fai
 modes in [FOR_YOU_KNOW.md](FOR_YOU_KNOW.md), and release history in
 [CHANGELOG.md](CHANGELOG.md). Delete entries here when the source contradicts them.
 
-## Current state (2026-12-12)
+## Current state (2026-12-24)
+
+- Source 1.2.0 (76). The app computes every number, trend, target and suggestion. The on-device model may only reword one sentence, plan words or a reminder, and only for step users. Only the AI Coach needs Apple Intelligence. Measurements and open gaps are in the [journal](memory/2026-12-24.md).
+- [Formal verification](formal/README.md) covers 12 finite models and 28 independent negative controls.
+- App Store Connect on 2026-12-24, before this release: 1.1.2 is live, 1.1.3 (75) stayed in TestFlight.
+- The hosted privacy policy lives in another repository and does not mention that an imported GPX route stays on the phone until the user removes it. Needs the owner.
+- The site's theme switch can leave two open tabs disagreeing (steps in the journal). Needs the owner's decision before any change.
+
+## Previous state (2026-12-12)
 
 - Source 1.1.3 (75). [Formal verification](formal/README.md) covers 11 finite models, 22 independent negative controls and three recorded Swift trace families. See [regression coverage](docs/agents/regression-properties.md) for historical gaps.
 - The Watch advertises compact snapshots independently of the phone’s outgoing data. Keep legacy JSON and the common revision ordering. Serialized payload size does not measure radio traffic.
@@ -110,9 +118,7 @@ modes in [FOR_YOU_KNOW.md](FOR_YOU_KNOW.md), and release history in
   subscription", BRA price point `p:10006` (R$ 1,99, proceeds R$ 1,48), App Privacy `Data Not
   Collected` (`privacy.json`), privacy/support on AIPedometer's conhecendotudo.com.br pages, which the
   app's About links also open (`StoreListingTests`). Onboarding redesigned to the HIG (value, goal
-  presets, one-button "Connect Apple Health" pre-permission screen). A smart reminder suspended by the
-  old subscription, or by on-device AI becoming unavailable, resumes when the model is available
-  (`SettingsSideEffects.suspendedSmartReminderAction`, key `smartRemindersSuspended`). The site's
+  presets, one-button "Connect Apple Health" pre-permission screen). The site's
   AIPedometer policy for the paid app is live (conhecendotudo v0.9.3, image v19); github.io
   `privacy.html` points there. App Store Connect (2026-09-23): version 1.0.8, listing identical to the
   repo, `Data Not Collected` published, price R$ 1,99, 175 territories. The App Store Connect subscriptions (`premium.monthly`/`.yearly`) were never
@@ -229,7 +235,7 @@ modes in [FOR_YOU_KNOW.md](FOR_YOU_KNOW.md), and release history in
 - Entitlements are rewritten on every `xcodegen generate` by `Scripts/restore-entitlements.sh`;
   entitlement changes belong in that script. Hardened-process keys stay staged behind
   `ENHANCED_SECURITY_ENTITLEMENTS=1` until provisioning supports the capability.
-- In Release, `LaunchConfiguration.isOverridable` is unconditionally false: launch arguments and
+- In Release, `LaunchFlag.isOn` is always false: launch arguments and
   environment are attacker input through `devicectl`. Do not reintroduce Release overrides.
 - Because the project is XcodeGen-generated, new Swift files need `xcodegen generate`, and version
   fields must change in `project.yml` *before* generation or the built bundle keeps the old version.

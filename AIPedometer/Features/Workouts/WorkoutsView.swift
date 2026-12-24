@@ -7,12 +7,15 @@ struct WorkoutsView: View {
     @AppStorage(AppConstants.UserDefaultsKeys.activityTrackingMode) private var activityModeRaw = ActivityTrackingMode.steps.rawValue
     @AppStorage(AppConstants.UserDefaultsKeys.expeditionModeEnabled) private var expeditionModeEnabled = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(InsightService.self) private var insightService
-    @Environment(FoundationModelsService.self) private var aiService
-    @Environment(TrainingPlanService.self) private var trainingPlanService
+    @Environment(StepTrackingService.self) private var trackingService
     @Environment(WorkoutSessionController.self) private var workoutController
 
     @Query(WorkoutsView.recentCompletedWorkoutsDescriptor()) private var recentWorkouts: [WorkoutSession]
+    @Query(
+        filter: #Predicate<TrainingPlanRecord> { $0.deletedAt == nil },
+        sort: \TrainingPlanRecord.createdAt,
+        order: .reverse
+    ) private var plans: [TrainingPlanRecord]
 
     private static func recentCompletedWorkoutsDescriptor(limit: Int = 6) -> FetchDescriptor<WorkoutSession> {
         var descriptor = FetchDescriptor<WorkoutSession>(
@@ -24,11 +27,7 @@ struct WorkoutsView: View {
     }
 
     @State private var selectedWorkoutType: WorkoutType = .outdoorWalk
-    @State private var workoutRecommendation: AIWorkoutRecommendation?
-    @State private var recommendationError: AIServiceError?
-    @State private var isLoadingRecommendation = false
-    @State private var hasLoadedRecommendation = false
-    @State private var recommendationRequestID = UUID()
+    @State private var hasLoadedWeek = false
     @State private var importedRoute: ImportedRoute?
     @State private var isImportingRoute = false
     @State private var routeImportError: RouteImportError?
@@ -38,12 +37,6 @@ struct WorkoutsView: View {
 
     private var activityMode: ActivityTrackingMode {
         ActivityTrackingMode(rawValue: activityModeRaw) ?? .steps
-    }
-
-    private struct RecommendationTrigger: Hashable {
-        let aiAvailable: Bool
-        let activePlanID: UUID?
-        let activityMode: ActivityTrackingMode
     }
 
     private struct PresentedError {
@@ -99,9 +92,9 @@ struct WorkoutsView: View {
                     recoveryWorkoutSection
                 } else {
                     startWorkoutHero
+                    planSection
                 }
 
-                aiWorkoutSection
                 toolsSection
                 recentWorkoutsSection
             }
@@ -165,37 +158,18 @@ struct WorkoutsView: View {
                 comment: "Message explaining that discarding removes progress"
             ))
         }
-        .task {
+        // Read before the first frame: a task would add the route summary a frame late and push
+        // the cards below it.
+        .onAppear {
             if importedRoute == nil {
                 importedRoute = GPXRouteImporter.loadImportedRoute()
             }
         }
-        .task(id: RecommendationTrigger(
-            aiAvailable: aiService.availability.isAvailable,
-            activePlanID: activePlan?.id,
-            activityMode: activityMode
-        )) {
-            guard !LaunchConfiguration.isUITesting() else { return }
-
-            recommendationRequestID = UUID()
-            isLoadingRecommendation = false
-            workoutRecommendation = nil
-
-            if activePlan != nil {
-                hasLoadedRecommendation = true
-                recommendationError = nil
-                workoutRecommendation = nil
-                return
+        .task {
+            if trackingService.weeklySummaries.isEmpty {
+                await trackingService.refreshWeeklySummaries()
             }
-
-            guard aiService.availability.isAvailable else {
-                workoutRecommendation = nil
-                recommendationError = nil
-                hasLoadedRecommendation = false
-                return
-            }
-
-            await loadWorkoutRecommendation()
+            hasLoadedWeek = true
         }
     }
 
@@ -210,39 +184,44 @@ struct WorkoutsView: View {
 
     private var startWorkoutHero: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.mdPlus) {
-            ScrollView(.horizontal) {
-                HStack(spacing: DesignTokens.Spacing.sm) {
-                    ForEach(WorkoutType.allCases, id: \.self) { type in
-                        let isSelected = selectedWorkoutType == type
-                        Button {
-                            HapticService.shared.selection()
-                            withAnimation(reduceMotion ? nil : DesignTokens.Animation.snappy) {
-                                selectedWorkoutType = type
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal) {
+                    HStack(spacing: DesignTokens.Spacing.sm) {
+                        ForEach(WorkoutType.allCases, id: \.self) { type in
+                            let isSelected = selectedWorkoutType == type
+                            Button {
+                                HapticService.shared.selection()
+                                withAnimation(reduceMotion ? nil : DesignTokens.Animation.snappy) {
+                                    selectedWorkoutType = type
+                                    // A chip cut off by the edge slides fully into view when chosen.
+                                    proxy.scrollTo(type)
+                                }
+                            } label: {
+                                HStack(spacing: DesignTokens.Spacing.xsPlus) {
+                                    Image(systemName: type.icon)
+                                        .font(DesignTokens.Typography.subheadline.weight(.semibold))
+                                        .accessibilityHidden(true)
+                                    Text(type.displayName)
+                                        // One weight in both states: bold text is wider and would nudge every chip after it.
+                                        .font(DesignTokens.Typography.subheadline.weight(.semibold))
+                                        .lineLimit(1)
+                                }
+                                .foregroundStyle(isSelected ? DesignTokens.Colors.onAccent : DesignTokens.Colors.textPrimary)
+                                .padding(.horizontal, DesignTokens.Spacing.md)
+                                .padding(.vertical, DesignTokens.Spacing.sm)
+                                .frame(minHeight: DesignTokens.TouchTarget.minimum)
+                                .selectableGlassCapsule(isSelected: isSelected)
                             }
-                        } label: {
-                            HStack(spacing: DesignTokens.Spacing.xsPlus) {
-                                Image(systemName: type.icon)
-                                    .font(DesignTokens.Typography.subheadline.weight(.semibold))
-                                    .accessibilityHidden(true)
-                                Text(type.displayName)
-                                    .font(DesignTokens.Typography.subheadline.weight(isSelected ? .semibold : .medium))
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(isSelected ? DesignTokens.Colors.onAccent : DesignTokens.Colors.textPrimary)
-                            .padding(.horizontal, DesignTokens.Spacing.md)
-                            .padding(.vertical, DesignTokens.Spacing.sm)
-                            .frame(minHeight: DesignTokens.TouchTarget.minimum)
-                            .selectableGlassCapsule(isSelected: isSelected)
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
+                    .glassContainer(spacing: DesignTokens.Spacing.sm)
+                    .padding(.vertical, DesignTokens.Spacing.xxs)
                 }
-                .glassContainer(spacing: DesignTokens.Spacing.sm)
-                .padding(.horizontal, DesignTokens.Spacing.mdPlus)
-                .padding(.vertical, DesignTokens.Spacing.xxs)
+                .contentMargins(.horizontal, DesignTokens.Spacing.mdPlus, for: .scrollContent)
+                .scrollIndicators(.hidden)
             }
-            .scrollIndicators(.hidden)
 
             Button {
                 HapticService.shared.confirm()
@@ -277,12 +256,12 @@ struct WorkoutsView: View {
             workoutController.isPresenting = true
         } label: {
             HStack(spacing: DesignTokens.Spacing.md) {
-                Image(systemName: "figure.walk.motion")
-                    .font(DesignTokens.Typography.title3.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.success)
-                    .frame(width: DesignTokens.IconSize.touchTarget, height: DesignTokens.IconSize.touchTarget)
-                    .background(DesignTokens.Colors.success.opacity(0.15), in: Circle())
-                    .accessibilityHidden(true)
+                IconBadge(
+                    systemName: "figure.walk.motion",
+                    tint: DesignTokens.Colors.success,
+                    size: DesignTokens.IconSize.touchTarget,
+                    font: DesignTokens.Typography.title3.weight(.semibold)
+                )
 
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
                     Text(L10n.localized("Active Workout", comment: "Banner title for an active workout"))
@@ -365,15 +344,18 @@ struct WorkoutsView: View {
             }
             .controlSize(.large)
             .disabled(isHandlingRecovery)
-
-            if isHandlingRecovery {
-                ProgressView(
-                    L10n.localized(
-                        "Updating workout...",
-                        comment: "Progress status while resolving an unfinished workout"
+            // Drawn over the dimmed buttons: a row added under them would push the page down
+            // right after the tap.
+            .opacity(isHandlingRecovery ? 0.3 : 1)
+            .overlay {
+                if isHandlingRecovery {
+                    ProgressView(
+                        L10n.localized(
+                            "Updating workout...",
+                            comment: "Progress status while resolving an unfinished workout"
+                        )
                     )
-                )
-                .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
         }
         .padding(DesignTokens.Spacing.mdPlus)
@@ -383,60 +365,28 @@ struct WorkoutsView: View {
         .padding(.horizontal, DesignTokens.Spacing.mdPlus)
     }
 
-    // MARK: - AI Recommendation
+    // MARK: - Today's Plan
 
-    @ViewBuilder
-    private var aiWorkoutSection: some View {
-        if displayedRecommendation != nil || aiService.availability.isAvailable {
-            AIWorkoutCard(
-                recommendation: displayedRecommendation,
-                summary: displayedRecommendationSummary,
-                sourceTitle: activePlan?.name,
-                isLoading: isLoadingRecommendation && activePlan == nil,
-                hasLoadedRecommendation: hasLoadedRecommendation,
-                error: activePlan == nil ? recommendationError : nil,
-                canRefresh: activePlan == nil && aiService.availability.isAvailable,
-                onRefresh: { Task { await loadWorkoutRecommendation(forceRefresh: true) } },
-                unitName: activityMode.unitName,
-                onStartWorkout: { recommendation in
-                    startWorkout(type: selectedWorkoutType, targetSteps: recommendation.targetSteps)
-                }
-            )
-            .padding(.horizontal, DesignTokens.Spacing.mdPlus)
-        } else if case .unavailable(let reason) = aiService.availability {
-            AIAvailabilityBanner(reason: reason)
-                .padding(.horizontal, DesignTokens.Spacing.mdPlus)
-        }
+    private var activePlan: TrainingPlanRecord? {
+        plans.first(where: \.isActive)
     }
 
-    private func loadWorkoutRecommendation(forceRefresh: Bool = false) async {
-        guard aiService.availability.isAvailable else { return }
-        let requestID = UUID()
-        recommendationRequestID = requestID
-        let requestedMode = activityMode
-
-        isLoadingRecommendation = true
-        recommendationError = nil
-        defer {
-            if recommendationRequestID == requestID {
-                isLoadingRecommendation = false
-                hasLoadedRecommendation = true
-            }
+    private var planSection: some View {
+        let planned = activePlan.flatMap(WorkoutSuggestion.init)
+        let suggestion = planned ?? WorkoutSuggestion(
+            today: trackingService.todaySteps,
+            goal: trackingService.currentGoal,
+            recent: RecentActivity(trackingService.weeklySummaries, mode: activityMode),
+            isWeekend: Calendar.current.isDateInWeekend(.now)
+        )
+        let isLoading = planned == nil && !hasLoadedWeek && trackingService.weeklySummaries.isEmpty
+        return WorkoutPlanCard(suggestion: suggestion, mode: activityMode) {
+            HapticService.shared.confirm()
+            startWorkout(type: selectedWorkoutType, targetSteps: suggestion.target)
         }
-
-        do {
-            let recommendation = try await insightService.generateWorkoutRecommendation(forceRefresh: forceRefresh)
-            guard !Task.isCancelled, recommendationRequestID == requestID,
-                  activityMode == requestedMode, activePlan == nil,
-                  aiService.availability.isAvailable else { return }
-            workoutRecommendation = recommendation
-            recommendationError = nil
-        } catch {
-            guard !Task.isCancelled, recommendationRequestID == requestID,
-                  activityMode == requestedMode, activePlan == nil,
-                  aiService.availability.isAvailable else { return }
-            recommendationError = error
-        }
+        .redacted(reason: isLoading ? .placeholder : [])
+        .disabled(isLoading)
+        .padding(.horizontal, DesignTokens.Spacing.mdPlus)
     }
 
     // MARK: - Streamlined Tools (Training Plans, Routes & GPX, Expedition Mode)
@@ -455,15 +405,10 @@ struct WorkoutsView: View {
             TrainingPlansView()
         } label: {
             HStack(spacing: DesignTokens.Spacing.md) {
-                Image(systemName: "calendar.badge.plus")
-                    .font(DesignTokens.Typography.callout.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.accent)
-                    .frame(width: DesignTokens.IconSize.lg, height: DesignTokens.IconSize.lg)
-                    .background(DesignTokens.Colors.accentSoft, in: Circle())
-                    .accessibilityHidden(true)
+                IconBadge(systemName: "calendar.badge.plus", size: DesignTokens.IconSize.lg)
 
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
-                    Text(L10n.localized("AI Training Plans", comment: "Training plans card title"))
+                    Text(L10n.localized("Training Plans", comment: "Training plans navigation title"))
                         .font(DesignTokens.Typography.headline)
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
 
@@ -488,20 +433,15 @@ struct WorkoutsView: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier(A11yID.Workouts.trainingPlansCard)
         .accessibleCard(
-            label: L10n.localized("AI Training Plans", comment: "Training plans card title"),
-            hint: L10n.localized("Opens AI-powered training plan creation", comment: "Accessibility hint")
+            label: L10n.localized("Training Plans", comment: "Training plans navigation title"),
+            hint: L10n.localized("Opens your training plans", comment: "Accessibility hint for the training plans card")
         )
     }
 
     private var routeImportCard: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.md) {
             HStack(alignment: .top, spacing: DesignTokens.Spacing.md) {
-                Image(systemName: "map.fill")
-                    .font(DesignTokens.Typography.callout.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.mint)
-                    .frame(width: DesignTokens.IconSize.lg, height: DesignTokens.IconSize.lg)
-                    .background(DesignTokens.Colors.mint.opacity(0.14), in: Circle())
-                    .accessibilityHidden(true)
+                IconBadge(systemName: "map.fill", tint: DesignTokens.Colors.mint, size: DesignTokens.IconSize.lg)
 
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
                     Text(L10n.localized("Routes & GPX", comment: "Routes GPX card title"))
@@ -552,12 +492,7 @@ struct WorkoutsView: View {
     private var expeditionModeRow: some View {
         Toggle(isOn: $expeditionModeEnabled) {
             HStack(spacing: DesignTokens.Spacing.md) {
-                Image(systemName: "battery.100.bolt")
-                    .font(DesignTokens.Typography.callout.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.green)
-                    .frame(width: DesignTokens.IconSize.lg, height: DesignTokens.IconSize.lg)
-                    .background(DesignTokens.Colors.green.opacity(0.14), in: Circle())
-                    .accessibilityHidden(true)
+                IconBadge(systemName: "battery.100.bolt", tint: DesignTokens.Colors.green, size: DesignTokens.IconSize.lg)
 
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
                     Text(L10n.localized("Expedition Mode", comment: "Expedition Mode card title"))
@@ -625,9 +560,11 @@ struct WorkoutsView: View {
                     WorkoutCard(workout: workout)
                 }
             }
+            .scrollTargetLayout()
             .glassContainer(spacing: DesignTokens.Spacing.smPlus)
-            .padding(.horizontal, DesignTokens.Spacing.mdPlus)
         }
+        .contentMargins(.horizontal, DesignTokens.Spacing.mdPlus, for: .scrollContent)
+        .scrollTargetBehavior(.viewAligned)
         .scrollIndicators(.hidden)
     }
 
@@ -682,23 +619,6 @@ struct WorkoutsView: View {
         try GPXRouteImporter.importRoute(from: url)
     }
 
-    private var activePlan: TrainingPlanRecord? {
-        trainingPlanService.fetchActivePlans().first
-    }
-
-    private var displayedRecommendation: AIWorkoutRecommendation? {
-        if let activePlan {
-            return activePlan.currentWorkoutRecommendation
-        }
-        return workoutRecommendation
-    }
-
-    private var displayedRecommendationSummary: String? {
-        if let activePlan {
-            return activePlan.currentWorkoutRecommendationSummary
-        }
-        return workoutRecommendation.map { $0.intent.localizedDescription }
-    }
 }
 
 private struct RouteImportError: Identifiable {
@@ -871,44 +791,54 @@ struct RoutePreview: View {
 
 struct WorkoutCard: View {
     let workout: WorkoutSession
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .caption) private var cardWidth: CGFloat = DesignTokens.Sizing.workoutCardWidth
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.smPlus) {
-            HStack {
-                Image(systemName: workout.type.icon)
-                    .font(DesignTokens.Typography.callout.weight(.semibold))
-                    .foregroundStyle(workout.type.color)
-                    .frame(width: DesignTokens.IconSize.lg, height: DesignTokens.IconSize.lg)
-                    .background(workout.type.color.opacity(0.15), in: Circle())
-                    .accessibilityHidden(true)
-
-                Spacer()
-
+            // The date sits beside the badge, or under it once accessibility sizes need the full width.
+            let stacked = dynamicTypeSize.isAccessibilitySize
+            let header = stacked
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: DesignTokens.Spacing.xs))
+                : AnyLayout(HStackLayout())
+            header {
+                IconBadge(systemName: workout.type.icon, tint: workout.type.color, size: DesignTokens.IconSize.lg)
+                if !stacked { Spacer(minLength: DesignTokens.Spacing.sm) }
                 Text(formattedDate)
                     .font(DesignTokens.Typography.caption)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .lineLimit(1)
+                    .lineLimit(stacked ? nil : 1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Text(workout.type.displayName)
                 .font(DesignTokens.Typography.headline)
-                .lineLimit(1)
+                .lineLimit(2)
                 .minimumScaleFactor(0.85)
 
-            HStack(spacing: DesignTokens.Spacing.sm) {
-                statValue(icon: "figure.walk", value: workout.steps.formattedSteps)
-                statValue(icon: "clock", value: formattedDuration)
-                statValue(icon: "location", value: workout.distance.formattedDistance())
+            // One row while every value fits whole; otherwise one line each. A cut-off count or
+            // duration reads as a different number.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: DesignTokens.Spacing.sm) { stats }
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) { stats }
             }
             .font(DesignTokens.Typography.caption.weight(.medium).monospacedDigit())
             .foregroundStyle(DesignTokens.Colors.textSecondary)
         }
         .padding(DesignTokens.Spacing.md)
-        .frame(width: DesignTokens.Sizing.workoutCardWidth)
+        .frame(width: min(cardWidth, 300), alignment: .leading)
+        .frame(maxHeight: .infinity, alignment: .top)
         .calmCard()
         .accessibleCard(
             label: "\(workout.type.displayName), \(formattedDate), \(formattedDuration), \(workout.steps.formattedSteps) \(L10n.localized("Steps", comment: "Workout metric title")), \(workout.distance.formattedDistance())"
         )
+    }
+
+    @ViewBuilder
+    private var stats: some View {
+        statValue(icon: "figure.walk", value: workout.steps.formattedSteps)
+        statValue(icon: "clock", value: formattedDuration)
+        statValue(icon: "location", value: workout.distance.formattedDistance())
     }
 
     private func statValue(icon: String, value: String) -> some View {
@@ -959,19 +889,14 @@ extension WorkoutType {
     let demoModeStore = DemoModeStore()
     let healthKitService = HealthKitServiceFallback(demoModeStore: demoModeStore)
     let goalService = GoalService(persistence: persistence)
-    let dataStore = SharedDataStore()
-    let foundationModelsService = FoundationModelsService()
-    let insightService = InsightService(
-        foundationModelsService: foundationModelsService,
+    let trackingService = StepTrackingService(
         healthKitService: healthKitService,
+        motionService: MotionService(),
+        healthAuthorization: HealthKitAuthorization(),
         goalService: goalService,
-        dataStore: dataStore
-    )
-    let trainingPlanService = TrainingPlanService(
-        foundationModelsService: foundationModelsService,
-        healthKitService: healthKitService,
-        goalService: goalService,
-        modelContext: persistence.container.mainContext
+        badgeService: BadgeService(persistence: persistence),
+        dataStore: SharedDataStore(),
+        streakCalculator: StreakCalculator(stepAggregator: StepDataAggregator(), goalService: goalService)
     )
     let workoutController = WorkoutSessionController(
         modelContext: persistence.container.mainContext,
@@ -984,8 +909,6 @@ extension WorkoutType {
     }
     .modelContainer(persistence.container)
     .environment(demoModeStore)
-    .environment(foundationModelsService)
-    .environment(insightService)
-    .environment(trainingPlanService)
+    .environment(trackingService)
     .environment(workoutController)
 }

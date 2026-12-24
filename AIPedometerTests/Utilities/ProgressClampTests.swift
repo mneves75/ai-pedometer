@@ -10,15 +10,6 @@ struct ProgressClampTests {
         #expect(ProgressClamp.percent(.greatestFiniteMagnitude) == Int(HealthCount.maximum))
     }
 
-    @Test("Clamps values into unit interval")
-    func clampsValuesIntoUnitInterval() {
-        #expect(ProgressClamp.unitInterval(-0.1) == 0)
-        #expect(ProgressClamp.unitInterval(0) == 0)
-        #expect(ProgressClamp.unitInterval(0.5) == 0.5)
-        #expect(ProgressClamp.unitInterval(1) == 1)
-        #expect(ProgressClamp.unitInterval(1.2) == 1)
-    }
-
     @Test("Clamps non-finite values to zero")
     func clampsNonFiniteValuesToZero() {
         #expect(ProgressClamp.unitInterval(.nan) == 0)

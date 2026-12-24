@@ -1,6 +1,6 @@
 # Design System
 
-Source: Shared/DesignSystem/DesignTokens.swift, GlassModifiers, AccessibilityModifiers, and current SwiftUI usage.
+Source: Shared/DesignSystem/DesignTokens.swift, GlassModifiers, AccessibilityModifiers, AIPedometer/Core/DesignSystem, and current SwiftUI usage.
 This file captures the design tokens and component styling currently implemented in code.
 
 ## Typography

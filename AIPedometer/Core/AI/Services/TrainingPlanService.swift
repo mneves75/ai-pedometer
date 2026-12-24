@@ -3,618 +3,148 @@ import FoundationModels
 import Observation
 import SwiftData
 
-enum TrainingGoalType: String, Codable, Sendable, CaseIterable {
-    case startWalking = "start_walking"
-    case reach10k = "reach_10k"
-    case improveConsistency = "improve_consistency"
-    case buildEndurance = "build_endurance"
-    case weightManagement = "weight_management"
-    
-    var displayName: String {
-        aiGoal.localizedTitle
-    }
-    
-    var description: String {
-        switch self {
-        case .startWalking:
-            L10n.localized("Perfect for beginners looking to establish a daily walking habit", comment: "Training goal description")
-        case .reach10k:
-            L10n.localized("Progressively increase your daily steps to reach the 10K milestone", comment: "Training goal description")
-        case .improveConsistency:
-            L10n.localized("Focus on meeting your goals more days per week", comment: "Training goal description")
-        case .buildEndurance:
-            L10n.localized("Increase walking duration and intensity over time", comment: "Training goal description")
-        case .weightManagement:
-            L10n.localized("Structured plan to support your weight management journey", comment: "Training goal description")
-        }
-    }
-    
-    var aiGoal: TrainingGoal {
-        switch self {
-        case .startWalking:
-            return .startWalking
-        case .reach10k:
-            return .reach10k
-        case .improveConsistency:
-            return .improveConsistency
-        case .buildEndurance:
-            return .buildEndurance
-        case .weightManagement:
-            return .weightManagement
-        }
-    }
-}
+@Generable
+struct PlanWords: Sendable {
+    @Guide(description: "One or two sentences that introduce the plan")
+    let summary: String
 
-enum FitnessLevel: String, Codable, Sendable, CaseIterable {
-    case beginner
-    case intermediate
-    case advanced
-    
-    var displayName: String {
-        switch self {
-        case .beginner:
-            L10n.localized("Beginner", comment: "Fitness level")
-        case .intermediate:
-            L10n.localized("Intermediate", comment: "Fitness level")
-        case .advanced:
-            L10n.localized("Advanced", comment: "Fitness level")
-        }
-    }
-    
-    var description: String {
-        switch self {
-        case .beginner:
-            L10n.localized("New to regular exercise or returning after a break", comment: "Fitness level description")
-        case .intermediate:
-            L10n.localized("Currently active but looking to improve", comment: "Fitness level description")
-        case .advanced:
-            L10n.localized("Regularly active, ready for a challenge", comment: "Fitness level description")
-        }
+    @Guide(description: "One practical tip for each week, in order", .count(4))
+    let tips: [String]
+
+    /// Nil when any part does not fit the plan's screen.
+    var usable: PlanWords? {
+        let tips = tips.compactMap { $0.modelText(upTo: 160) }
+        guard let summary = summary.modelText(upTo: 280), tips.count == 4 else { return nil }
+        return PlanWords(summary: summary, tips: tips)
     }
 }
 
 @MainActor
 @Observable
 final class TrainingPlanService {
-    private let foundationModelsService: any FoundationModelsServiceProtocol
-    private let healthKitService: any HealthKitServiceProtocol
-    private let goalService: any GoalServiceProtocol
-    private let modelContext: ModelContext
-    private let saveModelContext: @MainActor (ModelContext) throws -> Void
-    private let userDefaults: UserDefaults
+    @ObservationIgnored private let ai: any FoundationModelsServiceProtocol
+    @ObservationIgnored private let health: any HealthKitServiceProtocol
+    @ObservationIgnored private let goals: any GoalServiceProtocol
+    @ObservationIgnored private let modelContext: ModelContext
+    @ObservationIgnored private let save: @MainActor (ModelContext) throws -> Void
+    @ObservationIgnored private let userDefaults: UserDefaults
 
-    private(set) var isGenerating = false
-    private(set) var lastError: AIServiceError?
-
-    /// Plan-list caches. `WorkoutsView` reads `fetchActivePlans()`/`fetchAllPlans()` from
-    /// computed properties evaluated several times per body pass; without these caches each
-    /// read was a synchronous SwiftData fetch on the main actor. All plan mutations go
-    /// through this service (`generatePlan` insert + `applyPlanMutation`), which are the
-    /// invalidation points. `TrainingPlanRecord.isActive` has no date component, so a cached
-    /// active list cannot expire between mutations.
-    @ObservationIgnored private var cachedActivePlans: [TrainingPlanRecord]?
-    @ObservationIgnored private var cachedAllPlans: [TrainingPlanRecord]?
+    private(set) var isCreating = false
 
     init(
-        foundationModelsService: any FoundationModelsServiceProtocol,
-        healthKitService: any HealthKitServiceProtocol,
-        goalService: any GoalServiceProtocol,
+        ai: any FoundationModelsServiceProtocol,
+        health: any HealthKitServiceProtocol,
+        goals: any GoalServiceProtocol,
         modelContext: ModelContext,
-        saveModelContext: @escaping @MainActor (ModelContext) throws -> Void = { try $0.save() },
+        save: @escaping @MainActor (ModelContext) throws -> Void = { try $0.save() },
         userDefaults: UserDefaults = .standard
     ) {
-        self.foundationModelsService = foundationModelsService
-        self.healthKitService = healthKitService
-        self.goalService = goalService
+        self.ai = ai
+        self.health = health
+        self.goals = goals
         self.modelContext = modelContext
-        self.saveModelContext = saveModelContext
+        self.save = save
         self.userDefaults = userDefaults
     }
-    
-    func generatePlan(
-        goal: TrainingGoalType,
-        level: FitnessLevel,
-        daysPerWeek: Int
-    ) async throws(AIServiceError) -> TrainingPlanRecord {
-        guard !isGenerating else {
-            throw AIServiceError.generationFailed(underlying: "Please try again in a moment")
-        }
-        if case .unavailable(let reason) = foundationModelsService.availability {
-            throw AIServiceError.modelUnavailable(reason)
-        }
-        guard foundationModelsService.availability.isAvailable else {
-            throw AIServiceError.sessionNotConfigured
-        }
-        
-        isGenerating = true
-        lastError = nil
-        defer { isGenerating = false }
-        
-        do {
-            let recentData = try await fetchRecentActivityData()
-            let prompt = buildPlanPrompt(
-                goal: goal,
-                level: level,
-                daysPerWeek: daysPerWeek,
-                recentData: recentData
-            )
 
-            let fallbackPlan = makeFallbackPlan(
-                goal: goal,
-                level: level,
-                daysPerWeek: daysPerWeek,
-                recentData: recentData
-            )
-            let resolvedPlan: AITrainingPlan
+    /// Saves a four-week plan. The app works out the targets; the on-device model may write the words.
+    ///
+    /// - Returns: False when the plan was not saved.
+    func createPlan(goal: TrainingGoal, level: FitnessLevel, daysPerWeek: Int) async -> Bool {
+        guard !isCreating else { return false }
+        isCreating = true
+        defer { isCreating = false }
 
-            do {
-                let aiPlan: AITrainingPlan = try await foundationModelsService.respond(
-                    to: prompt,
-                    as: AITrainingPlan.self
-                )
-                try validate(aiPlan: aiPlan, expectedGoal: goal, daysPerWeek: daysPerWeek)
-                resolvedPlan = localizedPlan(aiPlan, goal: goal)
-            } catch let error {
-                if Task.isCancelled {
-                    throw AIServiceError.generationFailed(underlying: "Cancelled")
-                }
-                guard shouldUseFallback(for: error) else {
-                    throw error
-                }
-                resolvedPlan = fallbackPlan
-                Loggers.ai.warning("ai.training_plan_fallback", metadata: [
-                    "goal": goal.rawValue,
-                    "level": level.rawValue,
-                    "reason": error.logDescription
-                ])
-            }
+        let recent = try? await RecentActivity.load(days: 14, from: health, goals: goals, userDefaults: userDefaults)
+        let targets = goal.dailyTargets(level: level, recentAverage: recent?.average, dailyGoal: goals.currentGoal)
+        let mode = ActivitySettings.current(userDefaults: userDefaults).activityMode
+        let words = await ai.words(for: mode, Self.prompt(goal, level)) { (words: PlanWords) in words.usable }
+            ?? PlanWords(summary: goal.description, tips: Self.tips)
 
-            if Task.isCancelled {
-                throw AIServiceError.generationFailed(underlying: "Cancelled")
-            }
-
-            let record = try createPlanRecord(from: resolvedPlan, goal: goal)
-            modelContext.insert(record)
-            defer { invalidatePlanCaches() }
-            do {
-                try saveModelContext(modelContext)
-            } catch {
-                modelContext.delete(record)
-                throw error
-            }
-
-            Loggers.ai.info("ai.training_plan_generated", metadata: [
-                "goal": goal.rawValue,
-                "level": level.rawValue,
-                "weeks": "\(resolvedPlan.weeklyTargets.count)"
-            ])
-            
-            return record
-        } catch let error as AIServiceError {
-            lastError = error
-            throw error
-        } catch {
-            let mappedError = AIServiceError.generationFailed(underlying: error.localizedDescription)
-            lastError = mappedError
-            throw mappedError
-        }
-    }
-    
-    func fetchActivePlans() -> [TrainingPlanRecord] {
-        cachedOrFetch(&cachedActivePlans, scope: "active") {
-            let descriptor = FetchDescriptor<TrainingPlanRecord>(
-                predicate: #Predicate { $0.deletedAt == nil && $0.status == "active" },
-                sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
-            )
-            return try modelContext.fetch(descriptor).filter(\.isActive)
-        }
-    }
-
-    func fetchAllPlans() -> [TrainingPlanRecord] {
-        cachedOrFetch(&cachedAllPlans, scope: "all") {
-            let descriptor = FetchDescriptor<TrainingPlanRecord>(
-                predicate: #Predicate { $0.deletedAt == nil },
-                sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
-            )
-            return try modelContext.fetch(descriptor)
-        }
-    }
-
-    private func cachedOrFetch(
-        _ cache: inout [TrainingPlanRecord]?,
-        scope: String,
-        fetch: () throws -> [TrainingPlanRecord]
-    ) -> [TrainingPlanRecord] {
-        if let cache {
-            return cache
-        }
-        do {
-            let plans = try fetch()
-            cache = plans
-            return plans
-        } catch {
-            // Do not cache the failure result; the next call should retry the fetch.
-            Loggers.ai.error("ai.training_plan_fetch_failed", metadata: [
-                "scope": scope,
-                "error": error.localizedDescription
-            ])
-            return []
-        }
-    }
-
-    private func invalidatePlanCaches() {
-        cachedActivePlans = nil
-        cachedAllPlans = nil
-    }
-    
-    func pausePlan(_ plan: TrainingPlanRecord) {
-        applyPlanMutation(
-            to: plan,
-            successEvent: "ai.training_plan_pause",
-            failureEvent: "ai.training_plan_pause_failed"
-        ) {
-            plan.status = TrainingPlanRecord.PlanStatus.paused.rawValue
-            plan.updatedAt = .now
-        }
-    }
-    
-    func resumePlan(_ plan: TrainingPlanRecord) {
-        applyPlanMutation(
-            to: plan,
-            successEvent: "ai.training_plan_resume",
-            failureEvent: "ai.training_plan_resume_failed"
-        ) {
-            plan.status = TrainingPlanRecord.PlanStatus.active.rawValue
-            plan.updatedAt = .now
-        }
-    }
-    
-    func completePlan(_ plan: TrainingPlanRecord) {
-        applyPlanMutation(
-            to: plan,
-            successEvent: "ai.training_plan_complete",
-            failureEvent: "ai.training_plan_complete_failed"
-        ) {
-            plan.status = TrainingPlanRecord.PlanStatus.completed.rawValue
-            plan.endDate = .now
-            plan.updatedAt = .now
-        }
-    }
-    
-    func deletePlan(_ plan: TrainingPlanRecord) {
-        applyPlanMutation(
-            to: plan,
-            successEvent: "ai.training_plan_delete",
-            failureEvent: "ai.training_plan_delete_failed"
-        ) {
-            plan.deletedAt = .now
-            plan.updatedAt = .now
-        }
-    }
-
-    private func applyPlanMutation(
-        to plan: TrainingPlanRecord,
-        successEvent: StaticString,
-        failureEvent: StaticString,
-        mutation: () -> Void
-    ) {
-        let previousStatus = plan.status
-        let previousEndDate = plan.endDate
-        let previousUpdatedAt = plan.updatedAt
-        let previousDeletedAt = plan.deletedAt
-        // Invalidate on success and on rollback alike — the cached arrays may hold the
-        // plan whose fields just changed either way.
-        defer { invalidatePlanCaches() }
-        mutation()
-        do {
-            try saveModelContext(modelContext)
-            Loggers.ai.info(successEvent)
-        } catch {
-            plan.status = previousStatus
-            plan.endDate = previousEndDate
-            plan.updatedAt = previousUpdatedAt
-            plan.deletedAt = previousDeletedAt
-            Loggers.ai.error(failureEvent, metadata: ["error": error.localizedDescription])
-        }
-    }
-}
-
-private extension TrainingPlanService {
-    
-    func fetchRecentActivityData() async throws -> [DailyStepSummary] {
-        guard HealthKitSyncSettings.isEnabled(userDefaults: userDefaults) else {
-            Loggers.sync.info("healthkit.fetch_skipped", metadata: [
-                "reason": "sync_disabled",
-                "scope": "training_plan_recent"
-            ])
-            return []
-        }
-        let settings = ActivitySettings.current(userDefaults: userDefaults)
-        let fallbackGoal = goalService.currentGoal
-        let summaries = try await healthKitService.fetchDailySummaries(
-            days: 14,
-            activityMode: settings.activityMode,
-            distanceMode: settings.distanceMode,
-            manualStepLength: settings.manualStepLength,
-            dailyGoal: fallbackGoal
-        )
-        return summaries.map { goalService.applyingHistoricalGoal(to: $0, fallback: fallbackGoal) }
-    }
-    
-    func buildPlanPrompt(
-        goal: TrainingGoalType,
-        level: FitnessLevel,
-        daysPerWeek: Int,
-        recentData: [DailyStepSummary]
-    ) -> String {
-        let unitLabel = ActivitySettings.current(userDefaults: userDefaults).activityMode.unitName
-        let languageInstruction = AppLanguage.promptInstruction()
-        let averageSteps = recentData.isEmpty ? 0 : recentData.reduce(0) { $0 + $1.steps } / recentData.count
-        let goalMetDays = recentData.count { $0.steps >= $0.goal }
-        let dataReliabilityNote = recentData.isEmpty
-            ? """
-
-            DATA RELIABILITY WARNING:
-            Recent activity data is unavailable (HealthKit sync disabled or still syncing). Avoid strong assumptions about past activity and keep the plan conservative.
-            """
-            : ""
-        
-        return """
-        Create a personalized training plan with the following parameters:
-
-        Language:
-        - \(languageInstruction)
-        
-        Goal: \(goal.displayName) (internal: \(goal.aiGoal.rawValue))
-        Fitness Level: \(level.displayName)
-        Available Days: \(daysPerWeek) days per week
-        
-        User's Current Status (last 14 days):
-        - Average daily \(unitLabel): \(averageSteps.formattedSteps)
-        - Goal achievement rate: \(recentData.isEmpty ? 0 : (goalMetDays * 100) / recentData.count)%
-        \(dataReliabilityNote)
-
-        Create a progressive 4-week plan that:
-        1. Starts at an achievable level based on current activity
-        2. Gradually increases intensity (5-10% per week)
-        3. Includes specific daily step targets for each week
-        4. Has clear milestones and checkpoints
-
-        Safety constraints:
-        - Do not provide medical advice or discuss injuries/conditions
-        - Avoid weight-loss promises or numbers; keep weight-management guidance general
-        - Keep the tone encouraging and non-judgmental
-
-        Keep the plan realistic and motivating.
-        """
-    }
-    
-    func createPlanRecord(from aiPlan: AITrainingPlan, goal: TrainingGoalType) throws(AIServiceError) -> TrainingPlanRecord {
-        let record = TrainingPlanRecord()
-        record.name = aiPlan.name
-        record.planDescription = aiPlan.planDescription
-        record.primaryGoal = goal.rawValue
-        record.startDate = .now
-        
-        do {
-            record.weeklyTargetsJSON = try JSONEncoder().encode(aiPlan.weeklyTargets)
-        } catch {
-            Loggers.ai.error("ai.training_plan_weekly_targets_encode_failed", metadata: [
-                "error": error.localizedDescription
-            ])
-            throw .invalidResponse
-        }
-        
-        if aiPlan.primaryGoal != goal.aiGoal {
-            Loggers.ai.warning("ai.training_plan_goal_mismatch", metadata: [
-                "requested_goal": goal.rawValue,
-                "ai_goal": aiPlan.primaryGoal.rawValue
-            ])
-        }
-        
-        return record
-    }
-
-    func validate(aiPlan: AITrainingPlan, expectedGoal: TrainingGoalType, daysPerWeek: Int) throws(AIServiceError) {
-        guard (1...7).contains(daysPerWeek) else {
-            throw .invalidResponse
-        }
-        guard aiPlan.primaryGoal == expectedGoal.aiGoal else {
-            throw .invalidResponse
-        }
-        guard (1...12).contains(aiPlan.durationWeeks) else {
-            throw .invalidResponse
-        }
-        guard aiPlan.durationWeeks == aiPlan.weeklyTargets.count else {
-            throw .invalidResponse
-        }
-        guard !aiPlan.weeklyTargets.isEmpty else {
-            throw .invalidResponse
-        }
-        guard !aiPlan.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              aiPlan.name.count <= 80,
-              !aiPlan.planDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              aiPlan.planDescription.count <= 280 else {
-            throw .invalidResponse
-        }
-
-        for (expectedWeek, target) in aiPlan.weeklyTargets.enumerated() {
-            guard target.weekNumber == expectedWeek + 1 else {
-                throw .invalidResponse
-            }
-            guard (1...daysPerWeek).contains(target.activeDaysRequired) else {
-                throw .invalidResponse
-            }
-            guard (1_000...50_000).contains(target.dailyStepTarget) else {
-                throw .invalidResponse
-            }
-            let trimmedFocusTip = target.focusTip.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedFocusTip.isEmpty, trimmedFocusTip.count <= 240 else {
-                throw .invalidResponse
-            }
-        }
-    }
-
-    func shouldUseFallback(for error: AIServiceError) -> Bool {
-        switch error {
-        case .sessionNotConfigured, .modelUnavailable:
-            return false
-        case .generationFailed, .tokenLimitExceeded, .guardrailViolation, .invalidResponse:
-            return true
-        }
-    }
-
-    func localizedPlan(_ aiPlan: AITrainingPlan, goal: TrainingGoalType) -> AITrainingPlan {
-        let localizedTargets = aiPlan.weeklyTargets.enumerated().map { index, target in
+        let plan = TrainingPlanRecord()
+        plan.name = goal.displayName
+        plan.planDescription = words.summary
+        plan.primaryGoal = goal.rawValue
+        plan.weeklyTargets = zip(targets, words.tips).enumerated().map { index, week in
             WeeklyTarget(
                 weekNumber: index + 1,
-                dailyStepTarget: target.dailyStepTarget,
-                activeDaysRequired: target.activeDaysRequired,
-                focusTip: localizedFocusTip(for: index)
+                dailyStepTarget: week.0,
+                activeDaysRequired: level == .beginner ? max(3, daysPerWeek - 1) : daysPerWeek,
+                focusTip: week.1
             )
         }
-
-        return AITrainingPlan(
-            name: goal.displayName,
-            planDescription: goal.description,
-            durationWeeks: localizedTargets.count,
-            weeklyTargets: localizedTargets,
-            primaryGoal: goal.aiGoal
-        )
-    }
-
-    func makeFallbackPlan(
-        goal: TrainingGoalType,
-        level: FitnessLevel,
-        daysPerWeek: Int,
-        recentData: [DailyStepSummary]
-    ) -> AITrainingPlan {
-        let targets = fallbackWeeklyTargets(
-            goal: goal,
-            level: level,
-            daysPerWeek: daysPerWeek,
-            recentData: recentData
-        )
-
-        return AITrainingPlan(
-            name: goal.displayName,
-            planDescription: goal.description,
-            durationWeeks: targets.count,
-            weeklyTargets: targets,
-            primaryGoal: goal.aiGoal
-        )
-    }
-
-    func fallbackWeeklyTargets(
-        goal: TrainingGoalType,
-        level: FitnessLevel,
-        daysPerWeek: Int,
-        recentData: [DailyStepSummary]
-    ) -> [WeeklyTarget] {
-        let baseline = max(
-            recentData.isEmpty
-                ? defaultBaseline(for: level)
-                : recentData.reduce(0) { $0 + $1.steps } / max(recentData.count, 1),
-            1_500
-        )
-        let desiredTarget = desiredTargetSteps(goal: goal, level: level, baseline: baseline)
-        let startMultiplier: Double
-        switch level {
-        case .beginner:
-            startMultiplier = 0.9
-        case .intermediate:
-            startMultiplier = 1.0
-        case .advanced:
-            startMultiplier = 1.08
-        }
-        let firstWeekTarget = min(
-            desiredTarget,
-            roundedStepTarget(Int(Double(baseline) * startMultiplier))
-        )
-        let activeDays = min(daysPerWeek, max(3, daysPerWeek - (level == .beginner ? 1 : 0)))
-
-        return (0..<4).map { index in
-            let progress = Double(index) / 3.0
-            let interpolatedTarget = Int(
-                Double(firstWeekTarget) + Double(desiredTarget - firstWeekTarget) * progress
-            )
-
-            return WeeklyTarget(
-                weekNumber: index + 1,
-                dailyStepTarget: roundedStepTarget(interpolatedTarget),
-                activeDaysRequired: activeDays,
-                focusTip: localizedFocusTip(for: index)
-            )
+        modelContext.insert(plan)
+        do {
+            try save(modelContext)
+            Loggers.ai.info("training_plan.created", metadata: ["goal": goal.rawValue])
+            return true
+        } catch {
+            modelContext.delete(plan)
+            Loggers.ai.error("training_plan.create_failed", metadata: ["error": error.localizedDescription])
+            return false
         }
     }
 
-    func desiredTargetSteps(goal: TrainingGoalType, level: FitnessLevel, baseline: Int) -> Int {
-        let currentGoal = goalService.currentGoal
-        let rawTarget: Int
-        switch goal {
-        case .startWalking:
-            rawTarget = max(4_000, baseline + 1_000)
-        case .reach10k:
-            rawTarget = max(10_000, currentGoal)
-        case .improveConsistency:
-            rawTarget = max(baseline, Int(Double(currentGoal) * 0.85))
-        case .buildEndurance:
-            rawTarget = max(baseline + 2_000, currentGoal)
-        case .weightManagement:
-            rawTarget = max(baseline + 1_500, Int(Double(currentGoal) * 0.9))
-        }
-
-        let levelAdjustment: Int
-        switch level {
-        case .beginner:
-            levelAdjustment = -500
-        case .intermediate:
-            levelAdjustment = 0
-        case .advanced:
-            levelAdjustment = 1_000
-        }
-
-        return roundedStepTarget(max(3_000, rawTarget + levelAdjustment))
+    func pausePlan(_ plan: TrainingPlanRecord) {
+        change(plan) { $0.planStatus = .paused }
     }
 
-    func defaultBaseline(for level: FitnessLevel) -> Int {
-        switch level {
-        case .beginner:
-            3_500
-        case .intermediate:
-            6_000
-        case .advanced:
-            8_000
+    func resumePlan(_ plan: TrainingPlanRecord) {
+        change(plan) { $0.planStatus = .active }
+    }
+
+    func completePlan(_ plan: TrainingPlanRecord) {
+        change(plan) {
+            $0.planStatus = .completed
+            $0.endDate = .now
         }
     }
 
-    func roundedStepTarget(_ value: Int) -> Int {
-        let bounded = min(max(value, 1_500), 50_000)
-        return Int((Double(bounded) / 250.0).rounded()) * 250
+    func deletePlan(_ plan: TrainingPlanRecord) {
+        change(plan) { $0.deletedAt = .now }
     }
 
-    func localizedFocusTip(for index: Int) -> String {
-        switch index {
-        case 0:
-            return L10n.localized(
+    /// A change that cannot be saved is undone, so the screen never shows a state that a relaunch would lose.
+    private func change(_ plan: TrainingPlanRecord, _ change: (TrainingPlanRecord) -> Void) {
+        let before = (status: plan.status, endDate: plan.endDate, updatedAt: plan.updatedAt, deletedAt: plan.deletedAt)
+        change(plan)
+        plan.updatedAt = .now
+        do {
+            try save(modelContext)
+        } catch {
+            (plan.status, plan.endDate, plan.updatedAt, plan.deletedAt) = before
+            Loggers.ai.error("training_plan.change_failed", metadata: ["error": error.localizedDescription])
+        }
+    }
+
+    private static func prompt(_ goal: TrainingGoal, _ level: FitnessLevel) -> String {
+        """
+        Write the words for a four-week activity plan. \
+        Goal: \(goal.rawValue.replacing("_", with: " ")). Level: \(level). \
+        A summary of one or two sentences, and one practical tip for each week, in order. \
+        The app already names the weeks and shows the numbers, so write neither.
+        """
+    }
+
+    /// The app's own tips, for when the on-device model has none.
+    private static var tips: [String] {
+        [
+            L10n.localized(
                 "Start a little below your limit and make the routine easy to repeat.",
                 comment: "Fallback focus tip for the first training week"
-            )
-        case 1:
-            return L10n.localized(
+            ),
+            L10n.localized(
                 "Add volume gradually and protect your recovery between sessions.",
                 comment: "Fallback focus tip for the second training week"
-            )
-        case 2:
-            return L10n.localized(
+            ),
+            L10n.localized(
                 "Keep your strongest routine and prioritize consistency.",
                 comment: "Fallback focus tip for the third training week"
-            )
-        default:
-            return L10n.localized(
+            ),
+            L10n.localized(
                 "Finish the block with steady effort and confident form.",
                 comment: "Fallback focus tip for the final training week"
             )
-        }
+        ]
     }
 }

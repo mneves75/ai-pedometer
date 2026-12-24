@@ -2,6 +2,12 @@ import SwiftUI
 
 @MainActor
 final class AppLifecycleCoordinator {
+    /// What the next activation owes. Only the launch activation may lean on work startup just did;
+    /// every return to the foreground needs the full refresh.
+    private enum ActiveWork {
+        case coveredByStartup, fullRefresh
+    }
+
     private struct ActiveRefresh {
         let id: Int
         let task: Task<Void, Never>
@@ -14,17 +20,15 @@ final class AppLifecycleCoordinator {
     private let refreshMotionAuthorization: () -> Void
     private let refreshAIAvailability: () -> Void
     private let refreshCoachSession: () -> Void
-    private let clearInsightCacheIfNeeded: () -> Void
     private let refreshTodayData: () async -> Void
     private let refreshStreak: () async -> Void
     private let performForegroundRefresh: () async -> Void
     private let flushSharedData: () -> Void
-    private let skipDataRefreshOnInitialActive: Bool
 
     private var currentPhase: ScenePhase?
     private var sceneGeneration = 0
     private var lastPhase: ScenePhase?
-    private var hasHandledInitialActive = false
+    private var nextActiveWork: ActiveWork
     private var nextActiveRefreshID = 0
     private var activeRefresh: ActiveRefresh?
 
@@ -36,7 +40,6 @@ final class AppLifecycleCoordinator {
         refreshMotionAuthorization: @escaping () -> Void,
         refreshAIAvailability: @escaping () -> Void,
         refreshCoachSession: @escaping () -> Void,
-        clearInsightCacheIfNeeded: @escaping () -> Void,
         refreshTodayData: @escaping () async -> Void,
         refreshStreak: @escaping () async -> Void,
         performForegroundRefresh: @escaping () async -> Void,
@@ -50,12 +53,11 @@ final class AppLifecycleCoordinator {
         self.refreshMotionAuthorization = refreshMotionAuthorization
         self.refreshAIAvailability = refreshAIAvailability
         self.refreshCoachSession = refreshCoachSession
-        self.clearInsightCacheIfNeeded = clearInsightCacheIfNeeded
         self.refreshTodayData = refreshTodayData
         self.refreshStreak = refreshStreak
         self.performForegroundRefresh = performForegroundRefresh
         self.flushSharedData = flushSharedData
-        self.skipDataRefreshOnInitialActive = skipDataRefreshOnInitialActive
+        self.nextActiveWork = skipDataRefreshOnInitialActive ? .coveredByStartup : .fullRefresh
     }
 
     func handle(scenePhase: ScenePhase) async {
@@ -73,7 +75,7 @@ final class AppLifecycleCoordinator {
             flushSharedData()
             lastPhase = scenePhase
             if scenePhase == .background {
-                hasHandledInitialActive = true
+                nextActiveWork = .fullRefresh
             }
             if let activeRefresh {
                 activeRefresh.task.cancel()
@@ -120,19 +122,18 @@ final class AppLifecycleCoordinator {
         // when no scene transition has reached us yet.
         let resolvedPhase = currentPhase ?? initialPhase
         if resolvedPhase != .active {
-            hasHandledInitialActive = true
+            nextActiveWork = .fullRefresh
         }
         await handle(scenePhase: resolvedPhase)
     }
 
     private func performActiveRefresh(generation: Int) async {
-        let shouldSkipStartupDuplicatedWork = skipDataRefreshOnInitialActive && !hasHandledInitialActive
-        hasHandledInitialActive = true
+        let work = nextActiveWork
+        nextActiveWork = .fullRefresh
 
-        if shouldSkipStartupDuplicatedWork {
+        if work == .coveredByStartup {
             refreshAIAvailability()
             refreshCoachSession()
-            clearInsightCacheIfNeeded()
             guard isCurrentActive(generation: generation) else { return }
             lastPhase = .active
             return
@@ -143,7 +144,6 @@ final class AppLifecycleCoordinator {
         refreshMotionAuthorization()
         refreshAIAvailability()
         refreshCoachSession()
-        clearInsightCacheIfNeeded()
         guard isCurrentActive(generation: generation) else { return }
 
         await refreshTodayData()

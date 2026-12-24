@@ -20,8 +20,6 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
-	<key>AppStoreID</key>
-	<string>$(APP_STORE_ID)</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>AI Pedometer needs access to steps, wheelchair pushes, distance, heart rate, and activity data to show your progress.</string>
 	<key>NSHealthUpdateUsageDescription</key>
