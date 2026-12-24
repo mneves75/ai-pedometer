@@ -1,7 +1,7 @@
 ---- MODULE TipJarPurchase ----
 EXTENDS Naturals
 
-CONSTANTS FIX_SETTLEMENT_GEN, FIX_INFLIGHT_UNVERIFIED
+CONSTANTS FIX_SETTLEMENT_GEN, FIX_INFLIGHT_UNVERIFIED, PENDING_EXPIRES
 
 VARIABLES
     loadState,
@@ -112,6 +112,21 @@ UnverifiedUpdate ==
     /\ purchaseState' = "idle"
     /\ UNCHANGED <<loadState, settlementGen, reconcileActive, reconcileCapturedGen, hasVerifiedUnfinished, everSettledSuccess, activePurchases, purchaseCount>>
 
+\* A parent declines, or nobody approves within a day. StoreKit reports neither.
+RequestLapses ==
+    /\ purchaseState = "pending"
+    /\ hasVerifiedUnfinished' = FALSE
+    /\ UNCHANGED <<loadState, purchaseState, marker, settlementGen, reconcileActive, reconcileCapturedGen, everSettledSuccess, activePurchases, purchaseCount>>
+
+\* The store gives up on a request after a day, when Apple has dropped it.
+ExpirePending ==
+    /\ PENDING_EXPIRES
+    /\ purchaseState = "pending"
+    /\ ~hasVerifiedUnfinished
+    /\ marker' = "none"
+    /\ purchaseState' = "idle"
+    /\ UNCHANGED <<loadState, settlementGen, reconcileActive, reconcileCapturedGen, hasVerifiedUnfinished, everSettledSuccess, activePurchases, purchaseCount>>
+
 \* User taps purchase when loaded and no purchase is in flight
 StartPurchase ==
     /\ loadState = "loaded"
@@ -139,6 +154,8 @@ Next ==
     \/ PurchaseReturnsPending
     \/ PurchaseReturnsUnverified
     \/ UnverifiedUpdate
+    \/ RequestLapses
+    \/ ExpirePending
     \/ TerminalDone
 
 Spec == Init /\ [][Next]_vars
@@ -153,4 +170,7 @@ MarkerMatchesState ==
     /\ (marker = "pending") <=> (purchaseState = "pending")
 
 NoConcurrentPurchases == activePurchases <= 1
+
+PendingHasAWayOut ==
+    (purchaseState = "pending" /\ ~hasVerifiedUnfinished) => ENABLED ExpirePending
 ====

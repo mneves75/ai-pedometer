@@ -1,6 +1,6 @@
 # State transitions and verification
 
-Run `bash Scripts/verify-tla-models.sh` with [EveryState](https://github.com/mattzcarey/everystate) on PATH. The script exhausts the finite graphs below, then turns off **one guard at a time**. Each configuration line such as `CHECK_GENERATION = TRUE \* NoPublicationAfterToggle` names the invariant that must fail with exit 12. A passing mutant, a different violation, a parsing error or a missing control fails the run. Expect 11 models and 22 rejected controls.
+Run `bash Scripts/verify-tla-models.sh` with [EveryState](https://github.com/mattzcarey/everystate) on PATH. The script exhausts the finite graphs below, then turns off **one guard at a time**. Each configuration line such as `CHECK_GENERATION = TRUE \* NoPublicationAfterToggle` names the invariant that must fail with exit 12. A passing mutant, a different violation, a parsing error or a missing control fails the run. Expect 12 models and 27 rejected controls.
 
 For example, a Motion fallback starts with sync off. The user turns sync on and off while the read is suspended. The final setting agrees with the original value, but the result belongs to a retired generation. To see the counterexample, run this from the repository root in Bash or zsh.
 
@@ -24,9 +24,10 @@ Each row describes a separate model. The checks cover reachable states within it
 | [WatchDeliveryOrder](tla/WatchDeliveryOrder.tla) · WatchSyncService and WatchPayloadAcceptanceState | Encode → queue → deliver in any order. Revision rollover changes sender before encoding. A retired sender stays retired. | Two senders, three revisions each, monotonic send clock. |
 | [WorkoutLifecycle](tla/WorkoutLifecycle.tla) · WorkoutSessionController | Orphan cleanup → preparing → active ↔ paused → terminating → completed → reset. One live owner, no promotion during termination, no late throttle write while paused. | Two start waiters, one stalled update and three throttle tokens. |
 | [WorkoutExport](tla/WorkoutExport.tla) · HealthKitService and HealthKitSyncService | Pending → lookup → create or reuse → save. Failure leaves the row retryable. Relaunch between creation and save must reuse the workout. | One exportable row, stable identifier, shared flight and lookup visibility of acknowledged writes. |
-| [InsightGeneration](tla/InsightGeneration.tla) · InsightService | Start → wait or cancel → success or transient error. Clearing the cache retires the old result. A processed cancellation releases the waiter. | Three cache generations and one waiter. |
-| [SmartReminderRecovery](tla/SmartReminderRecovery.tla) · SettingsSideEffects and SmartNotificationService | Enabled → suspended → automatic resume. Recheck AI at completion. A permission read preserves the saved preference. | Three Settings generations, one pending operation and three authorization categories. |
-| [TipJarPurchase](tla/TipJarPurchase.tla) · TipJarStore | Interrupted attempt → reconcile or settle. A verified transaction wins over a late reconciliation. No concurrent purchase. | Two purchases, one outstanding verification. Cancellation and product errors are outside the model. |
+| [SingleFlight](tla/SingleFlight.tla) · SingleFlightCache | Empty → working → answered, or empty again after a failure. A late answer to an old question changes nothing, and only one flight is live. | Two questions, three overlapping flights. |
+| [ReminderReconcile](tla/ReminderReconcile.tla) · ReminderService | A change → run → match iOS with the saved preference → optional words from the model. One run at a time. Once settled, iOS holds exactly what the user turned on, and only the user changes that. | One reminder, two runs. The app starts a run for every change it notices. |
+| [CoachTurn](tla/CoachTurn.tla) · CoachService | Send → running → finished, or retired when the conversation starts over. A retired turn adds no reply and cannot end a newer one. | Three turns, three conversations. |
+| [TipJarPurchase](tla/TipJarPurchase.tla) · TipJarStore | Interrupted attempt → reconcile or settle. A verified transaction wins over a late reconciliation. No concurrent purchase. A request nobody approves expires. | Two purchases, one outstanding verification. Apple drops an unapproved request within a day. Cancellation and product errors are outside the model. |
 
 ## Other stateful paths
 
@@ -37,13 +38,12 @@ These are source-level contracts to check with Swift tests and device flows. The
 | RootView, OnboardingView, MainTabView | Welcome → goal → permissions → dashboard. Skip and finish require a saved goal. Normalize selection between compact More and regular tabs. |
 | AppStartupCoordinator | Waiting → starting → complete. Cancellation before final sync allows a retry. Late cancellation must preserve completed startup. |
 | HealthKitAuthorization, MotionAuthorization | HealthKit may be unavailable, need a prompt or have been requested. A prior request cannot establish read access. Motion tracks authorization independently. |
-| HealthKitSyncService, HistoryAnalysisGate | Cold, incremental, manual or export-only sync → read → persist → update markers where applicable. Disabled sync interrupts work. History loading → error, empty or analysis only for the current request. |
+| HealthKitSyncService | Cold, incremental, manual or export-only sync → read → persist → update markers where applicable. Disabled sync interrupts work. |
 | MotionLiveMetricsSource, LiveActivityManager | Start → segment callbacks → stop or resume with a new token. Ignore old callbacks. Finish publishes final values, discard ends the card and relaunch sweeps orphans. |
 | WorkoutStateMachine, WorkoutSessionController | Failed preparation or discard → reset. Interrupted stored session → recover, finish or discard. A save failure must leave recovery possible. |
-| PersistenceController, GoalService, BadgeService | Retain a legacy store in place or open a new private store. Roll back failed goal changes. Persist a badge before celebration, then invalidate pending content on dismissal. |
-| FoundationModelsService, CoachService | Checking → available or unavailable. Send → stream → final response, error or retry. Reset retires render work and clears conversation state. |
-| TrainingPlanService | Generate → validate or fall back → persist. Active ↔ paused → completed or soft-deleted. Failed edits restore the previous fields and invalidate caches. |
-| NotificationService, SettingsView | Daily and smart preferences are distinct from system permission and pending requests. Test denial, retries, restored permission and failed scheduling separately. |
+| PersistenceController, GoalService, BadgeService | Retain a legacy store in place or open a new private store. Roll back failed goal changes. Persist a badge before celebrating it. |
+| FoundationModelsService, CoachService | Available ↔ unavailable, following the system. Stream → final response, error or retry. |
+| TrainingPlanService | Create → saved once, or not at all. Active ↔ paused → completed or soft-deleted. A change that cannot be saved is undone. |
 | GPXRouteImporter, GPXRouteParser, ImportedRouteStorage | Select → bounded parse → validate → store or reject. Segments must stay separate. Revalidate saved coordinates before rendering. |
 | WatchSyncClient, WatchSyncService, WidgetDataLoader | Activate → restore context → advertise capability. Use compact encoding only when supported. Test legacy decoding, failed sends, delivery throttles and day rollover when rendering cached data. |
 

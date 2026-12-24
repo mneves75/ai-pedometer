@@ -51,6 +51,7 @@ final class TipJarStore {
     private let maxRetryAttempts: Int
     private let initialRetryDelay: Duration
     private let pendingPurchaseDefaults: UserDefaults
+    private let now: () -> Date
     private let onTransactionEventHandled: @MainActor @Sendable (TipJarTransactionEvent) -> Void
     private var settlementGeneration: UInt64 = 0
     // The next three feed the formal trace only.
@@ -61,7 +62,12 @@ final class TipJarStore {
 
     private static let pendingPurchaseKey = "TipJarStore.pendingPurchase"
     private static let pendingPurchasePhaseKey = "TipJarStore.pendingPurchasePhase"
+    private static let pendingSinceKey = "TipJarStore.pendingSince"
     private static let verifiedSettlementKey = "TipJarStore.verifiedSettlement"
+
+    /// Apple drops an Ask to Buy request nobody approves within a day (https://support.apple.com/105055). StoreKit
+    /// reports neither that nor a parent saying no.
+    private static let longestWait: TimeInterval = 24 * 60 * 60
 
     private static var verificationFailureMessage: String {
         L10n.localized(
@@ -78,12 +84,14 @@ final class TipJarStore {
         maxRetryAttempts: Int = 3,
         initialRetryDelay: Duration = .milliseconds(500),
         pendingPurchaseDefaults: UserDefaults = .standard,
+        now: @escaping () -> Date = { .now },
         onTransactionEventHandled: @escaping @MainActor @Sendable (TipJarTransactionEvent) -> Void = { _ in }
     ) {
         self.driver = driver
         self.maxRetryAttempts = maxRetryAttempts
         self.initialRetryDelay = initialRetryDelay
         self.pendingPurchaseDefaults = pendingPurchaseDefaults
+        self.now = now
         self.onTransactionEventHandled = onTransactionEventHandled
         switch Self.storedPhase(in: pendingPurchaseDefaults) {
         case .attempting: purchaseState = .purchasing
@@ -119,6 +127,7 @@ final class TipJarStore {
     }
 
     func loadProduct() async {
+        releaseExpiredRequest()
         if case .loading = loadState {
             return
         }
@@ -213,7 +222,6 @@ final class TipJarStore {
         return nil
     }
 
-
     func purchase() async {
         guard product != nil, phase == nil else { return }
 
@@ -286,6 +294,23 @@ final class TipJarStore {
         } else {
             pendingPurchaseDefaults.removeObject(forKey: Self.pendingPurchaseKey)
             pendingPurchaseDefaults.removeObject(forKey: Self.pendingPurchasePhaseKey)
+        }
+        if phase == .pending {
+            pendingPurchaseDefaults.set(now(), forKey: Self.pendingSinceKey)
+        } else {
+            pendingPurchaseDefaults.removeObject(forKey: Self.pendingSinceKey)
+        }
+    }
+
+    private func releaseExpiredRequest() {
+        guard purchaseState == .pending else { return }
+        guard let since = pendingPurchaseDefaults.object(forKey: Self.pendingSinceKey) as? Date else {
+            // Stored by a version that kept no date.
+            persistPhase()
+            return
+        }
+        if now().timeIntervalSince(since) > Self.longestWait {
+            purchaseState = .idle
         }
     }
 

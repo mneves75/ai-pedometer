@@ -233,6 +233,26 @@ struct TipJarStoreTests {
         #expect(resolved.purchaseState == .idle)
     }
 
+    @Test("A request nobody approves blocks the button for a day, not for good", arguments: [false, true])
+    func unapprovedRequestExpires(storedByAnOlderVersion: Bool) async {
+        let tip = TipJarFixture()
+        await tip.driver.setPurchaseResult(.success(.pending))
+        await (await tip.makeStore()).purchase()
+        if storedByAnOlderVersion {
+            tip.defaults.defaults.removeObject(forKey: "TipJarStore.pendingSince")
+        }
+
+        let relaunched = await tip.makeStore()
+        tip.now += 24 * 60 * 60
+        await relaunched.loadProduct()
+        #expect(relaunched.purchaseState == .pending)
+
+        tip.now += 1
+        await relaunched.loadProduct()
+        #expect(relaunched.canPurchase)
+        #expect(await tip.makeStore().purchaseState == .idle)
+    }
+
     @Test("Markers written by installed apps are read", arguments: [
         (["TipJarStore.pendingPurchase": "bool"], TipJarStore.PurchaseState.pending),
         (["TipJarStore.pendingPurchase": "bool", "TipJarStore.verifiedSettlement": "tx"], .idle)
@@ -377,6 +397,7 @@ private enum PurchaseWithoutCharge: CaseIterable {
 private final class TipJarFixture {
     let driver: FakeTipJarDriver
     let defaults = TestUserDefaults()
+    var now = Date(timeIntervalSinceReferenceDate: 800_000_000)
     private var storeCount = 0
     private var handled: [TipJarTransactionEvent] = []
 
@@ -395,6 +416,7 @@ private final class TipJarFixture {
             maxRetryAttempts: 1,
             initialRetryDelay: .nanoseconds(1),
             pendingPurchaseDefaults: defaults.defaults,
+            now: { [unowned self] in now },
             onTransactionEventHandled: { [weak self] in self?.handled.append($0) }
         )
     }
