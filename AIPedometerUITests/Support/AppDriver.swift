@@ -107,14 +107,24 @@ final class AppDriver {
         return target
     }
 
-    /// Tapping the selected tab again returns its stack to the root.
-    func openTab(_ tab: MainTab, file: StaticString = #filePath, line: UInt = #line) {
-        var button = app.buttons[A11yID.tab(tab.rawValue)].firstMatch
+    /// One tap, for a test of what that tap does. `openTab` tries again.
+    func tapTab(_ tab: MainTab) {
+        button(for: tab).tap()
+    }
+
+    private func button(for tab: MainTab) -> XCUIElement {
+        let button = app.buttons[A11yID.tab(tab.rawValue)].firstMatch
         if !button.exists, let index = MainTab.phoneOrder.firstIndex(of: tab) {
             // SwiftUI can drop the identifier of a Tab label. The order is part of the navigation contract,
-            // and the screen marker below still proves which tab opened.
-            button = app.tabBars.buttons.element(boundBy: index)
+            // and the caller still proves which tab opened by its screen marker.
+            return app.tabBars.buttons.element(boundBy: index)
         }
+        return button
+    }
+
+    /// On iPhone, tapping the selected tab again returns its stack to the root.
+    func openTab(_ tab: MainTab, file: StaticString = #filePath, line: UInt = #line) {
+        let button = button(for: tab)
         let screen = element(tab.screen)
         for _ in 0..<2 {
             button.tap()
