@@ -1031,6 +1031,7 @@ struct StepTrackingServiceTests {
         defer { testDefaults.reset() }
         let (service, _) = makeService(healthKit: health, motion: MockMotionService(), userDefaults: testDefaults.defaults)
         await service.start()
+        _ = await service.refreshWeeklySummaries()
         #expect(!service.weeklySummaries.isEmpty)
 
         health.errorToThrow = CocoaError(.fileReadUnknown)

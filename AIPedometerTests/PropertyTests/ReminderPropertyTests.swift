@@ -23,8 +23,14 @@ struct ReminderPropertyTests {
             }
         }
         var today = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        // Without recent activity there is nothing to write about, so the app's own words stay.
+        let hasBeenActive = rng.nextBool(probability: 0.8)
+        let health = MockHealthKitService()
+        health.dailySummariesToReturn = [
+            DailyStepSummary(date: today - 86_400, steps: hasBeenActive ? 6_000 : 0, distance: 0, floors: 0, calories: 0, goal: 8_000)
+        ]
         let reminders = ReminderService(
-            delivery: ios, ai: ai, health: MockHealthKitService(), goals: FixedGoal(),
+            delivery: ios, ai: ai, health: health, goals: FixedGoal(),
             userDefaults: saved.defaults, now: { today }
         )
         var turnedOn: Set<String> = []
@@ -84,7 +90,8 @@ struct ReminderPropertyTests {
         ai.availability = .available
         modelAnswers(.success(Self.goodAnswer))
         await reminders.reconcile()
-        #expect(turnedOn.contains(ReminderService.smartID) == (ios.reminders[ReminderService.smartID]?.writtenOn == today))
+        let isPersonal = ios.reminders[ReminderService.smartID]?.writtenOn == today
+        #expect(isPersonal == (hasBeenActive && turnedOn.contains(ReminderService.smartID)))
         let callsToday = ai.prompts.count
         await reminders.reconcile()
         #expect(ai.prompts.count == callsToday)

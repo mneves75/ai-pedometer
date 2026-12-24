@@ -44,7 +44,9 @@ final class InsightService {
         insteadOf previous: String?,
         from cache: SingleFlightCache<String, String>
     ) async -> String? {
-        await cache.answer(to: prompt, refresh: previous != nil) { [ai] in
+        // Checked before the cache, which may hold a walking idea from before the user switched to pushes.
+        guard ai.canWrite(for: mode) else { return nil }
+        return await cache.answer(to: prompt, refresh: previous != nil) { [ai] in
             let another = previous.map { "\nSuggest something different from this: \($0)" } ?? ""
             return await ai.words(for: mode, prompt + another) { (sentence: ModelSentence) in
                 sentence.text.modelText(upTo: 160)
