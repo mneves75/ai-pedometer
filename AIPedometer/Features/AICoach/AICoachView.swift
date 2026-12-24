@@ -336,7 +336,7 @@ private struct AICoachStreamingBubbleView: View {
                             .font(DesignTokens.Typography.subheadline)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                     }
-                } else if AIStreamMarkdownAccumulator.fitsLiveMarkdownLimit(
+                } else if AIChatMarkdown.fitsLiveMarkdownLimit(
                     coachService.currentStreamedContent,
                     limit: CoachService.maxLiveMarkdownChars
                 ) {

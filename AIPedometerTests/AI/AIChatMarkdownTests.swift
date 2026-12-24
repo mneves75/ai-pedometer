@@ -18,47 +18,29 @@ struct AIChatMarkdownTests {
         #expect(htmlRendered.contains("Hello"))
         #expect(htmlRendered.contains("world"))
 
-        let prose = "If steps < 5,000 and > 2,000, add a short walk."
+        let prose = "If steps < 5,000 and > 2,000, add a short [walk](https://example.com)."
         let proseDoc = try AIChatMarkdown.parseDocument(from: prose)
-        let proseRendered = String(AIChatMarkdown.renderAttributedString(from: proseDoc).characters)
-        #expect(proseRendered.contains("< 5,000 and > 2,000"))
+        let proseRendered = AIChatMarkdown.renderAttributedString(from: proseDoc)
+        #expect(String(proseRendered.characters).contains("< 5,000 and > 2,000, add a short walk."))
+        #expect(proseRendered.runs.contains { $0.link != nil })
     }
 
-    @Test("Incremental streaming render matches full render (plain text + links)")
-    func incrementalRenderMatchesFullRender() throws {
-        let full = """
-        Hello **world**
-
-        - item 1
-        - item 2
-
-        `code`
-
-        [link](https://example.com)
-        """
-
-        var accumulator = AIStreamMarkdownAccumulator()
-
-        let chunks = [
-            "Hello **w",
-            "Hello **world**\n\n- item 1",
-            "Hello **world**\n\n- item 1\n- item 2\n\n`code`",
-            full
+    @Test(
+        "Live Markdown limit counts characters, not UTF-8 bytes",
+        arguments: [
+            String(repeating: "a", count: 8),
+            String(repeating: "a", count: 9),
+            String(repeating: "é", count: 8),
+            String(repeating: "é", count: 9),
+            String(repeating: "e\u{301}", count: 8),
+            String(repeating: "\r\n", count: 8),
+            String(repeating: "🏃‍♀️", count: 8),
+            String(repeating: "🏃‍♀️", count: 9),
+            "",
         ]
-
-        for chunk in chunks {
-            _ = accumulator.ingest(fullContent: chunk)
-        }
-
-        let incrementalDoc = accumulator.finalize()
-        let incrementalAttr = AIChatMarkdown.renderAttributedString(from: incrementalDoc)
-
-        let fullDoc = try AIChatMarkdown.parseDocument(from: full)
-        let fullAttr = AIChatMarkdown.renderAttributedString(from: fullDoc)
-
-        #expect(String(incrementalAttr.characters) == String(fullAttr.characters))
-        #expect(linkCount(incrementalAttr) == linkCount(fullAttr))
-        #expect(linkCount(fullAttr) >= 1)
+    )
+    func liveMarkdownLimitMatchesCharacterCount(content: String) {
+        #expect(AIChatMarkdown.fitsLiveMarkdownLimit(content, limit: 8) == (content.count <= 8))
     }
 
     @Test("Preserves loose-list ordinals and processing-instruction hyphen semantics under full Markdown parsing")
@@ -88,15 +70,5 @@ struct AIChatMarkdownTests {
         let rendered = String(AIChatMarkdown.renderAttributedString(from: doc).characters)
         #expect(rendered.contains("tail"))
         #expect(!rendered.contains("<div>"))
-    }
-
-    private func linkCount(_ attributed: AttributedString) -> Int {
-        var count = 0
-        for run in attributed.runs {
-            if run.link != nil {
-                count += 1
-            }
-        }
-        return count
     }
 }
