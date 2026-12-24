@@ -35,7 +35,7 @@ Build 77. Build 76 stayed in internal TestFlight. The app now works out every nu
 - Reminders, live counting, startup, workouts, the Coach and the Tip Jar each keep their state in one place. [Twelve bounded models](formal/README.md) check them, and 28 deliberate faults are all caught.
 - Settings and onboarding share one goal picker, and the three onboarding pages share one layout.
 - Code that only the app uses is no longer compiled into the widgets and the watch app.
-- CI builds and tests in one step and reads the sources directly for CodeQL. UI tests cover the same checks in 11 journeys instead of 34 tests.
+- CI builds and tests in one step and reads the sources directly for CodeQL. UI tests cover the same checks in 11 journeys instead of 34 tests, and a new one checks pushed screens.
 - CI also runs one UI test on an iPad, in a job of its own.
 - 54 unit tests that checked nothing, or copied another test, are gone.
 - pnpm 12.30.1, codeql-action 4.39.7 and upload-pages-artifact 5.0.1.
