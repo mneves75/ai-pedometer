@@ -23,7 +23,7 @@ The first App Store release has no What's New text.
 
 Canonical file: `store/app-store/privacy.json` (`asc web privacy` format).
 
-- Data collection: `Data Not Collected`. Nothing is sent to the developer or third parties; Apple processes
+- Data collection: `Data Not Collected`. No health data is sent to the developer or third parties; Apple serves the map behind an imported route and processes
   the App Store purchase and the optional tip as an independent controller.
 - Used for tracking: `No`
 

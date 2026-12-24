@@ -23,7 +23,7 @@ A primeira versão na App Store não tem texto de Novidades.
 
 Arquivo canônico: `store/app-store/privacy.json` (formato `asc web privacy`).
 
-- Coleta de dados: `Dados não coletados`. Nada é enviado ao desenvolvedor nem a terceiros; a Apple processa
+- Coleta de dados: `Dados não coletados`. Nenhum dado de saúde é enviado ao desenvolvedor nem a terceiros; a Apple fornece o mapa da rota importada e processa
   a compra na App Store e a gorjeta opcional como controladora independente.
 - Usado para rastreamento: `Não`
 
