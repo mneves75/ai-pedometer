@@ -5,7 +5,15 @@ open gaps only. Procedures live in [docs/agents/](docs/agents/), engineering fai
 modes in [FOR_YOU_KNOW.md](FOR_YOU_KNOW.md), and release history in
 [CHANGELOG.md](CHANGELOG.md). Delete entries here when the source contradicts them.
 
-## Current state (2026-12-12)
+## Current state (2026-12-24)
+
+- Source 1.2.0 (76). The app computes every number, trend, target and suggestion. The on-device model may only reword one sentence, plan words or a reminder, and only for step users. Only the AI Coach needs Apple Intelligence. Measurements and open gaps are in the [journal](memory/2026-12-24.md).
+- [Formal verification](formal/README.md) covers 12 finite models and 28 independent negative controls.
+- App Store Connect on 2026-12-24, before this release: 1.1.2 is live, 1.1.3 (75) stayed in TestFlight.
+- The hosted privacy policy lives in another repository and does not mention that an imported GPX route stays on the phone until the user removes it. Needs the owner.
+- The site's theme switch can leave two open tabs disagreeing (steps in the journal). Needs the owner's decision before any change.
+
+## Previous state (2026-12-12)
 
 - Source 1.1.3 (75). [Formal verification](formal/README.md) covers 11 finite models, 22 independent negative controls and three recorded Swift trace families. See [regression coverage](docs/agents/regression-properties.md) for historical gaps.
 - The Watch advertises compact snapshots independently of the phone’s outgoing data. Keep legacy JSON and the common revision ordering. Serialized payload size does not measure radio traffic.
