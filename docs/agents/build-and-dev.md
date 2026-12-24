@@ -48,10 +48,9 @@
 - `asc validate testflight --app "<APP_ID_ASC>" --build-id "<BUILD_ID>" --output table`: remote TestFlight readiness once a processed build exists.
 - Full simulator E2E: select available dedicated iPhone/watch IDs with Argent, then
   run `E2E_IOS_UDID="<selected-iphone-id>" E2E_WATCH_UDID="<selected-watch-id>" bash Scripts/e2e-simulator.sh`.
-  For an explicit iPhone-only run, use `E2E_IOS_UDID="<selected-iphone-id>" E2E_ENABLE_WATCH=0 bash Scripts/e2e-simulator.sh`.
-  Local IDs are required; `CI=true` alone does not enable auto-selection. Only
-  GitHub-hosted Actions runners auto-select. The script rejects obsolete
-  `E2E_IOS_DEST`/`E2E_WATCH_DEST` overrides so test and recovery targets cannot diverge.
+  Leave out `E2E_WATCH_UDID` for an iPhone-only run, and add selectors such as
+  `-only-testing:AIPedometerUITests` to run part of the suite. Local IDs are required;
+  only GitHub-hosted Actions runners choose a simulator themselves.
 - Build/install on physical device by name (no hardcoded UDID): `bash Scripts/install-on-device.sh --device-name <DeviceName>`
 - Build/install on iPhone + explicit install/verify on paired Watch: `bash Scripts/install-on-device.sh --device-name <DeviceName> --watch-name "<Apple Watch Name>" --launch`
 - Retry/timeout knobs for flaky device/watch connectivity:

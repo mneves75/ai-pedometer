@@ -2,9 +2,8 @@ name: CodeQL
 
 on:
   push:
-    branches: [master, main]
+    branches: [master]
   pull_request:
-    branches: [master, main]
   schedule:
     - cron: "17 4 * * 1"
 
@@ -14,23 +13,19 @@ permissions:
 concurrency:
   group: codeql-${{ github.ref }}
   # Superseded PR runs may be cancelled; a pushed commit on the default branch must finish,
-  # because delivery requires a completed CI run for that exact SHA.
+  # because delivery requires a completed CodeQL run for that exact SHA.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   analyze:
-    name: Analyze (${{ matrix.language }})
+    name: Analyze (swift)
+    # CodeQL cannot read Swift 6.4 yet, so this image must be one with Xcode 26.
     runs-on: macos-15
-    timeout-minutes: 90
+    timeout-minutes: 45
     permissions:
       actions: read
       contents: read
       security-events: write
-    strategy:
-      fail-fast: false
-      matrix:
-        language: [swift]
-
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,28 +34,40 @@ jobs:
 
       - uses: ./.github/actions/apple-tools
 
-      - name: Generate Xcode project
-        run: |
-          xcodegen generate
-          bash Scripts/verify-entitlements.sh
-
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
-          languages: ${{ matrix.language }}
+          languages: swift
 
-      - name: Build for CodeQL
+      # CodeQL only needs the compiler to read every file. Its tracer runs whatever it wraps as Intel code
+      # under Rosetta, so the compiler gets it and nothing else does.
+      - name: Type-check the app, the widgets and the watch app
+        env:
+          DYLD_INSERT_LIBRARIES: ''
         run: |
-          xcodebuild \
-            -scheme AIPedometer \
-            -configuration Debug \
-            -destination 'generic/platform=iOS Simulator' \
-            ARCHS=arm64 \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            build
+          typecheck() {
+            local module="$1" sdk="$2" target="$3"
+            find "${module}" Shared -name '*.swift' -print0 | xargs -0 \
+              env DYLD_INSERT_LIBRARIES="${SEMMLE_PRELOAD_libtrace}" "$(xcrun --find swiftc)" \
+              -typecheck -wmo -parse-as-library -module-name "${module}" \
+              -sdk "$(xcrun --sdk "${sdk}" --show-sdk-path)" -target "${target}" \
+              -swift-version 6 -enable-upcoming-feature ExistentialAny -D DEBUG
+          }
+          typecheck AIPedometer iphonesimulator arm64-apple-ios26.0-simulator & checks=($!)
+          typecheck AIPedometerWidgets iphonesimulator arm64-apple-ios26.0-simulator & checks+=($!)
+          typecheck AIPedometerWatch watchsimulator arm64-apple-watchos26.0-simulator & checks+=($!)
+          for check in "${checks[@]}"; do wait "${check}"; done
+
+          # A file the compiler never read would pass as a file without alerts.
+          git ls-files -- 'AIPedometer/*.swift' 'AIPedometerWidgets/*.swift' 'AIPedometerWatch/*.swift' 'Shared/*.swift' |
+            while IFS= read -r file; do
+              [[ -f "${CODEQL_EXTRACTOR_SWIFT_SOURCE_ARCHIVE_DIR}${PWD}/${file}" ]] || {
+                echo "::error file=${file}::CodeQL did not read this file"
+                exit 1
+              }
+            done
 
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
-          category: "/language:${{ matrix.language }}"
+          category: "/language:swift"
