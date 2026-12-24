@@ -65,9 +65,10 @@ enum GPXRouteParser {
     static let plausibleElevationMeters: ClosedRange<Double> = -12_000...12_000
 
     /// Bounds a route name wherever it comes from: a `<name>` element, the filename fallback, or a
-    /// route stored by a build that predates the bound.
+    /// route stored by a build that predates the bound. Counts Unicode scalars: one `Character` can
+    /// carry any number of combining marks.
     static func boundedRouteName(_ name: String) -> String {
-        String(name.prefix(maxRouteNameCharacters))
+        String(name.unicodeScalars.prefix(maxRouteNameCharacters))
     }
 
     static func parse(

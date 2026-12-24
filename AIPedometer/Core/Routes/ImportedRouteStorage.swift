@@ -14,7 +14,7 @@ enum ImportedRouteStorage {
         // Builds before the name/filename bounds stored them at full length; apply on the way out too.
         let boundedName = GPXRouteParser.boundedRouteName(route.name)
         let boundedFilename = GPXRouteParser.boundedRouteName(route.sourceFilename)
-        guard boundedName.count != route.name.count || boundedFilename.count != route.sourceFilename.count else {
+        guard boundedName != route.name || boundedFilename != route.sourceFilename else {
             return route
         }
         return ImportedRoute(
