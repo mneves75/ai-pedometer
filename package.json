@@ -4,5 +4,5 @@
     "check:full": "bash Scripts/preflight.sh --with-tests",
     "audit:deps": "pnpm audit --audit-level moderate"
   },
-  "packageManager": "pnpm@12.29.0"
+  "packageManager": "pnpm@12.30.1"
 }
