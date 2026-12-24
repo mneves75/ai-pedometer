@@ -16,7 +16,7 @@ AIPedometer is a modern step tracking application featuring **on-device AI coach
 - **Step Tracking** — HealthKit integration with real-time pedometer, Apple Watch merging, flights climbed, and latest heart-rate display
 - **Daily and Weekly Advice** — The app computes every number and trend; Apple Foundation Models may reword the advice on device
 - **AI Coach** — Personalized coaching with local Markdown rendering and resilient fallback behavior
-- **Training Plans** — Weekly targets computed from your recent activity, on every device; the on-device model may name and describe the plan
+- **Training Plans** — Weekly targets computed from your recent activity, with or without Apple Intelligence; the on-device model may name and describe the plan
 - **Workouts** — Live workout tracking with history, plans, Expedition Mode, and GPX route import for long walks or hikes
 - **watchOS App** — Companion app that mirrors the phone's daily step snapshot
 - **Widgets** — Lock screen and Home Screen widgets
@@ -189,7 +189,7 @@ We welcome contributions! See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
 
 ## Version
 
-**1.2.0 (76)** computes its own advice, workout ideas and training plans, so they work on every device. Apple Intelligence only rewords them, and only the AI Coach needs it.
+**1.2.0 (76)** computes its own advice, workout ideas and training plans, so only the AI Coach needs Apple Intelligence. Elsewhere Apple Intelligence may reword a sentence.
 
 See the [release history](CHANGELOG.md), [measurement and testing guide](docs/agents/testing.md), [state models](formal/README.md) and [regression coverage](docs/agents/regression-properties.md). A version in source does not establish App Store availability.
 

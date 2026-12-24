@@ -29,14 +29,14 @@ NavigationSplitView sidebar:
 
 ## Dashboard
 - Daily header
-- Daily suggestion card, on every device (Apple Intelligence may reword it and can offer another)
+- Daily suggestion card, with or without Apple Intelligence (it may reword it and can offer another)
 - Progress ring
 - Stats grid with distance, calories, floors, latest heart rate, and streak
 - Profile button routes to Settings
 
 ## History
 - Weekly summary chart
-- Weekly trend card, on every device (Apple Intelligence may reword the advice)
+- Weekly trend card, with or without Apple Intelligence (it may reword the advice)
 - Daily history rows
 - Empty/loading/error states
 
