@@ -9,10 +9,19 @@ struct AIInsightCard: View {
 
     @State private var isExpanded = false
 
+    /// Never read: drawn redacted while the insight generates. The lengths match a typical answer.
+    private static let placeholder = DailyInsight(
+        greeting: "A short greeting for today.",
+        highlight: "A factual observation about today's progress, usually about two lines long.",
+        suggestion: "One actionable suggestion, about a sentence and a half long on a phone.",
+        encouragement: "An encouraging closing statement of similar length."
+    )
+
     var body: some View {
         AICard(
             title: L10n.localized("AI Insight", comment: "AI insight card header"),
             value: insight,
+            placeholder: Self.placeholder,
             isLoading: isLoading,
             error: error,
             loadingTitle: L10n.localized("Generating insight...", comment: "AI insight loading state"),
@@ -58,11 +67,20 @@ struct WeeklyTrendCard: View {
 
     @State private var isExpanded = false
 
+    /// Never read: drawn redacted while the analysis generates.
+    private static let placeholder = WeeklyTrendAnalysis(
+        summary: "A summary of the week's activity in one or two sentences of text.",
+        trend: .stable,
+        observation: "A specific observation about the patterns noticed this week.",
+        recommendation: "An actionable recommendation for next week."
+    )
+
     var body: some View {
         AICard(
             title: L10n.localized("Weekly Trend", comment: "Weekly trend card header"),
             symbol: "chart.line.uptrend.xyaxis",
             value: analysis,
+            placeholder: Self.placeholder,
             isLoading: isLoading,
             error: error,
             loadingTitle: L10n.localized("Analyzing week...", comment: "Weekly trend loading state"),

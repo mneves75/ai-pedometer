@@ -307,39 +307,31 @@ private struct AICoachStreamingBubbleView: View {
     let onStreamUpdate: () -> Void
 
     var body: some View {
-        HStack(alignment: .top, spacing: DesignTokens.Spacing.sm) {
-            Image(systemName: "sparkles")
-                .font(DesignTokens.Typography.caption.weight(.semibold))
-                .foregroundStyle(DesignTokens.Colors.accent)
-                .frame(width: DesignTokens.IconSize.sm, height: DesignTokens.IconSize.sm)
-                .accessibilityHidden(true)
-
-            VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
-                if coachService.currentStreamedContent.isEmpty {
-                    HStack(spacing: DesignTokens.Spacing.xs) {
-                        ProgressView()
-                            .controlSize(.small)
-                        Text(L10n.localized("Thinking...", comment: "AI Coach thinking state"))
-                            .font(DesignTokens.Typography.subheadline)
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    }
-                } else if AIStreamMarkdownAccumulator.fitsLiveMarkdownLimit(
-                    coachService.currentStreamedContent,
-                    limit: CoachService.maxLiveMarkdownChars
-                ) {
-                    Text(coachService.currentStreamedRenderedContent)
-                } else {
-                    Text(coachService.currentStreamedContent)
-                        .font(DesignTokens.Typography.body)
-                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+        // Same bubble as the finished message, so the text keeps its line breaks when the stream
+        // ends; the hidden timestamp reserves the line the finished message adds.
+        ChatBubble(isUser: false) {
+            if coachService.currentStreamedContent.isEmpty {
+                HStack(spacing: DesignTokens.Spacing.xs) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(L10n.localized("Thinking...", comment: "AI Coach thinking state"))
+                        .font(DesignTokens.Typography.subheadline)
+                        .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
+            } else if AIStreamMarkdownAccumulator.fitsLiveMarkdownLimit(
+                coachService.currentStreamedContent,
+                limit: CoachService.maxLiveMarkdownChars
+            ) {
+                Text(coachService.currentStreamedRenderedContent)
+            } else {
+                Text(coachService.currentStreamedContent)
+                    .font(DesignTokens.Typography.body)
+                    .foregroundStyle(DesignTokens.Colors.textPrimary)
             }
-
-            Spacer()
+        } footer: {
+            ChatTimestamp(date: .now)
+                .hidden()
         }
-        .padding(DesignTokens.Spacing.md)
-        .calmCard(cornerRadius: DesignTokens.CornerRadius.lg)
-        .frame(maxWidth: .infinity, alignment: .leading)
         .onChange(of: coachService.currentStreamedContent) { _, _ in
             onStreamUpdate()
         }
@@ -409,51 +401,21 @@ struct ChatMessageView: View {
     private var isUser: Bool { message.role == .user }
 
     var body: some View {
-        HStack(alignment: .top, spacing: DesignTokens.Spacing.sm) {
-            if isUser { Spacer(minLength: DesignTokens.Sizing.chatBubbleGutter) }
-
-            if !isUser {
-                Image(systemName: "sparkles")
-                    .font(DesignTokens.Typography.caption.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.accent)
-                    .frame(width: DesignTokens.IconSize.sm, height: DesignTokens.IconSize.sm)
-                    .accessibilityHidden(true)
-            }
-
-            VStack(alignment: isUser ? .trailing : .leading, spacing: DesignTokens.Spacing.xxs) {
-                Group { messageContent }
-                    .padding(.horizontal, DesignTokens.Spacing.md)
-                    .padding(.vertical, DesignTokens.Spacing.smPlus)
-                    .background(
-                        isUser
-                            ? AnyShapeStyle(DesignTokens.Colors.accent)
-                            : AnyShapeStyle(DesignTokens.Colors.surfaceElevated),
-                        in: RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.lg, style: .continuous)
-                    )
-                    .overlay {
-                        if !isUser {
-                            RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.lg, style: .continuous)
-                                .strokeBorder(DesignTokens.Colors.borderMuted.opacity(0.45), lineWidth: 0.75)
-                        }
-                    }
-
-                if let terminalError = message.terminalError, !isUser {
-                    Label {
-                        Text(terminalError.partialResponseNotice)
-                            .font(DesignTokens.Typography.caption)
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                    }
-                    .foregroundStyle(DesignTokens.Colors.warning)
-                    .accessibilityIdentifier("ai_coach_partial_message_notice")
+        ChatBubble(isUser: isUser) {
+            messageContent
+        } footer: {
+            if let terminalError = message.terminalError, !isUser {
+                Label {
+                    Text(terminalError.partialResponseNotice)
+                        .font(DesignTokens.Typography.caption)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
                 }
-
-                Text(message.timestamp.formatted(date: .omitted, time: .shortened))
-                    .font(DesignTokens.Typography.caption2.monospacedDigit())
-                    .foregroundStyle(DesignTokens.Colors.textTertiary)
+                .foregroundStyle(DesignTokens.Colors.warning)
+                .accessibilityIdentifier("ai_coach_partial_message_notice")
             }
 
-            if !isUser { Spacer(minLength: DesignTokens.Sizing.chatBubbleGutter) }
+            ChatTimestamp(date: message.timestamp)
         }
     }
 
@@ -470,6 +432,59 @@ struct ChatMessageView: View {
                 .font(DesignTokens.Typography.body)
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
         }
+    }
+}
+
+/// One chat row: the coach mark for assistant turns, the bubble, and whatever sits under it.
+private struct ChatBubble<Content: View, Footer: View>: View {
+    let isUser: Bool
+    @ViewBuilder let content: () -> Content
+    @ViewBuilder let footer: () -> Footer
+
+    var body: some View {
+        HStack(alignment: .top, spacing: DesignTokens.Spacing.sm) {
+            if isUser {
+                Spacer(minLength: DesignTokens.Sizing.chatBubbleGutter)
+            } else {
+                Image(systemName: "sparkles")
+                    .font(DesignTokens.Typography.caption.weight(.semibold))
+                    .foregroundStyle(DesignTokens.Colors.accent)
+                    .frame(width: DesignTokens.IconSize.sm, height: DesignTokens.IconSize.sm)
+                    .accessibilityHidden(true)
+            }
+
+            VStack(alignment: isUser ? .trailing : .leading, spacing: DesignTokens.Spacing.xxs) {
+                Group(content: content)
+                    .padding(.horizontal, DesignTokens.Spacing.md)
+                    .padding(.vertical, DesignTokens.Spacing.smPlus)
+                    .background(
+                        isUser
+                            ? AnyShapeStyle(DesignTokens.Colors.accent)
+                            : AnyShapeStyle(DesignTokens.Colors.surfaceElevated),
+                        in: RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.lg, style: .continuous)
+                    )
+                    .overlay {
+                        if !isUser {
+                            RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.lg, style: .continuous)
+                                .strokeBorder(DesignTokens.Colors.borderMuted.opacity(0.45), lineWidth: 0.75)
+                        }
+                    }
+
+                footer()
+            }
+
+            if !isUser { Spacer(minLength: DesignTokens.Sizing.chatBubbleGutter) }
+        }
+    }
+}
+
+private struct ChatTimestamp: View {
+    let date: Date
+
+    var body: some View {
+        Text(date.formatted(date: .omitted, time: .shortened))
+            .font(DesignTokens.Typography.caption2.monospacedDigit())
+            .foregroundStyle(DesignTokens.Colors.textTertiary)
     }
 }
 

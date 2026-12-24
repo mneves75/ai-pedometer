@@ -231,44 +231,34 @@ struct AboutView: View {
     }
 
     private var supportButtonLabel: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: DesignTokens.Spacing.sm) {
+        let title = Text(L10n.localized("Buy me a coffee", comment: "Tip jar button title"))
+            .font(DesignTokens.Typography.subheadline.weight(.semibold))
+            .foregroundStyle(DesignTokens.Colors.onAccent)
+            .lineLimit(1)
+            .minimumScaleFactor(0.9)
+        // The spinner takes the price's place while purchasing, so the title never moves.
+        let price = Text(tipPriceText)
+            .font(DesignTokens.Typography.subheadline.weight(.semibold))
+            .foregroundStyle(DesignTokens.Colors.onAccent.opacity(0.9))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .opacity(tipJarStore.isPurchasing ? 0 : 1)
+            .overlay {
                 if tipJarStore.isPurchasing {
                     ProgressView()
                         .tint(DesignTokens.Colors.onAccent)
                         .controlSize(.small)
                 }
-                Text(L10n.localized("Buy me a coffee", comment: "Tip jar button title"))
-                    .font(DesignTokens.Typography.subheadline.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.onAccent)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.9)
+            }
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: DesignTokens.Spacing.sm) {
+                title
                 Spacer()
-                Text(tipPriceText)
-                    .font(DesignTokens.Typography.subheadline.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.onAccent.opacity(0.9))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .layoutPriority(1)
+                price.layoutPriority(1)
             }
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
-                HStack(spacing: DesignTokens.Spacing.sm) {
-                    if tipJarStore.isPurchasing {
-                        ProgressView()
-                            .tint(DesignTokens.Colors.onAccent)
-                            .controlSize(.small)
-                    }
-                    Text(L10n.localized("Buy me a coffee", comment: "Tip jar button title"))
-                        .font(DesignTokens.Typography.subheadline.weight(.semibold))
-                        .foregroundStyle(DesignTokens.Colors.onAccent)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.9)
-                }
-                Text(tipPriceText)
-                    .font(DesignTokens.Typography.subheadline.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.onAccent.opacity(0.9))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
+                title
+                price
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

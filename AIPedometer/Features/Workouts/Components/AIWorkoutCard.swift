@@ -13,10 +13,21 @@ struct AIWorkoutCard: View {
     let unitName: String
     var onStartWorkout: (AIWorkoutRecommendation) -> Void
 
+    /// Never read: drawn redacted while the plan generates, so the tools below do not move.
+    private static let placeholder = AIWorkoutRecommendation(
+        intent: .maintain,
+        difficulty: 2,
+        rationale: "",
+        targetSteps: 4_500,
+        estimatedMinutes: 30,
+        suggestedTimeOfDay: .anytime
+    )
+
     var body: some View {
         AICard(
             title: L10n.localized("Today's Plan", comment: "AI workout card header"),
             value: recommendation,
+            placeholder: Self.placeholder,
             isLoading: isLoading || (recommendation == nil && !hasLoadedRecommendation),
             error: error,
             loadingTitle: L10n.localized("Generating plan...", comment: "AI workout loading state"),

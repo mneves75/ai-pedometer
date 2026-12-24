@@ -165,7 +165,9 @@ struct WorkoutsView: View {
                 comment: "Message explaining that discarding removes progress"
             ))
         }
-        .task {
+        // Read before the first frame: a task would add the route summary a frame late and push
+        // the cards below it.
+        .onAppear {
             if importedRoute == nil {
                 importedRoute = GPXRouteImporter.loadImportedRoute()
             }
@@ -225,7 +227,8 @@ struct WorkoutsView: View {
                                     .font(DesignTokens.Typography.subheadline.weight(.semibold))
                                     .accessibilityHidden(true)
                                 Text(type.displayName)
-                                    .font(DesignTokens.Typography.subheadline.weight(isSelected ? .semibold : .medium))
+                                    // One weight in both states: bold text is wider and would nudge every chip after it.
+                                    .font(DesignTokens.Typography.subheadline.weight(.semibold))
                                     .lineLimit(1)
                             }
                             .foregroundStyle(isSelected ? DesignTokens.Colors.onAccent : DesignTokens.Colors.textPrimary)
@@ -365,15 +368,18 @@ struct WorkoutsView: View {
             }
             .controlSize(.large)
             .disabled(isHandlingRecovery)
-
-            if isHandlingRecovery {
-                ProgressView(
-                    L10n.localized(
-                        "Updating workout...",
-                        comment: "Progress status while resolving an unfinished workout"
+            // Drawn over the dimmed buttons: a row added under them would push the page down
+            // right after the tap.
+            .opacity(isHandlingRecovery ? 0.3 : 1)
+            .overlay {
+                if isHandlingRecovery {
+                    ProgressView(
+                        L10n.localized(
+                            "Updating workout...",
+                            comment: "Progress status while resolving an unfinished workout"
+                        )
                     )
-                )
-                .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
         }
         .padding(DesignTokens.Spacing.mdPlus)

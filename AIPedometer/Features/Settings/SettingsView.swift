@@ -25,8 +25,11 @@ struct SettingsView: View {
     @Environment(\.scenePhase) private var scenePhase
     private let appVersion = AppVersion()
     @State private var showGoalEditor = false
+    /// The status from the last read in this launch. Starting from it puts the permission notice
+    /// in place on the first frame, instead of pushing the rows below it once the read returns.
+    private static var lastNotificationStatus: UNAuthorizationStatus?
     /// `nil` until the first read, so no permission notice flashes before the status is known.
-    @State private var notificationStatus: UNAuthorizationStatus?
+    @State private var notificationStatus = SettingsView.lastNotificationStatus
     @State private var showNotificationAlert = false
     @State private var notificationAlertMessage = ""
     @State private var notificationAlertOffersSettings = false
@@ -82,6 +85,9 @@ struct SettingsView: View {
         .task {
             await refreshNotificationStatus()
             await healthAuthorization.refreshStatus()
+        }
+        .onChange(of: notificationStatus) { _, status in
+            Self.lastNotificationStatus = status
         }
         .task(id: aiService.availability.isAvailable) {
             await enforceSmartReminderAccessIfNeeded()
@@ -714,11 +720,11 @@ private struct SelectableSettingsRow: View {
                     }
                 }
                 Spacer()
-                if isSelected {
-                    Image(systemName: "checkmark")
-                        .foregroundStyle(DesignTokens.Colors.accent)
-                        .fontWeight(.semibold)
-                }
+                // Always laid out: the detail text keeps its line breaks when the choice changes.
+                Image(systemName: "checkmark")
+                    .foregroundStyle(DesignTokens.Colors.accent)
+                    .fontWeight(.semibold)
+                    .opacity(isSelected ? 1 : 0)
             }
         }
         .buttonStyle(.plain)

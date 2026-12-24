@@ -11,6 +11,8 @@ struct AICard<Value, Content: View>: View {
     let title: String
     var symbol = "sparkles"
     let value: Value?
+    /// Typical content, drawn redacted while loading so the card already has its loaded size.
+    let placeholder: Value
     let isLoading: Bool
     let error: AIServiceError?
     let loadingTitle: String
@@ -26,7 +28,10 @@ struct AICard<Value, Content: View>: View {
             if let error {
                 AIErrorRow(message: error.localizedDescription, onRetry: onRetry)
             } else if isLoading {
-                loadingContent
+                content(placeholder)
+                    .redacted(reason: .placeholder)
+                    .disabled(true)
+                    .accessibilityHidden(true)
             } else if let value {
                 content(value)
             } else {
@@ -54,39 +59,27 @@ struct AICard<Value, Content: View>: View {
 
             Spacer()
 
-            if let refresh, value != nil, !isLoading {
-                Button(action: refresh.action) {
-                    Image(systemName: "arrow.clockwise")
-                        .font(DesignTokens.Typography.footnote.weight(.medium))
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        .frame(width: DesignTokens.IconSize.touchTarget, height: DesignTokens.IconSize.touchTarget)
+            // One fixed slot for the spinner and the refresh button, so the header keeps its
+            // height in every state and nothing below it moves when the answer arrives.
+            ZStack {
+                if isLoading, error == nil {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel(loadingTitle)
+                } else if let refresh, value != nil, error == nil {
+                    Button(action: refresh.action) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(DesignTokens.Typography.footnote.weight(.medium))
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                            .frame(width: DesignTokens.IconSize.touchTarget, height: DesignTokens.IconSize.touchTarget)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(refresh.label)
+                    .accessibilityHint(refresh.hint)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(refresh.label)
-                .accessibilityHint(refresh.hint)
             }
+            .frame(width: DesignTokens.IconSize.touchTarget, height: DesignTokens.IconSize.touchTarget)
         }
-    }
-
-    private var loadingContent: some View {
-        VStack(alignment: .leading, spacing: DesignTokens.Spacing.smPlus) {
-            HStack(spacing: DesignTokens.Spacing.sm) {
-                ProgressView()
-                    .controlSize(.small)
-
-                Text(loadingTitle)
-                    .font(DesignTokens.Typography.subheadline)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-            }
-
-            RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.xs, style: .continuous)
-                .fill(DesignTokens.Colors.textQuaternary.opacity(0.45))
-                .frame(height: 14)
-                .frame(maxWidth: 220)
-                .accessibilityHidden(true)
-        }
-        .frame(maxWidth: .infinity, minHeight: 68, alignment: .topLeading)
-        .padding(.vertical, DesignTokens.Spacing.xs)
     }
 }
 

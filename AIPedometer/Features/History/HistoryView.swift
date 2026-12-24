@@ -54,15 +54,17 @@ struct HistoryView: View {
                 await loadData(forceRefreshAnalysis: false)
             }
             .refreshable {
-                await loadData(forceRefreshAnalysis: true)
+                await loadData(forceRefreshAnalysis: true, keepsContent: true)
             }
     }
 
-    private func loadData(forceRefreshAnalysis: Bool = false) async {
+    /// `keepsContent` is for pull-to-refresh: the week already on screen stays under the system
+    /// refresh indicator instead of collapsing to the skeleton and back.
+    private func loadData(forceRefreshAnalysis: Bool = false, keepsContent: Bool = false) async {
         loadGeneration &+= 1
         let generation = loadGeneration
         let isCurrent: @MainActor () -> Bool = { loadGeneration == generation }
-        isLoading = true
+        isLoading = !keepsContent || trackingService.weeklySummaries.isEmpty
         loadError = nil
         resetWeeklyAnalysis()
         guard healthKitSyncEnabled else {
@@ -153,66 +155,25 @@ struct HistoryView: View {
         } else if trackingService.weeklySummaries.isEmpty {
             emptyState.scrollsWhenTooTall()
         } else {
-            scrollContent
+            scrollContent(summaries: trackingService.weeklySummaries, showsTrend: true)
         }
     }
 
+    /// The real cards over a typical week, redacted: same rows, paddings and chart height as the
+    /// loaded screen, so nothing moves when the summaries arrive.
     private var loadingState: some View {
-        ScrollView {
-            VStack(spacing: DesignTokens.Spacing.lg) {
-                VStack(alignment: .leading, spacing: DesignTokens.Spacing.lg) {
-                    VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
-                        Text(L10n.localized("Daily Average", comment: "History chart headline for 7-day daily average"))
-                            .font(DesignTokens.Typography.footnote.weight(.medium))
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+        scrollContent(summaries: Self.placeholderSummaries, showsTrend: false)
+            .redacted(reason: .placeholder)
+            .disabled(true)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(L10n.localized("Loading history...", comment: "Loading indicator text"))
+    }
 
-                        Text(8420.formattedSteps)
-                            .font(.system(.largeTitle, design: .rounded, weight: .bold))
-                            .monospacedDigit()
-                            .redacted(reason: .placeholder)
-                    }
-
-                    RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.md, style: .continuous)
-                        .fill(DesignTokens.Colors.textQuaternary.opacity(0.35))
-                        .frame(height: DesignTokens.Sizing.chartHeight)
-                }
-                .padding(DesignTokens.Spacing.mdPlus)
-                .calmCard()
-
-                VStack(spacing: DesignTokens.Spacing.none) {
-                    ForEach(0..<5, id: \.self) { index in
-                        HStack(spacing: DesignTokens.Spacing.md) {
-                            Circle()
-                                .fill(DesignTokens.Colors.textQuaternary.opacity(0.45))
-                                .frame(width: 18, height: 18)
-
-                            RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.xs, style: .continuous)
-                                .fill(DesignTokens.Colors.textQuaternary.opacity(0.4))
-                                .frame(width: 110, height: 16)
-
-                            Spacer()
-
-                            RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.xs, style: .continuous)
-                                .fill(DesignTokens.Colors.textQuaternary.opacity(0.4))
-                                .frame(width: 72, height: 16)
-                        }
-                        .padding(.horizontal, DesignTokens.Spacing.mdPlus)
-                        .padding(.vertical, DesignTokens.Spacing.md)
-
-                        if index < 4 {
-                            Divider()
-                                .padding(.leading, DesignTokens.Spacing.mdPlus)
-                        }
-                    }
-                }
-                .calmCard()
-            }
-            .padding(.horizontal, DesignTokens.Spacing.mdPlus)
-            .padding(.top, DesignTokens.Spacing.sm)
+    /// Seven empty days: the chart stays flat until real counts arrive.
+    private static let placeholderSummaries: [DailyStepSummary] = (0..<7).compactMap { offset in
+        Calendar.current.date(byAdding: .day, value: -offset, to: Calendar.current.startOfDay(for: .now)).map {
+            DailyStepSummary(date: $0, steps: 0, distance: 0, floors: 0, calories: 0, goal: 10_000)
         }
-        .tabBarAwareScrollContentBottomInset()
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L10n.localized("Loading history...", comment: "Loading indicator text"))
     }
 
     private func errorState(message: String) -> some View {
@@ -330,12 +291,12 @@ struct HistoryView: View {
         }
     }
 
-    private var scrollContent: some View {
+    private func scrollContent(summaries: [DailyStepSummary], showsTrend: Bool) -> some View {
         ScrollView {
             VStack(spacing: DesignTokens.Spacing.lg) {
-                weeklySummaryCard
-                dailyBreakdownCard
-                aiTrendCard
+                weeklySummaryCard(summaries)
+                dailyBreakdownCard(summaries)
+                if showsTrend { aiTrendCard }
             }
             .padding(.horizontal, DesignTokens.Spacing.mdPlus)
             .padding(.top, DesignTokens.Spacing.sm)
@@ -362,8 +323,7 @@ struct HistoryView: View {
         }
     }
 
-    private var weeklySummaryCard: some View {
-        let summaries = trackingService.weeklySummaries
+    private func weeklySummaryCard(_ summaries: [DailyStepSummary]) -> some View {
         let selectedSummary = summaries.first { $0.date == selectedSummaryID }
         let average = summaries.isEmpty ? 0 : summaries.reduce(0) { $0 + $1.steps } / summaries.count
         let goalMetCount = summaries.count(where: \.goalMet)
@@ -412,7 +372,7 @@ struct HistoryView: View {
                 )
             }
 
-            barChart
+            barChart(summaries)
         }
         .padding(DesignTokens.Spacing.mdPlus)
         .calmCard()
@@ -426,8 +386,7 @@ struct HistoryView: View {
         )
     }
 
-    private var barChart: some View {
-        let summaries = trackingService.weeklySummaries
+    private func barChart(_ summaries: [DailyStepSummary]) -> some View {
         let goalReference = summaries.last?.goal ?? trackingService.currentGoal
         let maxSteps = max(summaries.maxStepsValue, goalReference, 1)
 
@@ -507,8 +466,8 @@ struct HistoryView: View {
         .motionAwareAnimation(DesignTokens.Animation.smooth, value: animateChart)
     }
 
-    private var dailyBreakdownCard: some View {
-        let sorted = trackingService.weeklySummaries.sortedByDateDescending
+    private func dailyBreakdownCard(_ summaries: [DailyStepSummary]) -> some View {
+        let sorted = summaries.sortedByDateDescending
         return VStack(spacing: DesignTokens.Spacing.none) {
             ForEach(Array(sorted.enumerated()), id: \.element.id) { index, summary in
                 HistoryRow(summary: summary, activityMode: activityMode)
