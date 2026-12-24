@@ -24,6 +24,7 @@ Build 76. The app now works out every number, trend, target and headline itself.
 - The tip button stayed disabled for good after a purchase that could not be verified, or after an Ask to Buy request nobody answered.
 - A cancelled HealthKit export no longer counts as a failure, which moved that workout behind the others.
 - A second Coach message sent right after the first replaced it. Turns the model never saw no longer stay on screen as context.
+- An imported route name made of combining marks passed the 200-character limit at up to 1 MB. The limit now counts Unicode scalars, also for a route saved by an older version.
 - A skipped Watch update was recorded as sent, which could delay the next one.
 - The mark at the end of the Today ring cut across the ring as it filled.
 - Large numbers, large text and single-item lists no longer cut off counts, badges and buttons. Loading states, streamed replies and selections no longer move the content around them.
@@ -39,7 +40,8 @@ Build 76. The app now works out every number, trend, target and headline itself.
 
 ### Store
 
-- The listing and the review notes say that only the AI Coach needs Apple Intelligence.
+- The listing, the review notes and the first onboarding page say that only the AI Coach needs Apple Intelligence.
+- The site and SECURITY.md name the Apple map behind an imported route instead of saying that the app sends nothing.
 
 ## [1.1.3] - 2026-12-12
 

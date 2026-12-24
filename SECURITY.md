@@ -41,7 +41,8 @@ This project follows security best practices:
 
 - Health data is accessed via HealthKit APIs with user consent
 - Health/Fitness processing occurs locally on the user's device
-- The app sends no data to the developer or third parties; Apple processes the App Store purchase and the optional Tip Jar under its own policy
+- The app never sends health data to the developer or third parties. Apple processes the App Store purchase and the optional Tip Jar under its own policy, and serves the map tiles behind an imported route (MapKit), so it sees the area shown
+- Local data is part of the user's own device backup, including iCloud Backup when they use it
 - The App Store privacy label is "Data Not Collected" (`store/app-store/privacy.json`), consistent with the empty privacy-manifest collection arrays
 - App-group UserDefaults access is declared with the Apple-required reason for shared app/widget/watch state
 - Local data (the SwiftData store, the imported GPX route and the shared step snapshot) uses iOS's default
