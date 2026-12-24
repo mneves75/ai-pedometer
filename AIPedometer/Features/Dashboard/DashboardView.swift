@@ -158,6 +158,9 @@ struct DashboardView: View {
         .sheet(isPresented: $showHealthHelp) {
             HealthAccessHelpSheet()
         }
+        .refreshable {
+            await trackingService.refreshTodayData()
+        }
         .task(id: LoadTrigger(activityModeRaw: activityModeRaw)) {
             await trackingService.refreshForDashboardAppearance()
         }

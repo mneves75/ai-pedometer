@@ -168,6 +168,7 @@ struct AICoachView: View {
                 .padding(.vertical, DesignTokens.Spacing.md)
                 .animation(reduceMotion ? nil : DesignTokens.Animation.smooth, value: coachService.messages.count)
             }
+            .scrollDismissesKeyboard(.interactively)
             .onScrollGeometryChange(for: Bool.self) { geometry in
                 AICoachBottomPinningPolicy.isBottomVisible(
                     contentOffsetY: geometry.contentOffset.y,
@@ -377,6 +378,9 @@ private struct AICoachComposerFooter: View {
             }
             .padding(.horizontal, DesignTokens.Spacing.sm)
             .padding(.vertical, DesignTokens.Spacing.xs)
+            // The whole field is the target, not only the line of text inside it.
+            .contentShape(Rectangle())
+            .onTapGesture { isInputFocused = true }
             .glassCard(cornerRadius: DesignTokens.CornerRadius.xxl)
 
             AIDisclaimerText()
@@ -391,6 +395,7 @@ private struct AICoachComposerFooter: View {
         guard canSend else { return }
         let message = inputText
         inputText = ""
+        HapticService.shared.tap()
         onSend(message)
     }
 }
@@ -427,10 +432,12 @@ struct ChatMessageView: View {
                 .foregroundStyle(DesignTokens.Colors.onAccent)
         } else if let rendered = message.renderedContent {
             Text(rendered)
+                .textSelection(.enabled)
         } else {
             Text(message.content)
                 .font(DesignTokens.Typography.body)
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .textSelection(.enabled)
         }
     }
 }

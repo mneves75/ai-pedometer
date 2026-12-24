@@ -206,7 +206,6 @@ struct AboutView: View {
                 Task { await tipJarStore.reloadProduct() }
             }
             .glassSecondaryButton()
-            .controlSize(.small)
             .accessibilityIdentifier("tipjar_retry_button")
         }
     }
