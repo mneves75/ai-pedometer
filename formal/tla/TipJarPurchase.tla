@@ -1,7 +1,7 @@
 ---- MODULE TipJarPurchase ----
 EXTENDS Naturals
 
-CONSTANTS FIX_SETTLEMENT_GEN
+CONSTANTS FIX_SETTLEMENT_GEN, FIX_INFLIGHT_UNVERIFIED
 
 VARIABLES
     loadState,
@@ -84,6 +84,34 @@ CommitReconcile ==
                /\ purchaseState' = "idle"
                /\ UNCHANGED <<loadState, settlementGen, reconcileCapturedGen, hasVerifiedUnfinished, everSettledSuccess, activePurchases, purchaseCount>>
 
+\* purchase() returns without a verified transaction: Ask to Buy stays blocked, failed verification
+\* releases the button (the transaction stays unfinished in StoreKit and is not modelled further).
+PurchaseReturnsPending ==
+    /\ purchaseState = "purchasing"
+    /\ activePurchases > 0
+    /\ marker' = "pending"
+    /\ purchaseState' = "pending"
+    /\ activePurchases' = activePurchases - 1
+    /\ UNCHANGED <<loadState, settlementGen, reconcileActive, reconcileCapturedGen, hasVerifiedUnfinished, everSettledSuccess, purchaseCount>>
+
+PurchaseReturnsUnverified ==
+    /\ purchaseState = "purchasing"
+    /\ activePurchases > 0
+    /\ marker' = "none"
+    /\ purchaseState' = "idle"
+    /\ hasVerifiedUnfinished' = FALSE
+    /\ activePurchases' = activePurchases - 1
+    /\ UNCHANGED <<loadState, settlementGen, reconcileActive, reconcileCapturedGen, everSettledSuccess, purchaseCount>>
+
+\* The transaction listener reports an unverified transaction. It resolves a pending purchase only:
+\* a purchase() call in flight reports its own outcome.
+UnverifiedUpdate ==
+    /\ \/ purchaseState = "pending"
+       \/ ~FIX_INFLIGHT_UNVERIFIED /\ purchaseState = "purchasing"
+    /\ marker' = "none"
+    /\ purchaseState' = "idle"
+    /\ UNCHANGED <<loadState, settlementGen, reconcileActive, reconcileCapturedGen, hasVerifiedUnfinished, everSettledSuccess, activePurchases, purchaseCount>>
+
 \* User taps purchase when loaded and no purchase is in flight
 StartPurchase ==
     /\ loadState = "loaded"
@@ -108,13 +136,21 @@ Next ==
     \/ SettleVerifiedTransaction
     \/ CommitReconcile
     \/ StartPurchase
+    \/ PurchaseReturnsPending
+    \/ PurchaseReturnsUnverified
+    \/ UnverifiedUpdate
     \/ TerminalDone
 
 Spec == Init /\ [][Next]_vars
 
-\* In-flight or settled state never loses success during reconciliation when not re-purchasing
+\* A success settled during reconciliation survives it, until a new purchase starts
 ReconcileNeverClobbersSuccess ==
-    (everSettledSuccess /\ activePurchases = 0) => (purchaseState = "success")
+    (everSettledSuccess /\ purchaseCount = 0) => (purchaseState = "success")
+
+\* The persisted marker is derived from the purchase state, so button and storage cannot disagree
+MarkerMatchesState ==
+    /\ (marker = "attempting") <=> (purchaseState = "purchasing")
+    /\ (marker = "pending") <=> (purchaseState = "pending")
 
 NoConcurrentPurchases == activePurchases <= 1
 ====

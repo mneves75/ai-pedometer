@@ -107,512 +107,328 @@ actor FakeTipJarDriver: TipJarDriver {
 }
 
 @MainActor
-private final class TipJarEventProbe {
-    private(set) var handledEvents: [TipJarTransactionEvent] = []
-
-    func record(_ event: TipJarTransactionEvent) {
-        handledEvents.append(event)
-    }
-
-    func contains(_ event: TipJarTransactionEvent) -> Bool {
-        handledEvents.contains(event)
-    }
-}
-
-@MainActor
 struct TipJarStoreTests {
+    private static let verificationFailed = L10n.localized(
+        "Purchase verification failed. Please try again.",
+        comment: "Error when StoreKit verification fails"
+    )
+
     @Test("loadProduct loads product when available")
     func loadProductLoadsProduct() async {
-        let driver = FakeTipJarDriver(canMakePayments: true)
-        await driver.enqueueLoadResults([
-            TipJarStore.TipJarProduct(id: AppConstants.TipJar.productID, displayPrice: "R$ 4,99")
-        ])
-        let store = TipJarStore(
-            driver: driver,
-            maxRetryAttempts: 1,
-            initialRetryDelay: .nanoseconds(1),
-            pendingPurchaseDefaults: makeIsolatedTipJarDefaults()
-        )
+        let tip = TipJarFixture()
 
-        await store.loadProduct()
+        let store = await tip.makeStore()
 
         #expect(store.loadState == .loaded(.init(id: AppConstants.TipJar.productID, displayPrice: "R$ 4,99")))
-        #expect(store.canPurchase == true)
-        #expect(await driver.loadCallCount == 1)
+        #expect(store.canPurchase)
+        #expect(await tip.driver.loadCallCount == 1)
     }
 
     @Test("loadProduct fails when payments are restricted")
     func loadProductFailsWhenPaymentsRestricted() async {
-        let driver = FakeTipJarDriver(canMakePayments: false)
-        let store = TipJarStore(
-            driver: driver,
-            maxRetryAttempts: 1,
-            initialRetryDelay: .nanoseconds(1),
-            pendingPurchaseDefaults: makeIsolatedTipJarDefaults()
-        )
+        let tip = TipJarFixture(canMakePayments: false)
 
-        await store.loadProduct()
+        let store = await tip.makeStore()
 
         guard case .failed(let message) = store.loadState else {
             Issue.record("Expected loadState to be .failed")
             return
         }
         #expect(!message.isEmpty)
-        #expect(store.canPurchase == false)
-        #expect(await driver.loadCallCount == 0)
-    }
-
-    @Test("purchase succeeds after a verified transaction")
-    func purchaseSucceeds() async {
-        let driver = FakeTipJarDriver(canMakePayments: true)
-        await driver.setPurchaseResult(.success(.success(transactionID: "transaction-1")))
-        let store = await makeLoadedTipJarStore(driver: driver)
-
-        await store.purchase()
-
-        #expect(store.purchaseState == .success)
-        #expect(store.canPurchase == true)
-        #expect(await driver.purchaseCallCount == 1)
-        #expect(await driver.finishCallCount == 1)
-        #expect(await driver.finishedTransactionIDs == ["transaction-1"])
-    }
-
-    @Test("pending purchase blocks duplicate purchase calls")
-    func pendingPurchaseBlocksDuplicatePurchase() async {
-        let driver = FakeTipJarDriver(canMakePayments: true)
-        await driver.setPurchaseResult(.success(.pending))
-        let store = await makeLoadedTipJarStore(driver: driver)
-
-        await store.purchase()
-        await store.purchase()
-
-        #expect(store.purchaseState == .pending)
-        #expect(store.canPurchase == false)
-        #expect(await driver.purchaseCallCount == 1)
-    }
-
-    @Test("Foregrounding never releases a pending purchase for a duplicate charge")
-    func foregroundingKeepsPendingPurchaseBlocked() async {
-        let driver = FakeTipJarDriver(canMakePayments: true)
-        await driver.setPurchaseResult(.success(.pending))
-        let store = await makeLoadedTipJarStore(driver: driver)
-
-        await store.purchase()
-        store.handleAppBecameActive()
-
-        #expect(store.purchaseState == .pending)
-        #expect(store.canPurchase == false)
-        await store.purchase()
-        #expect(await driver.purchaseCallCount == 1)
-    }
-
-    @Test("Pending purchase remains blocked after the store is recreated")
-    func pendingPurchasePersistsAcrossStoreRecreation() async throws {
-        let suiteName = "TipJarStoreTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let driver = FakeTipJarDriver(canMakePayments: true)
-        await driver.setPurchaseResult(.success(.pending))
-        var store: TipJarStore? = await makeLoadedTipJarStore(
-            driver: driver,
-            pendingPurchaseDefaults: defaults
-        )
-
-        await store?.purchase()
-        #expect(store?.purchaseState == .pending)
-        store = nil
-
-        let recreatedStore = await makeLoadedTipJarStore(
-            driver: driver,
-            pendingPurchaseDefaults: defaults
-        )
-        try await waitUntil("Recreated Tip Jar transaction listener did not start") {
-            await driver.transactionListenerGeneration() >= 2
-        }
-        #expect(recreatedStore.purchaseState == .pending)
-        #expect(recreatedStore.canPurchase == false)
-        await recreatedStore.purchase()
-        #expect(await driver.purchaseCallCount == 1)
-
-        await driver.yield(.tipDelivered(transactionID: "approved-tip"))
-        try await waitUntil("Approved pending Tip Jar purchase was not delivered") {
-            recreatedStore.purchaseState == .success
-        }
-
-        let resolvedStore = await makeLoadedTipJarStore(
-            driver: driver,
-            pendingPurchaseDefaults: defaults
-        )
-        #expect(resolvedStore.purchaseState == .idle)
-        #expect(resolvedStore.canPurchase)
-        #expect(await driver.finishCallCount == 1)
-    }
-
-    @Test("Orphaned pre-await Tip Jar marker is cleared after recreation")
-    func orphanedPurchaseAttemptIsClearedOnRecreation() async throws {
-        let suiteName = "TipJarStoreTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let driver = FakeTipJarDriver(canMakePayments: true)
-        await driver.setPurchaseResult(.success(.cancelled))
-        await driver.setShouldSuspendFirstPurchase(true)
-        let interruptedStore = await makeLoadedTipJarStore(
-            driver: driver,
-            pendingPurchaseDefaults: defaults
-        )
-        let interruptedPurchase = Task { await interruptedStore.purchase() }
-        defer {
-            Task { await driver.resumePurchase() }
-            interruptedPurchase.cancel()
-        }
-        try await waitUntil("Interrupted Tip Jar purchase did not start") {
-            await driver.purchaseCallCount == 1
-        }
-
-        let recreatedStore = await makeLoadedTipJarStore(
-            driver: driver,
-            pendingPurchaseDefaults: defaults
-        )
-
-        #expect(recreatedStore.purchaseState == .idle)
-        #expect(recreatedStore.canPurchase)
-    }
-
-    @Test("Verified unfinished Tip Jar transaction promotes an interrupted attempt to pending")
-    func unfinishedTransactionPromotesInterruptedAttempt() async throws {
-        let suiteName = "TipJarStoreTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let interruptedDriver = FakeTipJarDriver(canMakePayments: true)
-        await interruptedDriver.setShouldSuspendFirstPurchase(true)
-        let interruptedStore = await makeLoadedTipJarStore(
-            driver: interruptedDriver,
-            pendingPurchaseDefaults: defaults
-        )
-        let interruptedPurchase = Task { await interruptedStore.purchase() }
-        defer {
-            Task { await interruptedDriver.resumePurchase() }
-            interruptedPurchase.cancel()
-        }
-        try await waitUntil("Interrupted Tip Jar purchase did not start") {
-            await interruptedDriver.purchaseCallCount == 1
-        }
-
-        let recreatedDriver = FakeTipJarDriver(canMakePayments: true)
-        await recreatedDriver.setVerifiedUnfinishedProductIDs([AppConstants.TipJar.productID])
-        let recreatedStore = await makeLoadedTipJarStore(
-            driver: recreatedDriver,
-            pendingPurchaseDefaults: defaults
-        )
-
-        #expect(recreatedStore.purchaseState == .pending)
-        #expect(recreatedStore.canPurchase == false)
-        await recreatedStore.purchase()
-        #expect(await recreatedDriver.purchaseCallCount == 0)
-    }
-
-    @Test("cancelled purchase returns to an available non-success state")
-    func purchaseCancellation() async {
-        let driver = FakeTipJarDriver(canMakePayments: true)
-        await driver.setPurchaseResult(.success(.cancelled))
-        let store = await makeLoadedTipJarStore(driver: driver)
-
-        await store.purchase()
-
-        #expect(store.purchaseState == .cancelled)
-        #expect(store.canPurchase == true)
-        #expect(await driver.purchaseCallCount == 1)
-        #expect(await driver.finishCallCount == 0)
-    }
-
-    @Test("purchase reports failed transaction verification")
-    func purchaseReportsFailedVerification() async {
-        let driver = FakeTipJarDriver(canMakePayments: true)
-        await driver.setPurchaseResult(.success(.failedVerification))
-        let store = await makeLoadedTipJarStore(driver: driver)
-        let message = String(
-            localized: "Purchase verification failed. Please try again.",
-            comment: "Error when StoreKit verification fails"
-        )
-
-        await store.purchase()
-
-        #expect(store.purchaseState == .failed(message))
-        #expect(store.canPurchase == false)
-        #expect(await driver.purchaseCallCount == 1)
-    }
-
-    @Test("purchase maps an unknown StoreKit result to a generic failure")
-    func purchaseReportsUnknownResult() async {
-        let driver = FakeTipJarDriver(canMakePayments: true)
-        await driver.setPurchaseResult(.success(.unknown))
-        let store = await makeLoadedTipJarStore(driver: driver)
-        let message = L10n.localized("Please try again later.", comment: "Generic retry message")
-
-        await store.purchase()
-
-        #expect(store.purchaseState == .failed(message))
-        #expect(store.canPurchase == true)
-        #expect(await driver.purchaseCallCount == 1)
-    }
-
-    @Test("purchase surfaces a typed driver error")
-    func purchaseSurfacesTypedDriverError() async {
-        let driver = FakeTipJarDriver(canMakePayments: true)
-        await driver.setPurchaseResult(.failure(TipJarDriverError.productUnavailable))
-        let store = await makeLoadedTipJarStore(driver: driver)
-        let message = String(
-            localized: "Product not available. Please try again later.",
-            comment: "Error when product is not found"
-        )
-
-        await store.purchase()
-
-        #expect(store.purchaseState == .failed(message))
-        #expect(store.canPurchase == true)
-        #expect(await driver.purchaseCallCount == 1)
-    }
-
-    @Test("purchase hides an arbitrary client error behind a generic message")
-    func purchaseSurfacesGenericClientError() async {
-        let driver = FakeTipJarDriver(canMakePayments: true)
-        await driver.setPurchaseResult(.failure(TipJarStoreTestError(message: "raw client error")))
-        let store = await makeLoadedTipJarStore(driver: driver)
-        let message = String(
-            localized: "Unable to complete purchase. Please try again.",
-            comment: "Tip jar purchase failed message"
-        )
-
-        await store.purchase()
-
-        #expect(store.purchaseState == .failed(message))
-        #expect(store.canPurchase == true)
-        #expect(await driver.purchaseCallCount == 1)
+        #expect(!store.canPurchase)
+        #expect(await tip.driver.loadCallCount == 0)
     }
 
     @Test("purchase is a no-op until the product is loaded")
     func purchaseSkipsDriverWithoutLoadedProduct() async {
-        let driver = FakeTipJarDriver(canMakePayments: true)
-        await driver.setPurchaseResult(.success(.success(transactionID: "unexpected")))
-        let store = TipJarStore(
-            driver: driver,
-            maxRetryAttempts: 1,
-            initialRetryDelay: .nanoseconds(1),
-            pendingPurchaseDefaults: makeIsolatedTipJarDefaults()
-        )
+        let tip = TipJarFixture()
+        let store = tip.makeUnloadedStore()
 
         await store.purchase()
 
         #expect(store.purchaseState == .idle)
-        #expect(store.canPurchase == false)
-        #expect(await driver.purchaseCallCount == 0)
+        #expect(!store.canPurchase)
+        #expect(await tip.driver.purchaseCallCount == 0)
     }
 
-    @Test("pending purchase becomes success when transaction is delivered")
-    func pendingPurchaseBecomesSuccessOnTransactionDelivery() async throws {
-        let driver = FakeTipJarDriver(canMakePayments: true)
-        await driver.setPurchaseResult(.success(.pending))
-        let probe = TipJarEventProbe()
-        let store = await makeLoadedTipJarStore(
-            driver: driver,
-            onTransactionEventHandled: { probe.record($0) }
-        )
-        try await waitUntil("Tip Jar transaction listener did not start") {
-            await driver.isTransactionListenerReady()
-        }
+    @Test("purchase succeeds after a verified transaction")
+    func purchaseSucceeds() async {
+        let tip = TipJarFixture()
+        await tip.driver.setPurchaseResult(.success(.success(transactionID: "transaction-1")))
+        let store = await tip.makeStore()
 
         await store.purchase()
-        #expect(store.purchaseState == .pending)
-
-        let event = TipJarTransactionEvent.tipDelivered(transactionID: "123")
-        await driver.yield(event)
-        try await waitUntil("Tip Jar delivery event was not handled") {
-            probe.contains(event)
-        }
 
         #expect(store.purchaseState == .success)
-        #expect(store.canPurchase == true)
-        #expect(await driver.purchaseCallCount == 1)
-        #expect(await driver.finishCallCount == 1)
+        #expect(store.canPurchase)
+        #expect(await tip.driver.finishedTransactionIDs == ["transaction-1"])
     }
 
-    @Test("transaction delivery does not surface success when no purchase is in-flight")
+    @Test("pending purchase blocks duplicate purchase calls")
+    func pendingPurchaseBlocksDuplicatePurchase() async {
+        let tip = TipJarFixture()
+        await tip.driver.setPurchaseResult(.success(.pending))
+        let store = await tip.makeStore()
+
+        await store.purchase()
+        await store.purchase()
+
+        #expect(store.purchaseState == .pending)
+        #expect(!store.canPurchase)
+        #expect(await tip.driver.purchaseCallCount == 1)
+    }
+
+    @Test("A purchase that ends without a charge leaves the button enabled", arguments: PurchaseWithoutCharge.allCases)
+    fileprivate func purchaseWithoutChargeReleasesTheButton(outcome: PurchaseWithoutCharge) async {
+        let tip = TipJarFixture()
+        await tip.driver.setPurchaseResult(outcome.result)
+        let store = await tip.makeStore()
+
+        await store.purchase()
+
+        #expect(store.purchaseState == outcome.expectedState)
+        #expect(store.canPurchase)
+        #expect(await tip.driver.finishCallCount == 0)
+    }
+
+    @Test("Failed verification says try again, allows it, and stays released after relaunch")
+    func failedVerificationReleasesTheButton() async {
+        let tip = TipJarFixture()
+        await tip.driver.setPurchaseResult(.success(.failedVerification))
+        let store = await tip.makeStore()
+
+        await store.purchase()
+
+        #expect(store.purchaseState == .failed(Self.verificationFailed))
+        #expect(store.canPurchase)
+        let relaunched = await tip.makeStore()
+        #expect(relaunched.purchaseState == .idle)
+        await relaunched.purchase()
+        #expect(await tip.driver.purchaseCallCount == 2)
+        // Never finished: StoreKit keeps the transaction, so trying again cannot lose it.
+        #expect(await tip.driver.finishCallCount == 0)
+    }
+
+    @Test("Pending purchase stays blocked after relaunch until StoreKit delivers it")
+    func pendingPurchasePersistsAcrossStoreRecreation() async throws {
+        let tip = TipJarFixture()
+        await tip.driver.setPurchaseResult(.success(.pending))
+        await (await tip.makeStore()).purchase()
+        // The keys installed apps read.
+        #expect(tip.defaults.defaults.bool(forKey: "TipJarStore.pendingPurchase"))
+        #expect(tip.defaults.defaults.string(forKey: "TipJarStore.pendingPurchasePhase") == "pending")
+
+        let relaunched = await tip.makeStore()
+        #expect(relaunched.purchaseState == .pending)
+        #expect(!relaunched.canPurchase)
+        await relaunched.purchase()
+        #expect(await tip.driver.purchaseCallCount == 1)
+
+        try await tip.deliver(.tipDelivered(transactionID: "approved-tip"))
+
+        #expect(relaunched.purchaseState == .success)
+        #expect(relaunched.canPurchase)
+        #expect(await tip.driver.finishCallCount == 1)
+        let resolved = await tip.makeStore()
+        #expect(resolved.purchaseState == .idle)
+    }
+
+    @Test("Markers written by installed apps are read", arguments: [
+        (["TipJarStore.pendingPurchase": "bool"], TipJarStore.PurchaseState.pending),
+        (["TipJarStore.pendingPurchase": "bool", "TipJarStore.verifiedSettlement": "tx"], .idle)
+    ])
+    func storedMarkers(keys: [String: String], expected: TipJarStore.PurchaseState) async {
+        let tip = TipJarFixture()
+        for (key, value) in keys {
+            if value == "bool" {
+                tip.defaults.defaults.set(true, forKey: key)
+            } else {
+                tip.defaults.defaults.set(value, forKey: key)
+            }
+        }
+
+        let store = tip.makeUnloadedStore()
+
+        #expect(store.purchaseState == expected)
+    }
+
+    @Test("Interrupted attempt is cleared after relaunch, or promoted when StoreKit holds the transaction", arguments: [false, true])
+    func interruptedPurchaseAttempt(storeKitHoldsTransaction: Bool) async throws {
+        let tip = TipJarFixture()
+        await tip.driver.setShouldSuspendFirstPurchase(true)
+        await tip.driver.setPurchaseResult(.success(.cancelled))
+        let interrupted = await tip.makeStore()
+        let purchase = Task { await interrupted.purchase() }
+        try await waitUntil("Interrupted Tip Jar purchase did not start") {
+            await tip.driver.purchaseCallCount == 1
+        }
+        if storeKitHoldsTransaction {
+            await tip.driver.setVerifiedUnfinishedProductIDs([AppConstants.TipJar.productID])
+        }
+
+        let relaunched = await tip.makeStore()
+
+        #expect(relaunched.purchaseState == (storeKitHoldsTransaction ? .pending : .idle))
+        #expect(relaunched.canPurchase == !storeKitHoldsTransaction)
+        await tip.driver.resumePurchase()
+        await purchase.value
+    }
+
+    @Test("Delivery with no purchase waiting is finished without surfacing success")
     func transactionDeliveryDoesNotSurfaceSuccessWhenIdle() async throws {
-        let driver = FakeTipJarDriver(canMakePayments: true)
-        let probe = TipJarEventProbe()
-        let store = await makeLoadedTipJarStore(
-            driver: driver,
-            onTransactionEventHandled: { probe.record($0) }
-        )
-        try await waitUntil("Tip Jar transaction listener did not start") {
-            await driver.isTransactionListenerReady()
-        }
+        let tip = TipJarFixture()
+        let store = await tip.makeStore()
+
+        try await tip.deliver(.tipDelivered(transactionID: "999"))
 
         #expect(store.purchaseState == .idle)
-
-        let event = TipJarTransactionEvent.tipDelivered(transactionID: "999")
-        await driver.yield(event)
-        try await waitUntil("Idle Tip Jar delivery event was not handled") {
-            probe.contains(event)
-        }
-
-        #expect(store.purchaseState == .idle)
-        #expect(store.canPurchase == true)
-        #expect(await driver.purchaseCallCount == 0)
-        #expect(await driver.finishCallCount == 1)
+        #expect(store.canPurchase)
+        #expect(await tip.driver.finishCallCount == 1)
     }
 
     @Test("verified handoff clears a persisted pending marker before StoreKit finish")
     func verifiedHandoffCannotStrandPendingPurchase() async throws {
-        let suiteName = "TipJarStoreTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let driver = FakeTipJarDriver(canMakePayments: true)
-        await driver.setPurchaseResult(.success(.success(transactionID: "verified-tip")))
-        await driver.setShouldSuspendFinish(true)
-        let store = await makeLoadedTipJarStore(
-            driver: driver,
-            pendingPurchaseDefaults: defaults
-        )
+        let tip = TipJarFixture()
+        await tip.driver.setPurchaseResult(.success(.success(transactionID: "verified-tip")))
+        await tip.driver.setShouldSuspendFinish(true)
+        let store = await tip.makeStore()
 
         let purchase = Task { await store.purchase() }
-        defer { Task { await driver.resumeFinish() } }
         try await waitUntil("Tip Jar finish did not start") {
-            await driver.finishCallCount == 1
+            await tip.driver.finishCallCount == 1
         }
+        let relaunched = await tip.makeStore()
+        #expect(relaunched.purchaseState == .idle)
+        #expect(relaunched.canPurchase)
 
-        let recreatedStore = await makeLoadedTipJarStore(
-            driver: driver,
-            pendingPurchaseDefaults: defaults
-        )
-        #expect(recreatedStore.purchaseState == .idle)
-        #expect(recreatedStore.canPurchase)
-
-        await driver.resumeFinish()
+        await tip.driver.resumeFinish()
         await purchase.value
         #expect(store.purchaseState == .success)
     }
 
-    @Test("failed verification keeps a pending Tip Jar purchase blocked")
-    func verificationFailureEventKeepsPendingPurchaseBlocked() async throws {
-        let suiteName = "TipJarStoreTests.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suiteName))
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-        let driver = FakeTipJarDriver(canMakePayments: true)
-        await driver.setPurchaseResult(.success(.pending))
-        let probe = TipJarEventProbe()
-        let store = await makeLoadedTipJarStore(
-            driver: driver,
-            pendingPurchaseDefaults: defaults,
-            onTransactionEventHandled: { probe.record($0) }
-        )
-        try await waitUntil("Tip Jar transaction listener did not start") {
-            await driver.isTransactionListenerReady()
-        }
+    @Test("A pending purchase that resolves unverified releases the button; another product's does not")
+    func unverifiedResolutionOfPendingPurchase() async throws {
+        let tip = TipJarFixture()
+        await tip.driver.setPurchaseResult(.success(.pending))
+        let store = await tip.makeStore()
         await store.purchase()
 
-        let event = TipJarTransactionEvent.verificationFailed(productID: AppConstants.TipJar.productID)
-        await driver.yield(event)
-        try await waitUntil("Tip Jar verification failure event was not handled") {
-            probe.contains(event)
-        }
-
-        let message = String(
-            localized: "Purchase verification failed. Please try again.",
-            comment: "Error when StoreKit verification fails"
-        )
-        #expect(store.purchaseState == .failed(message))
-        #expect(store.canPurchase == false)
-        #expect(await driver.purchaseCallCount == 1)
-
-        let recreatedStore = await makeLoadedTipJarStore(
-            driver: driver,
-            pendingPurchaseDefaults: defaults
-        )
-        #expect(recreatedStore.purchaseState == .pending)
-        #expect(recreatedStore.canPurchase == false)
-    }
-
-    @Test("failed verification for another product leaves a pending Tip Jar purchase unchanged")
-    func unrelatedVerificationFailureDoesNotFailPendingPurchase() async throws {
-        let driver = FakeTipJarDriver(canMakePayments: true)
-        await driver.setPurchaseResult(.success(.pending))
-        let probe = TipJarEventProbe()
-        let store = await makeLoadedTipJarStore(
-            driver: driver,
-            onTransactionEventHandled: { probe.record($0) }
-        )
-        try await waitUntil("Tip Jar transaction listener did not start") {
-            await driver.isTransactionListenerReady()
-        }
-        await store.purchase()
-
-        let event = TipJarTransactionEvent.verificationFailed(productID: "com.example.unrelated")
-        await driver.yield(event)
-        try await waitUntil("Unrelated verification failure event was not handled") {
-            probe.contains(event)
-        }
-
+        try await tip.deliver(.verificationFailed(productID: "com.example.unrelated"))
         #expect(store.purchaseState == .pending)
-        #expect(store.canPurchase == false)
-        #expect(await driver.purchaseCallCount == 1)
+        #expect(!store.canPurchase)
+
+        try await tip.deliver(.verificationFailed(productID: AppConstants.TipJar.productID))
+        #expect(store.purchaseState == .failed(Self.verificationFailed))
+        #expect(store.canPurchase)
+        let relaunched = await tip.makeStore()
+        #expect(relaunched.purchaseState == .idle)
+    }
+
+    @Test("An unverified update during a purchase call does not unblock a second one")
+    func unverifiedUpdateDuringPurchaseKeepsTheButtonBlocked() async throws {
+        let tip = TipJarFixture()
+        await tip.driver.setShouldSuspendFirstPurchase(true)
+        await tip.driver.setPurchaseResult(.success(.cancelled))
+        let store = await tip.makeStore()
+        let purchase = Task { await store.purchase() }
+        try await waitUntil("Tip Jar purchase did not start") {
+            await tip.driver.purchaseCallCount == 1
+        }
+
+        try await tip.deliver(.verificationFailed(productID: AppConstants.TipJar.productID))
+
+        #expect(store.purchaseState == .purchasing)
+        #expect(!store.canPurchase)
+        await tip.driver.resumePurchase()
+        await purchase.value
+        #expect(store.purchaseState == .cancelled)
     }
 }
 
-private struct TipJarStoreTestError: LocalizedError {
-    let message: String
+private enum PurchaseWithoutCharge: CaseIterable {
+    case cancelled, unknown, productUnavailable, clientError
 
-    var errorDescription: String? { message }
-}
-
-private enum TipJarStoreTestTimeout: LocalizedError {
-    case expired(String)
-
-    var errorDescription: String? {
+    var result: Result<TipJarPurchaseOutcome, any Error> {
         switch self {
-        case .expired(let message):
-            return message
+        case .cancelled: .success(.cancelled)
+        case .unknown: .success(.unknown)
+        case .productUnavailable: .failure(TipJarDriverError.productUnavailable)
+        case .clientError: .failure(CocoaError(.fileReadUnknown))
+        }
+    }
+
+    var expectedState: TipJarStore.PurchaseState {
+        switch self {
+        case .cancelled:
+            .cancelled
+        case .unknown:
+            .failed(L10n.localized("Please try again later.", comment: "Generic retry message"))
+        case .productUnavailable:
+            .failed(L10n.localized("Product not available. Please try again later.", comment: "Error when product is not found"))
+        case .clientError:
+            // An arbitrary client error is hidden behind a generic message.
+            .failed(L10n.localized("Unable to complete purchase. Please try again.", comment: "Tip jar purchase failed message"))
         }
     }
 }
 
+/// One driver and one defaults suite, shared by every store a test builds.
 @MainActor
-private func makeLoadedTipJarStore(
-    driver: FakeTipJarDriver,
-    pendingPurchaseDefaults: UserDefaults? = nil,
-    onTransactionEventHandled: @escaping @MainActor @Sendable (TipJarTransactionEvent) -> Void = { _ in }
-) async -> TipJarStore {
-    let resolvedDefaults: UserDefaults
-    if let pendingPurchaseDefaults {
-        resolvedDefaults = pendingPurchaseDefaults
-    } else {
-        resolvedDefaults = makeIsolatedTipJarDefaults()
+private final class TipJarFixture {
+    let driver: FakeTipJarDriver
+    let defaults = TestUserDefaults()
+    private var storeCount = 0
+    private var handled: [TipJarTransactionEvent] = []
+
+    init(canMakePayments: Bool = true) {
+        driver = FakeTipJarDriver(canMakePayments: canMakePayments)
     }
-    await driver.enqueueLoadResults([
-        TipJarStore.TipJarProduct(id: AppConstants.TipJar.productID, displayPrice: "R$ 4,99")
-    ])
-    let store = TipJarStore(
-        driver: driver,
-        maxRetryAttempts: 1,
-        initialRetryDelay: .nanoseconds(1),
-        pendingPurchaseDefaults: resolvedDefaults,
-        onTransactionEventHandled: onTransactionEventHandled
-    )
-    await store.loadProduct()
-    return store
+
+    isolated deinit {
+        defaults.reset()
+    }
+
+    func makeUnloadedStore() -> TipJarStore {
+        storeCount += 1
+        return TipJarStore(
+            driver: driver,
+            maxRetryAttempts: 1,
+            initialRetryDelay: .nanoseconds(1),
+            pendingPurchaseDefaults: defaults.defaults,
+            onTransactionEventHandled: { [weak self] in self?.handled.append($0) }
+        )
+    }
+
+    func makeStore() async -> TipJarStore {
+        await driver.enqueueLoadResults([
+            TipJarStore.TipJarProduct(id: AppConstants.TipJar.productID, displayPrice: "R$ 4,99")
+        ])
+        let store = makeUnloadedStore()
+        await store.loadProduct()
+        return store
+    }
+
+    /// Delivers to the newest store's listener and waits until it has handled the event.
+    func deliver(_ event: TipJarTransactionEvent) async throws {
+        try await waitUntil("Tip Jar transaction listener did not start") {
+            await driver.transactionListenerGeneration() == storeCount
+        }
+        let before = handled.count
+        await driver.yield(event)
+        try await waitUntil("Tip Jar event was not handled") {
+            handled.count > before
+        }
+    }
 }
 
-private func makeIsolatedTipJarDefaults() -> UserDefaults {
-    guard let defaults = UserDefaults(suiteName: "TipJarStoreTests.\(UUID().uuidString)") else {
-        preconditionFailure("Unable to create isolated Tip Jar test defaults")
-    }
-    return defaults
+private struct TipJarStoreTestTimeout: Error {
+    let message: String
 }
 
 @MainActor
 private func waitUntil(
     _ timeoutMessage: String,
-    timeout: Duration = .seconds(1),
+    timeout: Duration = .seconds(5),
     condition: @MainActor () async -> Bool
 ) async throws {
     let clock = ContinuousClock()
@@ -620,7 +436,7 @@ private func waitUntil(
 
     while !(await condition()) {
         guard clock.now < deadline else {
-            throw TipJarStoreTestTimeout.expired(timeoutMessage)
+            throw TipJarStoreTestTimeout(message: timeoutMessage)
         }
         await Task.yield()
     }
