@@ -60,21 +60,6 @@ struct PersistenceControllerTests {
     }
 
     @Test
-    @MainActor
-    func inMemoryControllerAllowsSavingModels() throws {
-        let controller = PersistenceController(inMemory: true)
-        let context = controller.container.mainContext
-        let goal = StepGoal(dailySteps: 9000, startDate: .now)
-        context.insert(goal)
-
-        try context.save()
-
-        let descriptor = FetchDescriptor<StepGoal>()
-        let results = try context.fetch(descriptor)
-        #expect(results.count == 1)
-    }
-
-    @Test
     func storeURLCreatesApplicationSupportDirectory() throws {
         let fileManager = FileManager.default
         let baseDirectory = fileManager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)

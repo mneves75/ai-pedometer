@@ -503,6 +503,7 @@ struct StepTrackingServiceTests {
         await service.refreshTodayData()
 
         #expect(service.todaySteps == 8765)
+        #expect(testDefaults.defaults.sharedStepData?.todaySteps == 8765)
         #expect(service.todayCalories == Double(8765) * AppConstants.Metrics.caloriesPerStep)
         #expect(service.todayHeartRateSample?.bpm == 72)
         #expect(mockHealthKit.fetchLatestHeartRateCallCount == 1)
@@ -1112,44 +1113,6 @@ struct StepTrackingServiceTests {
         #expect(offered.map(\.todaySteps) == [1_000, 1_000])
     }
 
-    @Test("Weekly summaries refresh requests authorization and updates summaries")
-    @MainActor
-    func weeklySummariesRefreshUpdatesData() async {
-        let mockHealthKit = MockHealthKitService()
-        let testDefaults = TestUserDefaults()
-        defer { testDefaults.reset() }
-        let calendar = Calendar(identifier: .gregorian)
-        let today = calendar.startOfDay(for: .now)
-
-        mockHealthKit.dailySummariesToReturn = (0..<7).compactMap { offset in
-            guard let date = calendar.date(byAdding: .day, value: -offset, to: today) else { return nil }
-            return DailyStepSummary(
-                date: date,
-                steps: 1000 + offset,
-                distance: 1000,
-                floors: 1,
-                calories: 50,
-                goal: 10_000
-            )
-        }
-
-        let (service, _) = makeService(
-            healthKit: mockHealthKit,
-            userDefaults: testDefaults.defaults
-        )
-
-        let result = await service.refreshWeeklySummaries()
-
-        #expect(mockHealthKit.authorizationRequested == true)
-        #expect(mockHealthKit.fetchDailySummariesCallCount == 1)
-        do {
-            _ = try result.get()
-        } catch {
-            #expect(Bool(false), "Expected refreshWeeklySummaries to succeed, but got \(error)")
-        }
-        #expect(service.weeklySummaries.count == 7)
-    }
-
     @Test("Weekly summaries use current settings and goal")
     @MainActor
     func weeklySummariesUseSettingsAndGoal() async {
@@ -1440,6 +1403,8 @@ struct StepTrackingServiceTests {
             Issue.record("Expected success but got failure")
         }
 
+        #expect(mockHealthKit.authorizationRequested)
+        #expect(mockHealthKit.fetchDailySummariesCallCount == 1)
         #expect(service.weeklySummaries.count == 2)
         #expect(service.weeklySummaries[0].steps == 8000)
         #expect(service.weeklySummaries[1].steps == 11000)
@@ -1598,26 +1563,6 @@ struct StepTrackingServiceTests {
         #expect(mockHealthKit.fetchDailySummariesCallCount == 0)
         #expect(service.weeklySummaries.isEmpty)
         #expect(testDefaults.defaults.sharedStepData?.weeklySteps ?? [] == [])
-    }
-}
-
-// MARK: - Dependency Injection Tests
-
-@Suite("Dependency Injection Tests")
-struct DependencyInjectionTests {
-
-    @Test("SharedDataStore receives updates from StepTrackingService")
-    @MainActor
-    func sharedDataStoreReceivesUpdates() async {
-        let mockHealthKit = MockHealthKitService()
-        mockHealthKit.stepsToReturn = 7777
-        let testDefaults = TestUserDefaults()
-        defer { testDefaults.reset() }
-        let (service, _) = makeService(healthKit: mockHealthKit, userDefaults: testDefaults.defaults)
-
-        await service.refreshTodayData()
-
-        #expect(testDefaults.defaults.sharedStepData?.todaySteps == 7777)
     }
 }
 

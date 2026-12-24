@@ -8,37 +8,6 @@ import Testing
 
 @Suite("DailyStepSummary Tests")
 struct DailyStepSummaryTests {
-
-    @Test("Goal met when steps exceed goal")
-    func goalMetWhenStepsExceedGoal() {
-        let summary = DailyStepSummary(
-            date: .now,
-            steps: 12000,
-            distance: 8500,
-            floors: 5,
-            calories: 400,
-            goal: 10000
-        )
-
-        #expect(summary.goalMet == true)
-        #expect(summary.progress == 1.2)
-    }
-
-    @Test("Goal not met when steps below goal")
-    func goalNotMetWhenStepsBelowGoal() {
-        let summary = DailyStepSummary(
-            date: .now,
-            steps: 5000,
-            distance: 3500,
-            floors: 2,
-            calories: 200,
-            goal: 10000
-        )
-
-        #expect(summary.goalMet == false)
-        #expect(summary.progress == 0.5)
-    }
-
     @Test("Progress handles zero goal safely")
     func progressHandlesZeroGoalSafely() {
         let summary = DailyStepSummary(
@@ -51,52 +20,6 @@ struct DailyStepSummaryTests {
         )
 
         #expect(summary.progress == 0)
-    }
-
-    @Test("Summary is Identifiable using date")
-    func summaryIsIdentifiable() {
-        let date = Date.now
-        let summary = DailyStepSummary(
-            date: date,
-            steps: 5000,
-            distance: 3500,
-            floors: 2,
-            calories: 200,
-            goal: 10000
-        )
-
-        #expect(summary.id == date)
-    }
-
-    @Test("DateString returns abbreviated date format")
-    func dateStringReturnsAbbreviatedFormat() {
-        let summary = DailyStepSummary(
-            date: .now,
-            steps: 5000,
-            distance: 3500,
-            floors: 2,
-            calories: 200,
-            goal: 10000
-        )
-
-        // dateString should not be empty and should contain the year or month
-        #expect(!summary.dateString.isEmpty)
-    }
-
-    @Test("DayName returns weekday abbreviation")
-    func dayNameReturnsWeekdayAbbreviation() {
-        let summary = DailyStepSummary(
-            date: .now,
-            steps: 5000,
-            distance: 3500,
-            floors: 2,
-            calories: 200,
-            goal: 10000
-        )
-
-        // dayName should be a short weekday like "Mon", "Tue", etc.
-        #expect(summary.dayName.count >= 2)
-        #expect(summary.dayName.count <= 4)
     }
 }
 

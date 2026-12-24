@@ -77,7 +77,7 @@ struct DashboardView: View {
     }
 
     /// Quarter-goal bucket (0...4) used to fire a light haptic at 25/50/75%.
-    static func milestoneBucket(progress: Double) -> Int {
+    private static func milestoneBucket(progress: Double) -> Int {
         guard progress > 0 else { return 0 }
         return min(Int(progress * 4), 4)
     }

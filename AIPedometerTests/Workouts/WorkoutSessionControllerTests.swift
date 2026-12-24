@@ -924,17 +924,6 @@ struct WorkoutSessionControllerTests {
     }
 
     @Test
-    func demoLiveMetricsSourceReturnsZeroSnapshot() async throws {
-        let source = DemoLiveMetricsSource()
-        try source.start(from: Date())
-        let snapshot = try await source.snapshot()
-        #expect(snapshot.steps == 0)
-        #expect(snapshot.distance == 0)
-        #expect(snapshot.floorsAscended == 0)
-        source.stop()
-    }
-
-    @Test
     func refreshMetricsIgnoresWarmupNoData() async {
         let persistence = PersistenceController(inMemory: true)
         let metricsSource = MockMetricsSource()

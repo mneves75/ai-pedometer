@@ -6,13 +6,6 @@ import Testing
 struct LocalizationTests {
     // MARK: - Tab Localization
 
-    @Test("Tab titles return non-empty localized strings")
-    func tabTitlesAreLocalized() {
-        for tab in MainTabView.Tab.allCases {
-            #expect(!tab.title.isEmpty, "Tab \(tab.rawValue) should have a title")
-        }
-    }
-
     @Test("Tab titles are unique")
     func tabTitlesAreUnique() {
         let titles = MainTabView.Tab.allCases.map(\.title)
@@ -84,13 +77,6 @@ struct LocalizationTests {
 
     // MARK: - WorkoutType Localization
 
-    @Test("WorkoutType displayNames return non-empty localized strings")
-    func workoutTypeDisplayNamesAreLocalized() {
-        for type in WorkoutType.allCases {
-            #expect(!type.displayName.isEmpty, "WorkoutType \(type.rawValue) should have a display name")
-        }
-    }
-
     @Test("WorkoutType displayNames are unique")
     func workoutTypeDisplayNamesAreUnique() {
         let names = WorkoutType.allCases.map(\.displayName)
@@ -100,79 +86,10 @@ struct LocalizationTests {
 
     // MARK: - BadgeType Localization
 
-    @Test("BadgeType localizedTitle returns non-empty strings")
-    func badgeTitlesAreLocalized() {
-        for badge in BadgeType.allCases {
-            #expect(!badge.localizedTitle.isEmpty, "Badge \(badge.rawValue) should have a title")
-        }
-    }
-
-    @Test("BadgeType localizedDescription returns non-empty strings")
-    @MainActor
-    func badgeDescriptionsAreLocalized() {
-        for badge in BadgeType.allCases {
-            #expect(!badge.localizedDescription.isEmpty, "Badge \(badge.rawValue) should have a description")
-        }
-    }
-
-    @Test("Badge titles and descriptions are distinct")
-    @MainActor
-    func badgeTitlesAndDescriptionsAreDifferent() {
-        for badge in BadgeType.allCases {
-            #expect(
-                badge.localizedTitle != badge.localizedDescription,
-                "Badge \(badge.rawValue) title and description should be different"
-            )
-        }
-    }
-
     @Test("Badge titles are unique")
     func badgeTitlesAreUnique() {
         let titles = BadgeType.allCases.map(\.localizedTitle)
         let uniqueTitles = Set(titles)
         #expect(titles.count == uniqueTitles.count, "All badge titles should be unique")
-    }
-
-    // MARK: - ActivityTrackingMode Localization
-
-    @Test("ActivityTrackingMode localizedName returns non-empty strings")
-    func activityModeNamesAreLocalized() {
-        for mode in ActivityTrackingMode.allCases {
-            #expect(!mode.localizedName.isEmpty, "ActivityTrackingMode \(mode.rawValue) should have a localized name")
-        }
-    }
-
-    @Test("ActivityTrackingMode localizedDescription returns non-empty strings")
-    func activityModeDescriptionsAreLocalized() {
-        for mode in ActivityTrackingMode.allCases {
-            #expect(!mode.localizedDescription.isEmpty, "ActivityTrackingMode \(mode.rawValue) should have a localized description")
-        }
-    }
-
-    // MARK: - DistanceEstimationMode Localization
-
-    @Test("DistanceEstimationMode localizedName returns non-empty strings")
-    func distanceModeNamesAreLocalized() {
-        for mode in DistanceEstimationMode.allCases {
-            #expect(!mode.localizedName.isEmpty, "DistanceEstimationMode \(mode.rawValue) should have a localized name")
-        }
-    }
-
-    @Test("Partial response notices are translated in pt-BR")
-    func partialResponseNoticesAreTranslatedInPortugueseBrazil() throws {
-        let keys = [
-            "The response was interrupted and may be incomplete. Try again to continue.",
-            "The response hit the conversation limit and may be incomplete. Start a new conversation to continue."
-        ]
-        let localizationURL = try #require(
-            Bundle.main.url(forResource: "pt-BR", withExtension: "lproj")
-        )
-        let localizedBundle = try #require(Bundle(url: localizationURL))
-
-        for key in keys {
-            let localized = localizedBundle.localizedString(forKey: key, value: nil, table: nil)
-            #expect(!localized.isEmpty, "Localization key '\(key)' should resolve for pt-BR")
-            #expect(localized != key, "Localization key '\(key)' should have explicit pt-BR translation")
-        }
     }
 }

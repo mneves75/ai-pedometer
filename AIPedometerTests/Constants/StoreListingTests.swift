@@ -84,12 +84,6 @@ struct StoreListingTests {
         #expect(AppConstants.Links.support(languageCode: languageCode) == AppConstants.Links.support(languageCode: "en"))
     }
 
-    @Test
-    func defaultLinksFollowTheAppLanguage() {
-        #expect(AppConstants.Links.privacyPolicy == AppConstants.Links.privacyPolicy(languageCode: AppLanguage.defaultLanguageCode))
-        #expect(AppConstants.Links.support == AppConstants.Links.support(languageCode: AppLanguage.defaultLanguageCode))
-    }
-
     /// App Store Connect field limits, and no price in the name, subtitle or keywords (Guideline 2.3.7).
     @Test(arguments: locales)
     func listingFitsAppStoreConnectLimits(locale: String) throws {

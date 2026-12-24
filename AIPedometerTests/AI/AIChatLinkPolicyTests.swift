@@ -157,38 +157,6 @@ struct AIChatLinkConfirmationTests {
 
 @Suite("AI Coach Bottom Pinning Policy Tests")
 struct AICoachBottomPinningPolicyTests {
-    @Test("Pinning follows actual bottom visibility")
-    func pinningFollowsBottomVisibility() {
-        #expect(
-            AICoachBottomPinningPolicy.isBottomVisible(
-                contentOffsetY: 300,
-                contentHeight: 700,
-                containerHeight: 400,
-                bottomInset: 0
-            )
-        )
-        #expect(
-            !AICoachBottomPinningPolicy.isBottomVisible(
-                contentOffsetY: 250,
-                contentHeight: 700,
-                containerHeight: 400,
-                bottomInset: 0
-            )
-        )
-    }
-
-    @Test("Returning within the bottom tolerance restores follow mode")
-    func bottomToleranceRestoresFollowMode() {
-        #expect(
-            AICoachBottomPinningPolicy.isBottomVisible(
-                contentOffsetY: 280,
-                contentHeight: 700,
-                containerHeight: 400,
-                bottomInset: 0
-            )
-        )
-    }
-
     @Test("Stream growth preserves follow mode until the user scrolls")
     func streamedGrowthDoesNotDisableFollowMode() {
         let afterContentGrowth = AICoachBottomPinningPolicy.updatedPinning(

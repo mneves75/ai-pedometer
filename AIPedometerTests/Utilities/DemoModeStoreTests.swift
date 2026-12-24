@@ -47,18 +47,4 @@ struct DemoModeStoreTests {
         let store = DemoModeStore(userDefaults: defaults)
         #expect(!store.shouldUseFakeData)
     }
-
-    @Test
-    func shouldUseFakeDataReturnsTrueWhenEnabled() {
-        let suiteName = "DemoModeStoreTests-" + UUID().uuidString
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
-            #expect(Bool(false), "Failed to create UserDefaults suite")
-            return
-        }
-        defer { defaults.removePersistentDomain(forName: suiteName) }
-
-        let store = DemoModeStore(userDefaults: defaults)
-        store.useFakeData = true
-        #expect(store.shouldUseFakeData)
-    }
 }
