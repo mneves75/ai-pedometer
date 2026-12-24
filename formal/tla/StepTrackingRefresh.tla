@@ -3,6 +3,9 @@ EXTENDS Naturals
 
 CONSTANTS FIX_DAY_GUARD, FIX_MODE_GUARD, FIX_WHEELCHAIR_RESET
 
+\* hasLiveBaseline is LivePedometer.hasBaseline: .starting with a seed, or .running.
+\* .starting without a seed and .stopped have no baseline.
+
 VARIABLES
     day,
     displayedDay,

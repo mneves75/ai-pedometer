@@ -20,6 +20,8 @@ TypeOK ==
 
 \* AppLaunchWiring sets skipDataRefreshOnInitialActive. Startup may already
 \* have done the work for the first active scene, but never for a return.
+\* In AppLifecycleCoordinator, handled = FALSE is nextActiveWork = .coveredByStartup
+\* and handled = TRUE is .fullRefresh.
 Init ==
     /\ phase = "active" /\ scene = 1
     /\ ready = FALSE /\ handled = FALSE /\ needsFull = FALSE
