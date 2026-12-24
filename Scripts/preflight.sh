@@ -118,8 +118,11 @@ fi
 
 say "  ----  commit: $(git rev-parse --short HEAD 2>/dev/null || echo '?')  branch: $(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo '?')"
 
-booted="$(xcrun simctl list devices booted 2>/dev/null | grep -c 'Booted' || true)"
-say "  ----  simuladores booted: ${booted:-0} (serialize jobs; nao use um simulador de outra sessao)"
+# A hosted runner has no other session's simulators, and starting CoreSimulator there takes 99 s.
+if [[ -z "${CI:-}" ]]; then
+  booted="$(xcrun simctl list devices booted 2>/dev/null | grep -c 'Booted' || true)"
+  say "  ----  simuladores booted: ${booted:-0} (serialize jobs; nao use um simulador de outra sessao)"
+fi
 
 # --- Fast gates --------------------------------------------------------------------------------
 say ""

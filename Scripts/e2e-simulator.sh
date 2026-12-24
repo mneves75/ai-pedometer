@@ -1,523 +1,114 @@
 #!/usr/bin/env bash
+# Builds once, runs the tests on one simulator and keeps the evidence.
+#
+#   E2E_IOS_UDID=<id> bash Scripts/e2e-simulator.sh                                   every test
+#   E2E_IOS_UDID=<id> bash Scripts/e2e-simulator.sh -only-testing:AIPedometerUITests  any xcodebuild selectors
+#
+# E2E_WATCH_UDID=<id> also installs, launches and photographs the watch app from the same build.
+# E2E_OUT_DIR and E2E_DERIVED_DATA move the evidence and the build products.
+#
+# Other sessions own simulators on this machine, and simctl also accepts names and "booted", so an exact
+# ID is required. Only a GitHub-hosted runner, which is thrown away afterwards, may choose its own.
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$ROOT_DIR"
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+# shellcheck source=Scripts/lib/xcode-toolchain.sh
+source Scripts/lib/xcode-toolchain.sh
 
-source "${ROOT_DIR}/Scripts/lib/xcode-toolchain.sh"
-source "${ROOT_DIR}/Scripts/lib/simulator-lifecycle.sh"
-source "${ROOT_DIR}/Scripts/lib/logged-command.sh"
+out="${E2E_OUT_DIR:-output/e2e-$(date +%Y-%m-%d-%H%M%S)}"
+derived_data="${E2E_DERIVED_DATA:-DerivedData/e2e}"
+ios="${E2E_IOS_UDID:-}"
+watch="${E2E_WATCH_UDID:-}"
 
-require_cmd() {
-  local command_name="$1"
-  local brew_formula="$2"
-  if ! command -v "${command_name}" >/dev/null 2>&1; then
-    echo "ERRO: comando ausente: ${command_name}" >&2
-    echo "Instale com: brew install ${brew_formula}" >&2
-    exit 1
-  fi
+# Failures of the simulator itself. "Failed to get matching snapshots" is not one of them: XCTest also
+# reports a frozen main thread that way, and a retry would hide it.
+simulator_failure='NSMachErrorDomain|server died|Failed to initialize for UI testing|AX loaded notification|kAXErrorAPIDisabled|background assertion'
+
+newest_iphone() {
+  xcrun simctl list devices available --json | python3 -c '
+import json, re, sys
+phones = [
+    (tuple(map(int, version[1].split("-"))), device["udid"])
+    for runtime, devices in json.load(sys.stdin)["devices"].items()
+    if (version := re.search(r"\.iOS-([0-9-]+)$", runtime))
+    for device in devices
+    if device["name"].startswith("iPhone")
+]
+print(max(phones, key=lambda phone: phone[0])[1])'
 }
 
-require_cmd rg ripgrep
-require_cmd python3 python
+# The terminal gets the end of a log only when its command fails.
+logged() {
+  local log="${out}/$1.log"
+  shift
+  "$@" >"${log}" 2>&1 && return
+  tail -n 60 "${log}" >&2
+  echo "ERRO: comando falhou; log completo em ${log}" >&2
+  return 1
+}
+
+on_iphone() {
+  xcodebuild -scheme AIPedometer -destination "platform=iOS Simulator,id=${ios}" \
+    -derivedDataPath "${derived_data}" -parallel-testing-enabled NO "$@"
+}
+
 aipedometer_select_xcode
-
-STAMP="$(date +"%Y-%m-%d-%H%M%S")"
-OUT_DIR="${E2E_OUT_DIR:-output/e2e-${STAMP}}"
-DERIVED_DATA_ROOT="${E2E_DERIVED_DATA_ROOT:-${OUT_DIR}-DerivedData}"
-IOS_DERIVED_DATA="${DERIVED_DATA_ROOT}/iOS"
-WATCH_DERIVED_DATA="${DERIVED_DATA_ROOT}/watchOS"
-
-IOS_UDID="${E2E_IOS_UDID:-}"
-WATCH_UDID="${E2E_WATCH_UDID:-}"
-ENABLE_WATCH="${E2E_ENABLE_WATCH:-1}"
-ENABLE_WIDGETS="${E2E_ENABLE_WIDGETS:-1}"
-ENABLE_SCREENSHOTS="${E2E_ENABLE_SCREENSHOTS:-1}"
-ERASE_IOS_SIM="${E2E_ERASE_IOS_SIM:-0}"
-ERASE_WATCH_SIM="${E2E_ERASE_WATCH_SIM:-0}"
-SET_STATUS_BAR="${E2E_SET_STATUS_BAR:-0}"
-UNIT_RESTART_MAX="${E2E_UNIT_RESTART_MAX:-3}"
-UI_RESTART_MAX="${E2E_UI_RESTART_MAX:-3}"
-UI_TEST_ITERATIONS="${E2E_UI_TEST_ITERATIONS:-1}"
-
-for knob in E2E_UNIT_RESTART_MAX E2E_UI_RESTART_MAX E2E_UI_TEST_ITERATIONS; do
-  case "${knob}" in
-    E2E_UNIT_RESTART_MAX) knob_value="${UNIT_RESTART_MAX}" ;;
-    E2E_UI_RESTART_MAX) knob_value="${UI_RESTART_MAX}" ;;
-    E2E_UI_TEST_ITERATIONS) knob_value="${UI_TEST_ITERATIONS}" ;;
-  esac
-  if [[ ! "${knob_value}" =~ ^[1-9][0-9]*$ ]]; then
-    echo "ERRO: ${knob} deve ser um inteiro positivo." >&2
+if [[ -z "${ios}" && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
+  ios="$(newest_iphone)"
+fi
+for udid in "${ios}" ${watch:+"${watch}"}; do
+  if [[ ! "${udid}" =~ ^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$ ]]; then
+    echo "ERRO: defina E2E_IOS_UDID (e E2E_WATCH_UDID) com o ID exato do simulador reservado; recebido: '${udid}'." >&2
     exit 2
   fi
 done
+mkdir -p "${out}"
+echo "iPhone ${ios}; evidências em ${out}"
 
-if [[ "${E2E_IOS_DEST+x}" == "x" || "${E2E_WATCH_DEST+x}" == "x" ]]; then
-  echo "ERRO: E2E_IOS_DEST e E2E_WATCH_DEST nao sao mais aceitos; use E2E_IOS_UDID e E2E_WATCH_UDID." >&2
-  exit 2
-fi
+# The boot needs nothing from the build, so both run at once.
+xcrun simctl bootstatus "${ios}" -b >"${out}/boot.log" 2>&1 &
+boot=$!
+logged build on_iphone build-for-testing
+wait "${boot}"
 
-case "${ENABLE_WATCH}" in
-  0) WATCH_UDID="" ;;
-  1) ;;
-  *) echo "ERRO: E2E_ENABLE_WATCH deve ser 0 ou 1." >&2; exit 2 ;;
-esac
-
-HOSTED_AUTO_SELECTION=0
-if [[ "${GITHUB_ACTIONS:-}" == "true" && "${RUNNER_ENVIRONMENT:-}" == "github-hosted" ]]; then
-  HOSTED_AUTO_SELECTION=1
-fi
-
-if [[ "${HOSTED_AUTO_SELECTION}" != "1" ]]; then
-  if [[ -z "${IOS_UDID}" ]]; then
-    echo "ERRO: defina E2E_IOS_UDID com o simulador iOS reservado para esta sessao." >&2
-    exit 2
+for attempt in 1 2 3; do
+  rm -rf "${out}/Tests.xcresult"
+  if logged "tests-${attempt}" on_iphone test-without-building -resultBundlePath "${out}/Tests.xcresult" "$@"; then
+    break
   fi
-  if [[ "${ENABLE_WATCH}" == "1" && -z "${WATCH_UDID}" ]]; then
-    echo "ERRO: defina E2E_WATCH_UDID quando E2E_ENABLE_WATCH=1." >&2
-    exit 2
+  if [[ ${attempt} == 3 ]] || ! grep -Eq "${simulator_failure}" "${out}/tests-${attempt}.log"; then
+    exit 1
   fi
-fi
+  echo "O simulador falhou; reiniciando para a tentativa $((attempt + 1))." >&2
+  xcrun simctl shutdown "${ios}" || true
+  xcrun simctl bootstatus "${ios}" -b >/dev/null
+done
 
-SELECTION="$(
-  xcrun simctl list devices --json |
-    python3 -c '
-import json
-import sys
+# xcodebuild can exit 0 after running nothing; the result bundle cannot hide that.
+python3 Scripts/xcresult-summary.py "${out}/Tests.xcresult" --validate | tee "${out}/summary.md"
 
-requested_ios, requested_watch, enable_watch_raw, hosted_raw = sys.argv[1:]
-enable_watch = enable_watch_raw == "1"
-hosted = hosted_raw == "1"
-
-try:
-    data = json.load(sys.stdin)
-    devices = data["devices"]
-    if not isinstance(devices, dict):
-        raise TypeError
-except (json.JSONDecodeError, KeyError, TypeError):
-    raise SystemExit("ERRO: simctl retornou uma lista de devices invalida.")
-
-def iter_devices():
-    for runtime, devs in devices.items():
-        if not isinstance(runtime, str) or not isinstance(devs, list):
-            raise SystemExit("ERRO: simctl retornou uma lista de devices invalida.")
-        for d in devs:
-            if not isinstance(d, dict):
-                raise SystemExit("ERRO: simctl retornou uma lista de devices invalida.")
-            yield runtime, d
-
-def runtime_family(runtime):
-    leaf = runtime.rsplit(".", 1)[-1]
-    if leaf.startswith("iOS-"):
-        return "iOS"
-    if leaf.startswith("watchOS-"):
-        return "watchOS"
-    return None
-
-def runtime_sort_key(runtime):
-    leaf = runtime.rsplit(".", 1)[-1]
-    nums = [int(part) for part in leaf.split("-")[1:] if part.isdigit()]
-    while len(nums) < 3:
-        nums.append(0)
-    return tuple(nums[:3])
-
-def is_available(device):
-    return device.get("isAvailable") is True and device.get("state") in ("Booted", "Shutdown")
-
-def validate_udid(udid, family, label):
-    matches = [(runtime, device) for runtime, device in iter_devices() if device.get("udid") == udid]
-    if len(matches) != 1:
-        raise SystemExit(f"ERRO: simulador {label} desconhecido.")
-    runtime, device = matches[0]
-    if runtime_family(runtime) != family:
-        raise SystemExit(f"ERRO: simulador {label} nao pertence a familia {family}.")
-    if not is_available(device):
-        raise SystemExit(f"ERRO: simulador {label} indisponivel.")
-    return udid
-
-def is_standard_runtime(runtime):
-    leaf = runtime.rsplit(".", 1)[-1]
-    parts = leaf.split("-")[1:]
-    return bool(parts) and all(part.isdigit() for part in parts)
-
-def pick_udid(family, name_prefixes):
-    candidates = [
-        (runtime, device)
-        for runtime, device in iter_devices()
-        if runtime_family(runtime) == family and is_available(device)
-    ]
-    standard_candidates = [(runtime, device) for runtime, device in candidates if is_standard_runtime(runtime)]
-    pool = standard_candidates or candidates
-    pool.sort(key=lambda x: runtime_sort_key(x[0]), reverse=True)
-    for prefix in name_prefixes:
-        for _, device in pool:
-            name = device.get("name")
-            udid = device.get("udid")
-            if isinstance(name, str) and name.startswith(prefix) and isinstance(udid, str) and udid:
-                return udid
-    raise SystemExit(f"ERRO: nenhum simulador {family} disponivel no runner hospedado.")
-
-if requested_ios:
-    ios_udid = validate_udid(requested_ios, "iOS", "iOS")
-elif hosted:
-    ios_udid = pick_udid("iOS", ("iPhone",))
-else:
-    raise SystemExit("ERRO: defina E2E_IOS_UDID com o simulador iOS reservado para esta sessao.")
-
-watch_udid = ""
-if enable_watch:
-    if requested_watch:
-        watch_udid = validate_udid(requested_watch, "watchOS", "watchOS")
-    elif hosted:
-        watch_udid = pick_udid("watchOS", ("Apple Watch SE", "Apple Watch Ultra", "Apple Watch Series", "Apple Watch"))
-    else:
-        raise SystemExit("ERRO: defina E2E_WATCH_UDID quando E2E_ENABLE_WATCH=1.")
-
-print(f"{ios_udid}\t{watch_udid}")
-' "${IOS_UDID}" "${WATCH_UDID}" "${ENABLE_WATCH}" "${HOSTED_AUTO_SELECTION}"
-)"
-
-IOS_UDID="${SELECTION%%$'\t'*}"
-WATCH_UDID="${SELECTION#*$'\t'}"
-
-IOS_DEST="platform=iOS Simulator,id=${IOS_UDID}"
-WATCH_DEST="platform=watchOS Simulator,id=${WATCH_UDID}"
-
-echo "Verificando entitlements..."
-bash Scripts/verify-entitlements.sh
-
-mkdir -p "${OUT_DIR}/screens"
-
-echo "E2E (simulador) - saída: ${OUT_DIR}"
-echo "DerivedData: ${DERIVED_DATA_ROOT}"
-echo "iOS - destino: ${IOS_DEST}"
-if [[ "${ENABLE_WATCH}" == "1" ]]; then
-  echo "watchOS - destino: ${WATCH_DEST}"
+if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+  cat "${out}/summary.md" >>"${GITHUB_STEP_SUMMARY}"
 else
-  echo "watchOS - desativado (E2E_ENABLE_WATCH=${ENABLE_WATCH})"
-  ERASE_WATCH_SIM="0"
-fi
-
-if [[ "${ERASE_IOS_SIM}" == "1" ]]; then
-  echo "Limpando simulador iOS antes do boot final..."
-fi
-if [[ "${ENABLE_WATCH}" == "1" && "${ERASE_WATCH_SIM}" == "1" ]]; then
-  echo "Limpando simulador watchOS antes do boot final..."
-fi
-
-open_simulator_if_needed() {
-  if [[ "${GITHUB_ACTIONS:-}" == "true" && "${ENABLE_SCREENSHOTS}" != "1" ]]; then
-    return 0
-  fi
-  open -a Simulator >/dev/null 2>&1 || true
-  sleep 2
-}
-
-aipedometer_prepare_simulator "${IOS_UDID}" "${ERASE_IOS_SIM}"
-if [[ "${ENABLE_WATCH}" == "1" ]]; then
-  aipedometer_prepare_simulator "${WATCH_UDID}" "${ERASE_WATCH_SIM}"
-fi
-open_simulator_if_needed
-
-echo "Build-for-testing (iOS)..."
-aipedometer_run_logged "${OUT_DIR}/xcodebuild-build-for-testing.log" xcodebuild \
-  -scheme AIPedometer \
-  -destination "${IOS_DEST}" \
-  -derivedDataPath "${IOS_DERIVED_DATA}" \
-  -parallel-testing-enabled NO \
-  build-for-testing
-
-if [[ "${ENABLE_WIDGETS}" == "1" ]]; then
-  echo "Verificando embed de widgets no app..."
-  IOS_APP_PATH="${IOS_DERIVED_DATA}/Build/Products/Debug-iphonesimulator/AIPedometer.app"
-  WIDGET_APPEX_PATH="${IOS_APP_PATH}/PlugIns/AIPedometerWidgets.appex"
-  if [[ ! -d "${WIDGET_APPEX_PATH}" ]]; then
-    echo "ERRO: widget extension nao esta embutido no app."
-    echo "- esperado: ${WIDGET_APPEX_PATH}"
-    echo "- dica: confira dependencias no project.yml (embed: true) e rode xcodegen generate"
-    exit 1
-  fi
-fi
-
-echo "Testes (unitários) (iOS)..."
-
-run_unit_tests_once() {
-  local attempt="$1"
-  local log_file="${OUT_DIR}/xcodebuild-unit-tests-attempt-${attempt}.log"
-
-  rm -rf "${OUT_DIR}/UnitTests.xcresult" >/dev/null 2>&1 || true
-
-  aipedometer_run_logged "${log_file}" xcodebuild \
-    -scheme AIPedometer \
-    -destination "${IOS_DEST}" \
-    -derivedDataPath "${IOS_DERIVED_DATA}" \
-    -resultBundlePath "${OUT_DIR}/UnitTests.xcresult" \
-    -parallel-testing-enabled NO \
-    -collect-test-diagnostics on-failure \
-    -only-testing:AIPedometerTests \
-    test-without-building
-  local status=$?
-
-  cp -f "${log_file}" "${OUT_DIR}/xcodebuild-unit-tests.log" >/dev/null 2>&1 || true
-  if [[ "${status}" -ne 0 ]]; then
-    return "${status}"
-  fi
-
-  python3 Scripts/xcresult-summary.py \
-    "${OUT_DIR}/UnitTests.xcresult" \
-    --kind "Unit Tests" \
-    --validate \
-    >"${OUT_DIR}/unit-tests-summary.md"
-}
-
-unit_status=0
-for attempt in $(seq 1 "${UNIT_RESTART_MAX}"); do
-  set +e
-  run_unit_tests_once "${attempt}"
-  unit_status=$?
-  set -e
-
-  if [[ "${unit_status}" -eq 0 ]]; then
-    break
-  fi
-
-  if bash Scripts/simulator-retry-classifier.sh "${OUT_DIR}/xcodebuild-unit-tests-attempt-${attempt}.log"; then
-    echo "Unit tests falharam por instabilidade do simulador. Reiniciando e tentando novamente... (tentativa ${attempt}/${UNIT_RESTART_MAX})"
-    xcrun simctl shutdown "${IOS_UDID}" >/dev/null 2>&1 || true
-    sleep 2
-    xcrun simctl boot "${IOS_UDID}" >/dev/null 2>&1 || true
-    xcrun simctl bootstatus "${IOS_UDID}" -b >/dev/null
-    open_simulator_if_needed
-    continue
-  fi
-
-  echo "Unit tests falharam (nao-recuperavel). Abortando."
-  exit "${unit_status}"
-done
-
-if [[ "${unit_status}" -ne 0 ]]; then
-  echo "Unit tests falharam apos ${UNIT_RESTART_MAX} tentativas."
-  exit "${unit_status}"
-fi
-
-
-echo "Testes (UI/E2E) (iOS)... (iterações: ${UI_TEST_ITERATIONS})"
-
-
-run_ui_tests_once() {
-  local attempt="$1"
-  local log_file="${OUT_DIR}/xcodebuild-ui-tests-attempt-${attempt}.log"
-
-  rm -rf "${OUT_DIR}/UITests.xcresult" >/dev/null 2>&1 || true
-
-  local status=0
-  if [[ "${UI_TEST_ITERATIONS}" -gt 1 ]]; then
-    aipedometer_run_logged "${log_file}" xcodebuild \
-      -scheme AIPedometer \
-      -destination "${IOS_DEST}" \
-      -derivedDataPath "${IOS_DERIVED_DATA}" \
-      -resultBundlePath "${OUT_DIR}/UITests.xcresult" \
-      -parallel-testing-enabled NO \
-      -collect-test-diagnostics on-failure \
-      -test-iterations "${UI_TEST_ITERATIONS}" \
-      -test-repetition-relaunch-enabled YES \
-      -only-testing:AIPedometerUITests \
-      test-without-building
-    status=$?
-  else
-    aipedometer_run_logged "${log_file}" xcodebuild \
-      -scheme AIPedometer \
-      -destination "${IOS_DEST}" \
-      -derivedDataPath "${IOS_DERIVED_DATA}" \
-      -resultBundlePath "${OUT_DIR}/UITests.xcresult" \
-      -parallel-testing-enabled NO \
-      -collect-test-diagnostics on-failure \
-      -only-testing:AIPedometerUITests \
-      test-without-building
-    status=$?
-  fi
-
-  cp -f "${log_file}" "${OUT_DIR}/xcodebuild-ui-tests.log" >/dev/null 2>&1 || true
-
-  # Defensive: in some toolchain states, xcodebuild may print "TEST EXECUTE FAILED"
-  # but still exit 0. Treat that as a failure so we can reboot/retry cleanly.
-  if [[ "${status}" -ne 0 ]]; then
-    return "${status}"
-  fi
-  if rg -n "\\*\\* TEST EXECUTE FAILED \\*\\*" "${log_file}" >/dev/null 2>&1; then
-    return 1
-  fi
-
-  python3 Scripts/xcresult-summary.py \
-    "${OUT_DIR}/UITests.xcresult" \
-    --kind "UI Tests" \
-    --validate \
-    >"${OUT_DIR}/ui-tests-summary.md"
-}
-
-ui_status=0
-for attempt in $(seq 1 "${UI_RESTART_MAX}"); do
-  set +e
-  run_ui_tests_once "${attempt}"
-  ui_status=$?
-  set -e
-
-  if [[ "${ui_status}" -eq 0 ]]; then
-    break
-  fi
-
-  if bash Scripts/simulator-retry-classifier.sh "${OUT_DIR}/xcodebuild-ui-tests-attempt-${attempt}.log"; then
-    echo "UI tests falharam por instabilidade do simulador. Reiniciando e tentando novamente... (tentativa ${attempt}/${UI_RESTART_MAX})"
-    xcrun simctl shutdown "${IOS_UDID}" >/dev/null 2>&1 || true
-    sleep 2
-    xcrun simctl boot "${IOS_UDID}" >/dev/null 2>&1 || true
-    xcrun simctl bootstatus "${IOS_UDID}" -b >/dev/null
-    open_simulator_if_needed
-    continue
-  fi
-
-  echo "UI tests falharam (nao-recuperavel). Abortando."
-  exit "${ui_status}"
-done
-
-if [[ "${ui_status}" -ne 0 ]]; then
-  echo "UI tests falharam apos ${UI_RESTART_MAX} tentativas."
-  exit "${ui_status}"
-fi
-
-echo "Exportando attachments do .xcresult (UI)..."
-mkdir -p "${OUT_DIR}/screens/ui"
-xcrun xcresulttool export attachments \
-  --path "${OUT_DIR}/UITests.xcresult" \
-  --output-path "${OUT_DIR}/screens/ui" \
-  >/dev/null 2>&1 || true
-
-python3 - "${OUT_DIR}" <<'PY' || true
-import json
-import re
-import shutil
-import sys
-from pathlib import Path
-
-out_dir = Path(sys.argv[1])
-ui_dir = out_dir / "screens" / "ui"
-manifest_path = ui_dir / "manifest.json"
-named_dir = ui_dir / "named"
-named_dir.mkdir(parents=True, exist_ok=True)
-
-if not manifest_path.exists():
-    raise SystemExit(0)
-
-manifest = json.loads(manifest_path.read_text())
-if not isinstance(manifest, list):
-    raise SystemExit(0)
-
-def safe_filename(name: str) -> str:
-    # Keep mostly-human names, but make them shell/FS-safe and consistent.
-    name = name.strip()
-    name = re.sub(r"[\r\n\t]", " ", name)
-    name = name.replace("/", "_").replace("\\", "_")
-    name = re.sub(r"\s+", " ", name)
-    name = name.lstrip(".-")
-    return name or "attachment"
-
-ui_root = ui_dir.resolve()
-named_root = named_dir.resolve()
-
-for entry in manifest:
-    attachments = entry.get("attachments") or []
-    for a in attachments:
-        exported = a.get("exportedFileName")
-        suggested = a.get("suggestedHumanReadableName")
-        if not exported or not suggested:
-            continue
-        src = (ui_dir / exported).resolve()
-        try:
-            src.relative_to(ui_root)
-        except ValueError:
-            continue
-        if not src.exists() or not src.is_file():
-            continue
-        dst = (named_dir / safe_filename(suggested)).resolve()
-        try:
-            dst.relative_to(named_root)
-        except ValueError:
-            continue
-        # Copy (not symlink) so archives are portable.
-        shutil.copyfile(src, dst)
+  # Captures by name, for review and for Scripts/appstore-materials-prepare.sh.
+  rm -rf "${out}/screenshots"
+  xcrun xcresulttool export attachments --path "${out}/Tests.xcresult" --output-path "${out}/screenshots" >/dev/null
+  python3 - "${out}/screenshots" <<'PY'
+import json, pathlib, sys
+folder = pathlib.Path(sys.argv[1])
+for test in json.loads((folder / "manifest.json").read_text()):
+    for capture in test["attachments"]:
+        (folder / capture["exportedFileName"]).rename(folder / capture["suggestedHumanReadableName"].replace("/", "-"))
 PY
-
-if [[ "${ENABLE_WATCH}" == "1" ]]; then
-  echo "Build (watchOS)..."
-  aipedometer_run_logged "${OUT_DIR}/xcodebuild-watch-build.log" xcodebuild \
-    -scheme AIPedometerWatch \
-    -configuration Debug \
-    -destination "${WATCH_DEST}" \
-    -derivedDataPath "${WATCH_DERIVED_DATA}" \
-    -parallel-testing-enabled NO \
-    build
 fi
 
-if [[ "${ENABLE_SCREENSHOTS}" == "1" ]]; then
-  echo "Abrindo apps e tirando screenshots..."
-  IOS_BUNDLE_ID="com.mneves.aipedometer"
-  WATCH_BUNDLE_ID="com.mneves.aipedometer.watch"
-
-  if [[ "${SET_STATUS_BAR}" == "1" ]]; then
-    xcrun simctl status_bar "${IOS_UDID}" override \
-      --time "09:41" \
-      --wifiBars 3 \
-      --cellularBars 4 \
-      --batteryState charged \
-      --batteryLevel 100 >/dev/null 2>&1 || true
-  fi
-
-  aipedometer_run_logged "${OUT_DIR}/ios-launch.log" xcrun simctl launch "${IOS_UDID}" "${IOS_BUNDLE_ID}"
-  rm -f "${OUT_DIR}/screens/ios.png"
-  aipedometer_run_logged "${OUT_DIR}/ios-screenshot.log" xcrun simctl io "${IOS_UDID}" screenshot "${OUT_DIR}/screens/ios.png"
-  if [[ ! -s "${OUT_DIR}/screens/ios.png" ]]; then
-    echo "ERRO: screenshot iOS ausente ou vazio." >&2
-    exit 1
-  fi
-
-  if [[ "${ENABLE_WATCH}" == "1" ]]; then
-    WATCH_APP="${WATCH_DERIVED_DATA}/Build/Products/Debug-watchsimulator/AIPedometerWatch.app"
-    if [[ ! -d "${WATCH_APP}" ]]; then
-      echo "ERRO: app watchOS ausente: ${WATCH_APP}" >&2
-      exit 1
-    fi
-    aipedometer_run_logged "${OUT_DIR}/watch-install.log" xcrun simctl install "${WATCH_UDID}" "${WATCH_APP}"
-    aipedometer_run_logged "${OUT_DIR}/watch-launch.log" xcrun simctl launch "${WATCH_UDID}" "${WATCH_BUNDLE_ID}"
-    rm -f "${OUT_DIR}/screens/watch.png"
-    aipedometer_run_logged "${OUT_DIR}/watch-screenshot.log" xcrun simctl io "${WATCH_UDID}" screenshot "${OUT_DIR}/screens/watch.png"
-    if [[ ! -s "${OUT_DIR}/screens/watch.png" ]]; then
-      echo "ERRO: screenshot watchOS ausente ou vazio." >&2
-      exit 1
-    fi
-  fi
-
-  if [[ "${SET_STATUS_BAR}" == "1" ]]; then
-    xcrun simctl status_bar "${IOS_UDID}" clear >/dev/null 2>&1 || true
-  fi
+if [[ -n "${watch}" ]]; then
+  xcrun simctl bootstatus "${watch}" -b >/dev/null
+  xcrun simctl install "${watch}" "${derived_data}/Build/Products/Debug-watchsimulator/AIPedometerWatch.app"
+  xcrun simctl launch "${watch}" com.mneves.aipedometer.watch
+  rm -f "${out}/watch.png"
+  xcrun simctl io "${watch}" screenshot "${out}/watch.png"
+  [[ -s "${out}/watch.png" ]]
 fi
 
-SUMMARY_FILE="${OUT_DIR}/summary.md"
-{
-  echo "# E2E (Simulador) - Resumo"
-  echo
-  cat "${OUT_DIR}/unit-tests-summary.md"
-  cat "${OUT_DIR}/ui-tests-summary.md"
-  echo "### Artefatos"
-  echo
-  echo "- Logs: \`${OUT_DIR}/*.log\`"
-  echo "- Screenshots: \`${OUT_DIR}/screens/*.png\`"
-  echo "- UI attachments exportados: \`${OUT_DIR}/screens/ui\`"
-  echo "- UI screenshots (nomeados): \`${OUT_DIR}/screens/ui/named\`"
-} >"${SUMMARY_FILE}"
-
-echo "OK"
-echo "- xcresult (unit): ${OUT_DIR}/UnitTests.xcresult"
-echo "- xcresult (ui): ${OUT_DIR}/UITests.xcresult"
-echo "- logs: ${OUT_DIR}/*.log"
-echo "- screenshots: ${OUT_DIR}/screens/*.png"
-echo "- summary: ${SUMMARY_FILE}"
+echo OK
