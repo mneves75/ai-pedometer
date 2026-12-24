@@ -84,20 +84,16 @@ final class BadgeService {
     @discardableResult
     func unlock(
         _ badgeType: BadgeType,
-        metadata: [String: String] = [:],
-        existingBadgeTypes: Set<BadgeType>? = nil
+        metadata: [String: String] = [:]
     ) -> Bool {
         let context = persistence.container.mainContext
         let knownTypes = earnedBadgeTypes()
-        // A caller's `existingBadgeTypes` may itself come from a failed read, so existence must be
-        // established here before inserting.
+        // A failed read looks like no badges, and inserting on top of it would duplicate one.
         guard didLoadEarnedBadges else {
             Loggers.badges.warning("badges.unlock_skipped_unknown_state", metadata: ["badge": badgeType.rawValue])
             return false
         }
-        // Union, not preference: the caller's set can be empty from a read that failed before storage recovered.
-        let earnedTypes = knownTypes.union(existingBadgeTypes ?? [])
-        guard !earnedTypes.contains(badgeType) else {
+        guard !knownTypes.contains(badgeType) else {
             return false
         }
         let badge = EarnedBadge(badgeType: badgeType, metadata: metadata)

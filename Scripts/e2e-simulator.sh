@@ -91,7 +91,7 @@ fi
 if [[ -n "${watch}" ]]; then
   xcrun simctl bootstatus "${watch}" -b >/dev/null
   xcrun simctl install "${watch}" "${derived_data}/Build/Products/Debug-watchsimulator/AIPedometerWatch.app"
-  xcrun simctl launch "${watch}" com.mneves.aipedometer.watch
+  xcrun simctl launch "${watch}" com.mneves.aipedometer.watch -ui-testing -watch-demo-payload
   xcrun simctl io "${watch}" screenshot "${out}/watch.png"
   [[ -s "${out}/watch.png" ]]
 fi

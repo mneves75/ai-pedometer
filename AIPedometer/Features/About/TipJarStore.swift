@@ -417,22 +417,10 @@ protocol TipJarDriver: Actor {
 }
 
 enum TipJarDriverError: LocalizedError {
-    case failedVerification
     case productUnavailable
 
     var errorDescription: String? {
-        switch self {
-        case .failedVerification:
-            return L10n.localized(
-                "Purchase verification failed. Please try again.",
-                comment: "Error when StoreKit verification fails"
-            )
-        case .productUnavailable:
-            return L10n.localized(
-                "Product not available. Please try again later.",
-                comment: "Error when product is not found"
-            )
-        }
+        L10n.localized("Product not available. Please try again later.", comment: "Error when product is not found")
     }
 }
 
@@ -470,15 +458,12 @@ actor StoreKitTipJarDriver: TipJarDriver {
         let result = try await product.purchase()
 
         switch result {
-        case .success(let verification):
-            do {
-                let transaction = try checkVerified(verification)
-                let transactionID = String(transaction.id)
-                cachedTransactions[transactionID] = transaction
-                return .success(transactionID: transactionID)
-            } catch {
-                return .failedVerification
-            }
+        case .success(.verified(let transaction)):
+            let transactionID = String(transaction.id)
+            cachedTransactions[transactionID] = transaction
+            return .success(transactionID: transactionID)
+        case .success(.unverified):
+            return .failedVerification
         case .pending:
             return .pending
         case .userCancelled:
@@ -565,14 +550,5 @@ actor StoreKitTipJarDriver: TipJarDriver {
         logger.info("tip_jar.transaction_finished", metadata: [
             "product_id": transaction.productID
         ])
-    }
-
-    private func checkVerified<T>(_ result: VerificationResult<T>) throws -> T {
-        switch result {
-        case .unverified:
-            throw TipJarDriverError.failedVerification
-        case .verified(let safe):
-            return safe
-        }
     }
 }

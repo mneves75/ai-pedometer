@@ -227,7 +227,7 @@ modes in [FOR_YOU_KNOW.md](FOR_YOU_KNOW.md), and release history in
 - Entitlements are rewritten on every `xcodegen generate` by `Scripts/restore-entitlements.sh`;
   entitlement changes belong in that script. Hardened-process keys stay staged behind
   `ENHANCED_SECURITY_ENTITLEMENTS=1` until provisioning supports the capability.
-- In Release, `LaunchConfiguration.isOverridable` is unconditionally false: launch arguments and
+- In Release, `LaunchFlag.isOn` is always false: launch arguments and
   environment are attacker input through `devicectl`. Do not reintroduce Release overrides.
 - Because the project is XcodeGen-generated, new Swift files need `xcodegen generate`, and version
   fields must change in `project.yml` *before* generation or the built bundle keeps the old version.

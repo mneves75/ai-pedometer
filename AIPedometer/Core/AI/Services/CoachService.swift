@@ -494,14 +494,14 @@ extension CoachService {
             || !Calendar.current.isDate(lastGroundedAt, inSameDayAs: now)
     }
 
-    /// Headings are localized: the model quotes them back to the user, so they must read in the user's
-    /// language like the tool output they introduce.
     /// A request to look at Apple Health gets the data again with it: answering from an earlier turn's
     /// block, the model sometimes still claimed it could not access Health.
     nonisolated static func asksAboutHealthData(_ message: String) -> Bool {
         message.contains(/(?i)\b(sa[úu]de|health|healthkit)\b/)
     }
 
+    /// Headings are localized: the model quotes them back to the user, so they must read in the user's
+    /// language like the tool output they introduce.
     nonisolated static func groundedPrompt(message: String, activityContext: String, now: Date) -> String {
         let dataHeading = Localization.format(
             "Your Apple Health data, read by the app just now (%@):",

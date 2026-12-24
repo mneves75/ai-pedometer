@@ -24,4 +24,4 @@
 ## Ownership Notes
 - GPX file access, security-scoped reads, file-size preflight, parsing handoff, and persisted route storage are owned by `AIPedometer/Core/Routes/GPXRouteImporter.swift`.
 - GPX XML validation and coordinate parsing are owned by `AIPedometer/Core/Routes/GPXRouteParser.swift`.
-- Active training-plan workout recommendation projection is owned by `TrainingPlanRecord`; Workouts should consume the model projection instead of duplicating current-week mapping rules.
+- `WorkoutSuggestion` owns what Workouts offers today, from the active plan's current week or from recent days. `TrainingPlanRecord.currentWeekTarget` owns which week that is.

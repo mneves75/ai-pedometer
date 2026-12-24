@@ -243,7 +243,9 @@ struct HistoryView: View {
 
     private func weeklySummaryCard(_ summaries: [DailyStepSummary]) -> some View {
         let selectedSummary = summaries.first { $0.date == selectedSummaryID }
-        let average = summaries.isEmpty ? 0 : summaries.reduce(0) { $0 + $1.steps } / summaries.count
+        // The trend card below quotes the same average, which leaves out the unfinished today.
+        let average = RecentActivity(summaries, mode: activityMode)?.average
+            ?? (summaries.isEmpty ? 0 : summaries.reduce(0) { $0 + $1.steps } / summaries.count)
         let goalMetCount = summaries.count(where: \.goalMet)
         let headlineValue = selectedSummary?.steps ?? average
         let headlineSubtitle = selectedSummary?.dateString

@@ -151,9 +151,12 @@ not a bound on what the handle yields. `GPXRouteParser` validates XML and builds
 summary; `ImportedRouteStorage` retains only the last summary. Keep file ingest out of
 `WorkoutsView`.
 
-`TrainingPlanRecord.currentWorkoutRecommendation` and
-`currentWorkoutRecommendationSummary` own current-week selection, intent,
-difficulty and estimated duration. Views consume those projections.
+`WorkoutSuggestion` owns the workout offered today: intent, reason, target and minutes, from the
+active plan's `currentWeekTarget` or from recent days. Views only show it.
+
+With `@Observable`, `didSet` runs for assignments in `init` when the property has a default value. A
+`didSet` that persists state therefore also runs when `init` restores that state. It restarted the Tip
+Jar's 24-hour wait on every launch until 1.2.0.
 
 HealthKit statistics include samples from every app the user lets write that type, so a sum is
 lower-trust input: it can be non-finite or beyond `Int`, where `Int(_: Double)` traps (reproduced

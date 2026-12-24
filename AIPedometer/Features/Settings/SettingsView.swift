@@ -89,7 +89,7 @@ struct SettingsView: View {
                 // LabeledContent stacks the value under the label once large text stops fitting.
                 LabeledContent {
                     HStack(spacing: DesignTokens.Spacing.xs) {
-                        Text("\(trackingService.currentGoal.formattedSteps) \(activityMode.unitName)")
+                        Text(Localization.format("%@ %@", comment: "A count and its unit", trackingService.currentGoal.formattedSteps, activityMode.unitName))
                             .font(DesignTokens.Typography.body.monospacedDigit())
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
                         Image(systemName: "chevron.right")
