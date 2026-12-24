@@ -68,7 +68,7 @@ struct OnboardingView: View {
                     symbol: "sparkles",
                     title: L10n.localized("AI on your device", comment: "Onboarding feature title"),
                     detail: L10n.localized(
-                        "A coach and daily suggestions from Apple Intelligence on supported devices, without a cloud AI service.",
+                        "An AI coach that uses Apple Intelligence on supported devices, without a cloud AI service.",
                         comment: "Onboarding feature detail for on-device AI"
                     )
                 ),

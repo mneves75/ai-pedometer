@@ -7338,19 +7338,19 @@
         }
       }
     },
-    "A coach and daily suggestions from Apple Intelligence on supported devices, without a cloud AI service." : {
+    "An AI coach that uses Apple Intelligence on supported devices, without a cloud AI service." : {
       "comment" : "Onboarding feature detail for on-device AI",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "A coach and daily suggestions from Apple Intelligence on supported devices, without a cloud AI service."
+            "value" : "An AI coach that uses Apple Intelligence on supported devices, without a cloud AI service."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Coach e sugestões diárias com a Apple Intelligence nos aparelhos compatíveis, sem serviço de IA na nuvem."
+            "value" : "Um Coach IA que usa a Apple Intelligence nos aparelhos compatíveis, sem serviço de IA na nuvem."
           }
         }
       }
