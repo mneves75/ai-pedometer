@@ -564,17 +564,19 @@ struct WatchSyncServiceThrottleTests {
         #expect(shouldSend == true)
     }
 
-    @Test("After 5 seconds we re-send even without a meaningful step delta")
-    func releasesAfterFiveSeconds() {
-        let last = Date(timeIntervalSince1970: 100)
-        let now = last.addingTimeInterval(6)
+    @Test("A changed count is due after 5 seconds; an unchanged one waits 45 minutes", arguments: [
+        (1001, 6.0, true), (1000, 6.0, false), (1000, 45.0 * 60 - 1, false), (1000, 45.0 * 60, true)
+    ])
+    func releasesByStaleness(steps: Int, elapsed: Double, isDue: Bool) {
+        let last = Date(timeIntervalSince1970: 1_800_003_600)
+        let now = last.addingTimeInterval(elapsed)
         let shouldSend = WatchSyncService.shouldSendReachableMessage(
             lastSentAt: last,
             lastSentData: snapshot(steps: 1000, lastUpdated: last),
-            newData: snapshot(steps: 1001, lastUpdated: now),
+            newData: snapshot(steps: steps, lastUpdated: now),
             now: now
         )
-        #expect(shouldSend == true)
+        #expect(shouldSend == isDue)
     }
 
     @Test("Durable userInfo transfer is skipped when context or reachable message succeeded")
