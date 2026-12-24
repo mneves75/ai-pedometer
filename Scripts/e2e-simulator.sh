@@ -37,12 +37,12 @@ phones = [
 print(max(phones, key=lambda phone: phone[0])[1])'
 }
 
-# The terminal gets the end of a log only when its command fails.
+# When a command fails, the terminal gets its errors, or the end of its log if it named none.
 logged() {
   local log="${out}/$1.log"
   shift
   "$@" >"${log}" 2>&1 && return
-  tail -n 60 "${log}" >&2
+  { grep -E 'error: |✘ ' "${log}" || tail -n 60 "${log}"; } >&2
   echo "ERRO: comando falhou; log completo em ${log}" >&2
   return 1
 }

@@ -21,6 +21,7 @@ mkdir -p "$2"
 if [[ -s "${FAILURES}" ]]; then
   head -n 1 "${FAILURES}"
   sed -i '' 1d "${FAILURES}"
+  seq 100
   exit 65
 fi
 EOF
@@ -98,11 +99,13 @@ expect "restarts" "$(called "simctl shutdown ${iphone}")" 1
 printf 'Failed to get background assertion for target app\n%.0s' 1 2 3 >"${tmp}/failures"
 e2e 1 persistent "E2E_IOS_UDID=${iphone}"
 expect "test runs" "$(called test-without-building)" 3
-for failure in 'XCTAssertEqual failed: ("1") is not equal to ("2")' \
-  'Failed to get matching snapshots: Unable to perform work on main run loop, process main thread busy for 30.0s'; do
+for failure in 'A.swift:1: error: -[A a] : XCTAssertEqual failed: ("1") is not equal to ("2")' \
+  'A.swift:1: error: -[A a] : Failed to get matching snapshots: process main thread busy for 30.0s' \
+  '✘ Test a() recorded an issue at A.swift:1:1: Expectation failed: 1 == 2'; do
   echo "${failure}" >"${tmp}/failures"
   e2e 1 failure "E2E_IOS_UDID=${iphone}"
   expect "test runs" "$(called test-without-building)" 1
+  expect "reported failures" "$(grep -cF -- "${failure}" "${tmp}/log" || true)" 1
 done
 
 e2e 5 no-tests "E2E_IOS_UDID=${iphone}" TESTS=0

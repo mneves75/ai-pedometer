@@ -47,7 +47,7 @@ struct ReminderPropertyTests {
             case 6: ios.canSchedule.toggle()
             default: today += 86_400
             }
-            runs.append(Task { await reminders.reconcile(mayAsk: mayAsk) })
+            runs.append(Task { [mayAsk] in await reminders.reconcile(mayAsk: mayAsk) })
             for _ in 0..<rng.nextInt(in: 0...6) { await Task.yield() }
         }
         for run in runs { await run.value }
