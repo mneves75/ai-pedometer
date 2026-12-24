@@ -1,7 +1,6 @@
 import Foundation
 
-// Centralized accessibility identifiers used by the app (and by UI tests via
-// string literals kept in sync).
+// Accessibility identifiers shared by the app and its UI tests, which compile this file too.
 enum A11yID {
     static let mainTabBar = "main_tab_bar"
     static let mainSplitView = "main_split_view"
