@@ -90,7 +90,7 @@ jobs:
       - name: Generate the Xcode project
         run: xcodegen generate
 
-      - name: Build, unit tests and UI tests
+      - name: Build and test
         env:
           E2E_DEVICE: ${{ matrix.device }}
           TESTS: ${{ matrix.tests }}
