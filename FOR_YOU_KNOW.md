@@ -81,10 +81,11 @@ matching the dashboard. It is overlap-based, not an end-of-day instant, because 
 `setGoal` shared one `now` can hold a gap at the boundary. `goal(for:)` keeps exact-instant semantics.
 The current goal is only a fallback when no historical goal exists.
 
-Settings runs smart-reminder recovery from three `.task(id:)` modifiers, and every scheduling path uses
-one request identifier. `SettingsSideEffects.resumeSuspendedSmartReminder` therefore lets a stale
-completion defer to a newer owner that also schedules, instead of cancelling that owner's request; the
-current owner cancels if its own attempt fails.
+`ReminderService.reconcile()` is the only code that talks to iOS about reminders. It compares the saved
+preferences with the notifications iOS is holding and fixes the difference, one run at a time, so launch,
+Settings and the background refresh can all call it without knowing about each other. The code before it
+answered each change with its own schedule or cancel call, and one of those calls waited for the notification
+daemon on the main thread: Settings froze for minutes.
 
 ## Health and AI boundaries
 
@@ -118,8 +119,7 @@ Paid Apps Agreement, banking and tax next.
 A notification permission read never writes a reminder preference. `.notDetermined` (a fresh install or a
 restore to a new device) and `.denied` both leave the saved choice as is; Settings explains why nothing is
 delivered and offers Allow Notifications or Open Settings. Pending requests survive a denial and deliver
-again once the user allows notifications. The suspended-smart-reminder resume has one owner,
-`SmartNotificationService.resumeSuspendedReminderIfNeeded`, which only reads the permission.
+again once the user allows notifications.
 
 Only the iOS app owns HealthKit. Widgets read `SharedStepData` from app-group
 UserDefaults; the watch receives snapshots through WatchConnectivity and has

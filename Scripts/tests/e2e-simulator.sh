@@ -15,7 +15,6 @@ cat >"${tmp}/bin/xcodebuild" <<'EOF'
 #!/usr/bin/env bash
 if [[ "$1" == -version ]]; then printf 'Xcode 26.6\nBuild version TEST\n'; exit; fi
 echo "xcodebuild $*" >>"${CALLS}"
-[[ "$*" == *test-without-building* ]] || exit 0
 while [[ "$1" != -resultBundlePath ]]; do shift; done
 mkdir -p "$2"
 if [[ -s "${FAILURES}" ]]; then
@@ -82,29 +81,30 @@ for settings in "" CI=true E2E_IOS_UDID=booted "E2E_IOS_UDID=iPhone 17" "E2E_IOS
 done
 
 e2e 0 selected "E2E_IOS_UDID=${iphone}" -- -only-testing:AIPedometerUITests
-expect "builds" "$(called build-for-testing)" 1
 expect "runs with the selector" "$(called '-only-testing:AIPedometerUITests')" 1
 expect "calls on another simulator" "$(called "${newest}")" 0
 [[ -s "${tmp}/selected/screenshots/Dashboard_0.png" ]]
+e2e 1 selected "E2E_IOS_UDID=${iphone}"
+expect "test runs over old evidence" "$(called 'xcodebuild test')" 0
 
 e2e 0 hosted RUNNER_ENVIRONMENT=github-hosted "GITHUB_STEP_SUMMARY=${tmp}/step-summary"
-expect "boots of the newest iPhone" "$(called "simctl bootstatus ${newest} -b")" 1
+expect "runs on the newest iPhone" "$(called "platform=iOS Simulator,id=${newest}")" 1
 grep -q Passed "${tmp}/step-summary"
 
 # A simulator failure is retried on a fresh boot, twice at most. A test failure or a frozen app never is.
 echo 'NSMachErrorDomain Code=-308 "(ipc/mig) server died"' >"${tmp}/failures"
 e2e 0 transient "E2E_IOS_UDID=${iphone}"
-expect "test runs" "$(called test-without-building)" 2
+expect "test runs" "$(called 'xcodebuild test')" 2
 expect "restarts" "$(called "simctl shutdown ${iphone}")" 1
 printf 'Failed to get background assertion for target app\n%.0s' 1 2 3 >"${tmp}/failures"
 e2e 1 persistent "E2E_IOS_UDID=${iphone}"
-expect "test runs" "$(called test-without-building)" 3
+expect "test runs" "$(called 'xcodebuild test')" 3
 for failure in 'A.swift:1: error: -[A a] : XCTAssertEqual failed: ("1") is not equal to ("2")' \
   'A.swift:1: error: -[A a] : Failed to get matching snapshots: process main thread busy for 30.0s' \
   '✘ Test a() recorded an issue at A.swift:1:1: Expectation failed: 1 == 2'; do
   echo "${failure}" >"${tmp}/failures"
-  e2e 1 failure "E2E_IOS_UDID=${iphone}"
-  expect "test runs" "$(called test-without-building)" 1
+  e2e 1 "failure ${failure%%:*} ${#failure}" "E2E_IOS_UDID=${iphone}"
+  expect "test runs" "$(called 'xcodebuild test')" 1
   expect "reported failures" "$(grep -cF -- "${failure}" "${tmp}/log" || true)" 1
 done
 

@@ -110,9 +110,7 @@ modes in [FOR_YOU_KNOW.md](FOR_YOU_KNOW.md), and release history in
   subscription", BRA price point `p:10006` (R$ 1,99, proceeds R$ 1,48), App Privacy `Data Not
   Collected` (`privacy.json`), privacy/support on AIPedometer's conhecendotudo.com.br pages, which the
   app's About links also open (`StoreListingTests`). Onboarding redesigned to the HIG (value, goal
-  presets, one-button "Connect Apple Health" pre-permission screen). A smart reminder suspended by the
-  old subscription, or by on-device AI becoming unavailable, resumes when the model is available
-  (`SettingsSideEffects.suspendedSmartReminderAction`, key `smartRemindersSuspended`). The site's
+  presets, one-button "Connect Apple Health" pre-permission screen). The site's
   AIPedometer policy for the paid app is live (conhecendotudo v0.9.3, image v19); github.io
   `privacy.html` points there. App Store Connect (2026-09-23): version 1.0.8, listing identical to the
   repo, `Data Not Collected` published, price R$ 1,99, 175 territories. The App Store Connect subscriptions (`premium.monthly`/`.yearly`) were never

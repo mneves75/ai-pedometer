@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Builds once, runs the tests on one simulator and keeps the evidence.
+# Builds, runs the tests on one simulator and keeps the evidence.
 #
 #   E2E_IOS_UDID=<id> bash Scripts/e2e-simulator.sh                                   every test
 #   E2E_IOS_UDID=<id> bash Scripts/e2e-simulator.sh -only-testing:AIPedometerUITests  any xcodebuild selectors
 #
 # E2E_WATCH_UDID=<id> also installs, launches and photographs the watch app from the same build.
-# E2E_OUT_DIR and E2E_DERIVED_DATA move the evidence and the build products.
+# E2E_OUT_DIR moves the evidence, to a folder that must not exist yet: old evidence is never overwritten.
+# E2E_DERIVED_DATA moves the build products.
 #
 # Other sessions own simulators on this machine, and simctl also accepts names and "booted", so an exact
 # ID is required. Only a GitHub-hosted runner, which is thrown away afterwards, may choose its own.
@@ -37,21 +38,6 @@ phones = [
 print(max(phones, key=lambda phone: phone[0])[1])'
 }
 
-# When a command fails, the terminal gets its errors, or the end of its log if it named none.
-logged() {
-  local log="${out}/$1.log"
-  shift
-  "$@" >"${log}" 2>&1 && return
-  { grep -E 'error: |✘ ' "${log}" || tail -n 60 "${log}"; } >&2
-  echo "ERRO: comando falhou; log completo em ${log}" >&2
-  return 1
-}
-
-on_iphone() {
-  xcodebuild -scheme AIPedometer -destination "platform=iOS Simulator,id=${ios}" \
-    -derivedDataPath "${derived_data}" -parallel-testing-enabled NO "$@"
-}
-
 aipedometer_select_xcode
 if [[ -z "${ios}" && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
   ios="$(newest_iphone)"
@@ -62,21 +48,22 @@ for udid in "${ios}" ${watch:+"${watch}"}; do
     exit 2
   fi
 done
-mkdir -p "${out}"
+mkdir -p "$(dirname "${out}")"
+mkdir "${out}"
 echo "iPhone ${ios}; evidências em ${out}"
 
-# The boot needs nothing from the build, so both run at once.
-xcrun simctl bootstatus "${ios}" -b >"${out}/boot.log" 2>&1 &
-boot=$!
-logged build on_iphone build-for-testing
-wait "${boot}"
-
+# xcodebuild boots the simulator itself once the build is done. Booting it beside the build looks faster,
+# but took the whole run on a hosted runner from 643 to 911 seconds.
 for attempt in 1 2 3; do
-  rm -rf "${out}/Tests.xcresult"
-  if logged "tests-${attempt}" on_iphone test-without-building -resultBundlePath "${out}/Tests.xcresult" "$@"; then
-    break
-  fi
-  if [[ ${attempt} == 3 ]] || ! grep -Eq "${simulator_failure}" "${out}/tests-${attempt}.log"; then
+  log="${out}/tests-${attempt}.log"
+  results="${out}/tests-${attempt}.xcresult"
+  xcodebuild test -scheme AIPedometer -destination "platform=iOS Simulator,id=${ios}" -parallel-testing-enabled NO \
+    -derivedDataPath "${derived_data}" -resultBundlePath "${results}" "$@" >"${log}" 2>&1 && break
+
+  # The terminal gets the errors, or the end of the log if it names none.
+  { grep -E 'error: |✘ ' "${log}" || tail -n 60 "${log}"; } >&2
+  echo "ERRO: xcodebuild falhou; log completo em ${log}" >&2
+  if [[ ${attempt} == 3 ]] || ! grep -Eq "${simulator_failure}" "${log}"; then
     exit 1
   fi
   echo "O simulador falhou; reiniciando para a tentativa $((attempt + 1))." >&2
@@ -85,14 +72,13 @@ for attempt in 1 2 3; do
 done
 
 # xcodebuild can exit 0 after running nothing; the result bundle cannot hide that.
-python3 Scripts/xcresult-summary.py "${out}/Tests.xcresult" --validate | tee "${out}/summary.md"
+python3 Scripts/xcresult-summary.py "${results}" --validate | tee "${out}/summary.md"
 
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
   cat "${out}/summary.md" >>"${GITHUB_STEP_SUMMARY}"
 else
   # Captures by name, for review and for Scripts/appstore-materials-prepare.sh.
-  rm -rf "${out}/screenshots"
-  xcrun xcresulttool export attachments --path "${out}/Tests.xcresult" --output-path "${out}/screenshots" >/dev/null
+  xcrun xcresulttool export attachments --path "${results}" --output-path "${out}/screenshots" >/dev/null
   python3 - "${out}/screenshots" <<'PY'
 import json, pathlib, sys
 folder = pathlib.Path(sys.argv[1])
@@ -106,7 +92,6 @@ if [[ -n "${watch}" ]]; then
   xcrun simctl bootstatus "${watch}" -b >/dev/null
   xcrun simctl install "${watch}" "${derived_data}/Build/Products/Debug-watchsimulator/AIPedometerWatch.app"
   xcrun simctl launch "${watch}" com.mneves.aipedometer.watch
-  rm -f "${out}/watch.png"
   xcrun simctl io "${watch}" screenshot "${out}/watch.png"
   [[ -s "${out}/watch.png" ]]
 fi
