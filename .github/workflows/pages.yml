@@ -32,7 +32,7 @@ jobs:
           rm -rf "${STAGE}"
           mkdir -p "${STAGE}"
 
-          for file in index.html privacy.html styles.css app.js favicon.png site.webmanifest robots.txt sitemap.xml; do
+          for file in index.html privacy.html favicon.png site.webmanifest robots.txt sitemap.xml; do
             test ! -L "docs/${file}"
             test -f "docs/${file}"
             test -s "docs/${file}"
@@ -46,7 +46,7 @@ jobs:
             exit 1
           fi
           test -s docs/assets/product/app-icon.png
-          test -s docs/assets/product/onboarding.webp
+          test -s docs/assets/product/onboarding.avif
           cp -R docs/assets "${STAGE}/assets"
 
           # Ensure internal docs (agents, appstore, refactor, handoffs) and symlinks are never published.
