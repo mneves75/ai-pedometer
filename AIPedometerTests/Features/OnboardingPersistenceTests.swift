@@ -2,6 +2,7 @@ import Testing
 
 @testable import AIPedometer
 
+@MainActor
 struct OnboardingPersistenceTests {
     @Test("Goal presets sit on the slider grid and include the default goal")
     func goalPresetsMatchTheSlider() {

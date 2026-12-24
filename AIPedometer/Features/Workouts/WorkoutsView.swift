@@ -385,7 +385,7 @@ struct WorkoutsView: View {
             startWorkout(type: selectedWorkoutType, targetSteps: suggestion.target)
         }
         .redacted(reason: isLoading ? .placeholder : [])
-        .disabled(isLoading)
+        .disabled(isLoading || workoutController.requiresWorkoutRecovery)
         .padding(.horizontal, DesignTokens.Spacing.mdPlus)
     }
 

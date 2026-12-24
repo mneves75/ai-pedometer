@@ -1,6 +1,6 @@
 # State transitions and verification
 
-Run `bash Scripts/verify-tla-models.sh` with [EveryState](https://github.com/mattzcarey/everystate) on PATH. The script exhausts the finite graphs below, then turns off **one guard at a time**. Each configuration line such as `CHECK_GENERATION = TRUE \* NoPublicationAfterToggle` names the invariant that must fail with exit 12. A passing mutant, a different violation, a parsing error or a missing control fails the run. Expect 12 models and 27 rejected controls.
+Run `bash Scripts/verify-tla-models.sh` with [EveryState](https://github.com/mattzcarey/everystate) on PATH. The script exhausts the finite graphs below, then turns off **one guard at a time**. Each configuration line such as `CHECK_GENERATION = TRUE \* NoPublicationAfterToggle` names the invariant that must fail with exit 12. A passing mutant, a different violation, a parsing error or a missing control fails the run. Expect 12 models and 28 rejected controls.
 
 For example, a Motion fallback starts with sync off. The user turns sync on and off while the read is suspended. The final setting agrees with the original value, but the result belongs to a retired generation. To see the counterexample, run this from the repository root in Bash or zsh.
 
@@ -27,7 +27,7 @@ Each row describes a separate model. The checks cover reachable states within it
 | [SingleFlight](tla/SingleFlight.tla) · SingleFlightCache | Empty → working → answered, or empty again after a failure. A late answer to an old question changes nothing, and only one flight is live. | Two questions, three overlapping flights. |
 | [ReminderReconcile](tla/ReminderReconcile.tla) · ReminderService | A change → run → match iOS with the saved preference → optional words from the model. One run at a time. Once settled, iOS holds exactly what the user turned on, and only the user changes that. | One reminder, two runs. The app starts a run for every change it notices. |
 | [CoachTurn](tla/CoachTurn.tla) · CoachService | Send → running → finished, or retired when the conversation starts over. A retired turn adds no reply and cannot end a newer one. | Three turns, three conversations. |
-| [TipJarPurchase](tla/TipJarPurchase.tla) · TipJarStore | Interrupted attempt → reconcile or settle. A verified transaction wins over a late reconciliation. No concurrent purchase. A request nobody approves expires. | Two purchases, one outstanding verification. Apple drops an unapproved request within a day. Cancellation and product errors are outside the model. |
+| [TipJarPurchase](tla/TipJarPurchase.tla) · TipJarStore | Interrupted attempt → reconcile or settle. A verified transaction wins over a late reconciliation. No concurrent purchase. A request nobody approves expires, also when the app restarts in between. | Two purchases, one outstanding verification. Apple drops an unapproved request within a day. Cancellation and product errors are outside the model. |
 
 ## Other stateful paths
 

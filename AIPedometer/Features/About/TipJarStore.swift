@@ -296,22 +296,21 @@ final class TipJarStore {
             pendingPurchaseDefaults.removeObject(forKey: Self.pendingPurchasePhaseKey)
         }
         if phase == .pending {
-            pendingPurchaseDefaults.set(now(), forKey: Self.pendingSinceKey)
+            // `didSet` also runs when `init` restores the state, and a relaunch must not restart the wait.
+            if pendingPurchaseDefaults.object(forKey: Self.pendingSinceKey) == nil {
+                pendingPurchaseDefaults.set(now(), forKey: Self.pendingSinceKey)
+            }
         } else {
             pendingPurchaseDefaults.removeObject(forKey: Self.pendingSinceKey)
         }
     }
 
     private func releaseExpiredRequest() {
-        guard purchaseState == .pending else { return }
-        guard let since = pendingPurchaseDefaults.object(forKey: Self.pendingSinceKey) as? Date else {
-            // Stored by a version that kept no date.
-            persistPhase()
-            return
-        }
-        if now().timeIntervalSince(since) > Self.longestWait {
-            purchaseState = .idle
-        }
+        guard purchaseState == .pending,
+              let since = pendingPurchaseDefaults.object(forKey: Self.pendingSinceKey) as? Date,
+              now().timeIntervalSince(since) > Self.longestWait
+        else { return }
+        purchaseState = .idle
     }
 
     /// Reads the three keys installed apps have written.

@@ -82,12 +82,13 @@ final class ReminderService {
         guard await hasPermission() else { return }
 
         let pending = await delivery.pending()
+        let smart = pending.first { $0.id == Self.smartID }
         do {
-            // The daily text never changes by itself, so this also refreshes it after a language change.
+            // Comparing the words too refreshes them after a language change.
             if wanted.contains(Self.dailyGoalID), !pending.contains(Self.dailyGoal) {
                 try await delivery.schedule(Self.dailyGoal)
             }
-            if wanted.contains(Self.smartID), !pending.contains(where: { $0.id == Self.smartID }) {
+            if wanted.contains(Self.smartID), smart?.writtenOn == nil, smart != Self.smart {
                 try await delivery.schedule(Self.smart)
             }
             problem = nil
@@ -97,7 +98,7 @@ final class ReminderService {
             return
         }
         if wanted.contains(Self.smartID) {
-            await personalizeSmartReminder(writtenOn: pending.first { $0.id == Self.smartID }?.writtenOn)
+            await personalizeSmartReminder(writtenOn: smart?.writtenOn)
         }
     }
 

@@ -1,7 +1,7 @@
 ---- MODULE TipJarPurchase ----
 EXTENDS Naturals
 
-CONSTANTS FIX_SETTLEMENT_GEN, FIX_INFLIGHT_UNVERIFIED, PENDING_EXPIRES
+CONSTANTS FIX_SETTLEMENT_GEN, FIX_INFLIGHT_UNVERIFIED, PENDING_EXPIRES, RELAUNCH_KEEPS_DATE
 
 VARIABLES
     loadState,
@@ -13,12 +13,13 @@ VARIABLES
     hasVerifiedUnfinished,
     everSettledSuccess,
     activePurchases,
-    purchaseCount
+    purchaseCount,
+    dayPassed
 
 vars == <<
     loadState, purchaseState, marker, settlementGen,
     reconcileActive, reconcileCapturedGen, hasVerifiedUnfinished,
-    everSettledSuccess, activePurchases, purchaseCount
+    everSettledSuccess, activePurchases, purchaseCount, dayPassed
 >>
 
 TypeOK ==
@@ -32,6 +33,7 @@ TypeOK ==
     /\ everSettledSuccess \in BOOLEAN
     /\ activePurchases \in 0..2
     /\ purchaseCount \in 0..2
+    /\ dayPassed \in BOOLEAN
 
 \* Start from persisted interrupted purchase attempt (.attempting) across relaunch
 Init ==
@@ -45,6 +47,7 @@ Init ==
     /\ everSettledSuccess = FALSE
     /\ activePurchases = 0
     /\ purchaseCount = 0
+    /\ dayPassed = FALSE
 
 LoadProductComplete ==
     /\ loadState \in {"idle", "loading"}
@@ -55,7 +58,7 @@ LoadProductComplete ==
        ELSE
            /\ reconcileActive' = reconcileActive
            /\ reconcileCapturedGen' = reconcileCapturedGen
-    /\ UNCHANGED <<purchaseState, marker, settlementGen, hasVerifiedUnfinished, everSettledSuccess, activePurchases, purchaseCount>>
+    /\ UNCHANGED <<purchaseState, marker, settlementGen, hasVerifiedUnfinished, everSettledSuccess, activePurchases, purchaseCount, dayPassed>>
 
 \* startTransactionListener receives .tipDelivered during load/reconciliation
 SettleVerifiedTransaction ==
@@ -66,23 +69,24 @@ SettleVerifiedTransaction ==
     /\ hasVerifiedUnfinished' = FALSE
     /\ activePurchases' = 0
     /\ settlementGen' = IF settlementGen < 4 THEN settlementGen + 1 ELSE 1
-    /\ UNCHANGED <<loadState, reconcileActive, reconcileCapturedGen, purchaseCount>>
+    /\ UNCHANGED <<loadState, reconcileActive, reconcileCapturedGen, purchaseCount, dayPassed>>
 
 \* reconcilePurchaseAttempt resumes after await driver.hasVerifiedUnfinishedTransaction
 CommitReconcile ==
     /\ reconcileActive
     /\ reconcileActive' = FALSE
     /\ IF FIX_SETTLEMENT_GEN /\ (reconcileCapturedGen /= settlementGen \/ purchaseState = "success" \/ marker /= "attempting") THEN
-           UNCHANGED <<loadState, purchaseState, marker, settlementGen, reconcileCapturedGen, hasVerifiedUnfinished, everSettledSuccess, activePurchases, purchaseCount>>
+           UNCHANGED <<loadState, purchaseState, marker, settlementGen, reconcileCapturedGen, hasVerifiedUnfinished, everSettledSuccess, activePurchases, purchaseCount, dayPassed>>
        ELSE
            IF hasVerifiedUnfinished THEN
                /\ marker' = "pending"
                /\ purchaseState' = "pending"
+               /\ dayPassed' = FALSE
                /\ UNCHANGED <<loadState, settlementGen, reconcileCapturedGen, hasVerifiedUnfinished, everSettledSuccess, activePurchases, purchaseCount>>
            ELSE
                /\ marker' = "none"
                /\ purchaseState' = "idle"
-               /\ UNCHANGED <<loadState, settlementGen, reconcileCapturedGen, hasVerifiedUnfinished, everSettledSuccess, activePurchases, purchaseCount>>
+               /\ UNCHANGED <<loadState, settlementGen, reconcileCapturedGen, hasVerifiedUnfinished, everSettledSuccess, activePurchases, purchaseCount, dayPassed>>
 
 \* purchase() returns without a verified transaction: Ask to Buy stays blocked, failed verification
 \* releases the button (the transaction stays unfinished in StoreKit and is not modelled further).
@@ -91,6 +95,7 @@ PurchaseReturnsPending ==
     /\ activePurchases > 0
     /\ marker' = "pending"
     /\ purchaseState' = "pending"
+    /\ dayPassed' = FALSE
     /\ activePurchases' = activePurchases - 1
     /\ UNCHANGED <<loadState, settlementGen, reconcileActive, reconcileCapturedGen, hasVerifiedUnfinished, everSettledSuccess, purchaseCount>>
 
@@ -101,7 +106,7 @@ PurchaseReturnsUnverified ==
     /\ purchaseState' = "idle"
     /\ hasVerifiedUnfinished' = FALSE
     /\ activePurchases' = activePurchases - 1
-    /\ UNCHANGED <<loadState, settlementGen, reconcileActive, reconcileCapturedGen, everSettledSuccess, purchaseCount>>
+    /\ UNCHANGED <<loadState, settlementGen, reconcileActive, reconcileCapturedGen, everSettledSuccess, purchaseCount, dayPassed>>
 
 \* The transaction listener reports an unverified transaction. It resolves a pending purchase only:
 \* a purchase() call in flight reports its own outcome.
@@ -110,22 +115,32 @@ UnverifiedUpdate ==
        \/ ~FIX_INFLIGHT_UNVERIFIED /\ purchaseState = "purchasing"
     /\ marker' = "none"
     /\ purchaseState' = "idle"
-    /\ UNCHANGED <<loadState, settlementGen, reconcileActive, reconcileCapturedGen, hasVerifiedUnfinished, everSettledSuccess, activePurchases, purchaseCount>>
+    /\ UNCHANGED <<loadState, settlementGen, reconcileActive, reconcileCapturedGen, hasVerifiedUnfinished, everSettledSuccess, activePurchases, purchaseCount, dayPassed>>
 
-\* A parent declines, or nobody approves within a day. StoreKit reports neither.
+\* A day passes with no approval, so Apple drops the request. StoreKit does not report it.
+\* dayPassed is what the store can tell from the date it saved.
 RequestLapses ==
     /\ purchaseState = "pending"
     /\ hasVerifiedUnfinished' = FALSE
+    /\ dayPassed' = TRUE
     /\ UNCHANGED <<loadState, purchaseState, marker, settlementGen, reconcileActive, reconcileCapturedGen, everSettledSuccess, activePurchases, purchaseCount>>
+
+\* The app restarts while a request waits. Restoring the state must not save a new date.
+RelaunchWhilePending ==
+    /\ purchaseState = "pending"
+    /\ loadState' = "idle"
+    /\ reconcileActive' = FALSE
+    /\ dayPassed' = (RELAUNCH_KEEPS_DATE /\ dayPassed)
+    /\ UNCHANGED <<purchaseState, marker, settlementGen, reconcileCapturedGen, hasVerifiedUnfinished, everSettledSuccess, activePurchases, purchaseCount>>
 
 \* The store gives up on a request after a day, when Apple has dropped it.
 ExpirePending ==
     /\ PENDING_EXPIRES
     /\ purchaseState = "pending"
-    /\ ~hasVerifiedUnfinished
+    /\ dayPassed
     /\ marker' = "none"
     /\ purchaseState' = "idle"
-    /\ UNCHANGED <<loadState, settlementGen, reconcileActive, reconcileCapturedGen, hasVerifiedUnfinished, everSettledSuccess, activePurchases, purchaseCount>>
+    /\ UNCHANGED <<loadState, settlementGen, reconcileActive, reconcileCapturedGen, hasVerifiedUnfinished, everSettledSuccess, activePurchases, purchaseCount, dayPassed>>
 
 \* User taps purchase when loaded and no purchase is in flight
 StartPurchase ==
@@ -138,7 +153,7 @@ StartPurchase ==
     /\ hasVerifiedUnfinished' = TRUE
     /\ activePurchases' = activePurchases + 1
     /\ purchaseCount' = purchaseCount + 1
-    /\ UNCHANGED <<loadState, settlementGen, reconcileActive, reconcileCapturedGen, everSettledSuccess>>
+    /\ UNCHANGED <<loadState, settlementGen, reconcileActive, reconcileCapturedGen, everSettledSuccess, dayPassed>>
 
 TerminalDone ==
     /\ purchaseCount = 2
@@ -155,6 +170,7 @@ Next ==
     \/ PurchaseReturnsUnverified
     \/ UnverifiedUpdate
     \/ RequestLapses
+    \/ RelaunchWhilePending
     \/ ExpirePending
     \/ TerminalDone
 

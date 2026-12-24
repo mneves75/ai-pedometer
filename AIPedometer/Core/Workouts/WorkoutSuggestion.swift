@@ -58,7 +58,7 @@ struct WorkoutSuggestion: Equatable, Sendable {
         case .maintain: min(goal / 3, goal - today)
         case .explore, .build: min(goal / 2, goal - today)
         }
-        target = min(max(wanted, 1_500), 30_000).roundedTo250
+        target = min(max(wanted, 1_500), goal, 30_000).roundedTo250
     }
 
     /// The week a training plan is in, or nil when it has no targets.

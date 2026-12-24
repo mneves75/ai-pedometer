@@ -74,13 +74,14 @@ struct AdvicePropertyTests {
     func workoutSuggestionsAreSafe() {
         for seed: UInt64 in 1...200 {
             var rng = SeededGenerator(seed: seed)
-            let goal = rng.nextInt(in: 1...60_000)
+            let goal = rng.nextInt(in: 1_000...60_000)
             let today = rng.nextElement(from: [0, rng.nextInt(in: 0...80_000), HealthCount.clamped(.greatestFiniteMagnitude)])
             let recent = RecentActivity(Self.week(&rng), mode: .steps, now: Self.now)
             let isWeekend = rng.nextBool()
             let suggestion = WorkoutSuggestion(today: today, goal: goal, recent: recent, isWeekend: isWeekend)
 
-            #expect((1_500...30_000).contains(suggestion.target))
+            #expect((1_000...30_000).contains(suggestion.target))
+            #expect(suggestion.target <= goal + 125)
             #expect(suggestion.target.isMultiple(of: 250))
             let isDone = today >= goal || (recent?.goalDays ?? 0) >= 5
             #expect((suggestion.intent == .recover) == isDone)

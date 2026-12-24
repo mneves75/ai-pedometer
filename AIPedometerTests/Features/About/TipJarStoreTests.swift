@@ -242,14 +242,13 @@ struct TipJarStoreTests {
             tip.defaults.defaults.removeObject(forKey: "TipJarStore.pendingSince")
         }
 
-        let relaunched = await tip.makeStore()
+        // A request stored without a date starts its day at the first launch of this version.
+        #expect(await tip.makeStore().purchaseState == .pending)
         tip.now += 24 * 60 * 60
-        await relaunched.loadProduct()
-        #expect(relaunched.purchaseState == .pending)
+        #expect(await tip.makeStore().purchaseState == .pending)
 
         tip.now += 1
-        await relaunched.loadProduct()
-        #expect(relaunched.canPurchase)
+        #expect(await tip.makeStore().canPurchase)
         #expect(await tip.makeStore().purchaseState == .idle)
     }
 

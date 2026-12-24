@@ -30,7 +30,7 @@ Build 76. The app now works out every number, trend, target and headline itself.
 
 ### Changed
 
-- Reminders, live counting, startup, workouts, the Coach and the Tip Jar each keep their state in one place. [Twelve bounded models](formal/README.md) check them, and 27 deliberate faults are all caught.
+- Reminders, live counting, startup, workouts, the Coach and the Tip Jar each keep their state in one place. [Twelve bounded models](formal/README.md) check them, and 28 deliberate faults are all caught.
 - Settings and onboarding share one goal picker, and the three onboarding pages share one layout.
 - Code that only the app uses is no longer compiled into the widgets and the watch app.
 - CI builds and tests in one step and reads the sources directly for CodeQL. UI tests cover the same checks in 11 journeys instead of 34 tests.

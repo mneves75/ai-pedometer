@@ -102,6 +102,29 @@ struct ReminderPropertyTests {
         #expect(reminders.problem == (turnedOn.isEmpty ? nil : .permissionDenied))
     }
 
+    @Test("The app's own words follow a language change")
+    func ownWordsFollowTheLanguage() async throws {
+        let saved = TestUserDefaults()
+        defer { saved.reset() }
+        saved.defaults.set(true, forKey: AppConstants.UserDefaultsKeys.smartRemindersEnabled)
+        let ios = FakeReminderDelivery(seed: 1)
+        ios.status = .authorized
+        let ai = MockFoundationModelsService()
+        ai.availability = .unavailable(reason: .modelNotReady)
+        let reminders = ReminderService(
+            delivery: ios, ai: ai, health: MockHealthKitService(), goals: FixedGoal(), userDefaults: saved.defaults
+        )
+        await reminders.reconcile()
+        let current = try #require(ios.reminders[ReminderService.smartID])
+
+        var previousLanguage = current
+        previousLanguage.text = ReminderText(title: "Bereit?", body: "Ein paar Minuten reichen.")
+        try await ios.schedule(previousLanguage)
+        await reminders.reconcile()
+
+        #expect(ios.reminders[ReminderService.smartID] == current)
+    }
+
     private static let goodAnswer = ReminderText(title: "Time to stretch your legs", body: "You have found a good rhythm lately. Keep it going!")
     private static let answers: [MockFoundationModelsService.Answer] = [
         .success(goodAnswer),
