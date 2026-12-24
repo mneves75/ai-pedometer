@@ -53,13 +53,12 @@ in memory, instead of up to 400 serial per-day queries. Inside the actor, bind
 `calendar` to a local `let` before `enumerateStatistics`, or Swift 6 reports a
 sending-risk data race.
 
-`InsightService` serializes Foundation Models access through a generation-tagged
-flight. Incompatible callers wait and re-evaluate after invalidation or week
-rollover. Obsolete generations cannot repopulate the cache.
+The app computes every number, trend and target. The on-device model may only replace one sentence of advice, the
+words of a plan or a reminder, so when it is missing, slow or wrong the app's own sentence stays. `InsightService`
+keys `SingleFlightCache` by the prompt, and the prompt names no activity mode: ask `canWrite(for:)` before the
+cache, or someone who switched to wheelchair pushes sees the walking idea from before.
 
-Badge celebrations use UUID ownership. Dismissal, failure, cancellation and
-replacement invalidate that owner before a late response can publish or clear
-state. Inspect ownership cleanup before changing the view.
+Badge celebrations are plain rules and need no model.
 
 > **Superseded in `1.1.2`**: `HealthKitSyncService.fetchEarnedBadgeCount()` was removed along with the dead AI context snapshot builder. `BadgeService.deduplicateBadges` remains the single deduplication contract if a future caller counts earned badges.
 
