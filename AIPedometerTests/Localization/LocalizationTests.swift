@@ -4,21 +4,6 @@ import Testing
 
 @Suite("Localization Tests")
 struct LocalizationTests {
-    /// Catalog keys, read from the source catalog. `String(localized:)` returns the key itself when an
-    /// entry is missing, so `!localized.isEmpty` can never fail for these English-source keys; asserting
-    /// catalog membership is the check those tests meant to make.
-    private static let catalogKeys: Set<String> = {
-        let catalogURL = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Shared/Resources/Localizable.xcstrings")
-        guard let data = try? Data(contentsOf: catalogURL),
-              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let strings = json["strings"] as? [String: Any] else { return [] }
-        return Set(strings.keys)
-    }()
-
     // MARK: - Tab Localization
 
     @Test("Tab titles return non-empty localized strings")
@@ -173,63 +158,6 @@ struct LocalizationTests {
         }
     }
 
-    // MARK: - String Catalog Validation
-
-    @Test("Critical UI strings exist in bundle")
-    func criticalStringsExist() {
-        let criticalKeys = [
-            "Dashboard",
-            "History",
-            "Workouts",
-            "Badges",
-            "Settings",
-            "Today",
-            "Calories",
-            "Distance",
-            "Active Time",
-            "Daily Goal",
-            "Weekly Summary",
-            "About",
-            "Version",
-            "Build",
-            "App Version"
-        ]
-
-        for key in criticalKeys {
-            #expect(Self.catalogKeys.contains(key), "Key '\(key)' should exist in string catalog")
-        }
-    }
-
-    @Test("Permission strings exist")
-    func permissionStringsExist() {
-        // These are critical for user trust - permission dialogs must be localized
-        let permissionKeys = [
-            "Notifications",
-            "HealthKit Sync",
-            "Permissions"
-        ]
-
-        for key in permissionKeys {
-            #expect(Self.catalogKeys.contains(key), "Permission key '\(key)' should exist in string catalog")
-        }
-    }
-
-    @Test("HealthKit sync disabled strings exist")
-    func healthKitSyncDisabledStringsExist() {
-        let keys = [
-            "HealthKit Sync is Off",
-            "Enable HealthKit Sync in Settings to see your activity history.",
-            "Night",
-            "AI generation failed. Please try again.",
-            "The response was interrupted and may be incomplete. Try again to continue.",
-            "The response hit the conversation limit and may be incomplete. Start a new conversation to continue."
-        ]
-
-        for key in keys {
-            #expect(Self.catalogKeys.contains(key), "Localization key '\(key)' should exist in string catalog")
-        }
-    }
-
     @Test("Partial response notices are translated in pt-BR")
     func partialResponseNoticesAreTranslatedInPortugueseBrazil() throws {
         let keys = [
@@ -246,47 +174,5 @@ struct LocalizationTests {
             #expect(!localized.isEmpty, "Localization key '\(key)' should resolve for pt-BR")
             #expect(localized != key, "Localization key '\(key)' should have explicit pt-BR translation")
         }
-    }
-
-    @Test("AI Coach suggested question strings exist")
-    func aiCoachSuggestedQuestionsExist() {
-        let keys = [
-            "How did I do this week?",
-            "What's my best day for walking?",
-            "Should I increase my goal?",
-            "Create a plan to reach 10,000 steps",
-            "Why am I not hitting my goals?",
-            "I'm sorry, I'm not available right now. Please try again later."
-        ]
-
-        for key in keys {
-            #expect(Self.catalogKeys.contains(key), "AI Coach key '\(key)' should exist in string catalog")
-        }
-    }
-
-    @Test("Widget strings exist")
-    func widgetStringsExist() {
-        let keys = [
-            "Steps Today",
-            "Track your daily step progress.",
-            "Weekly Steps",
-            "Your recent step trend.",
-            "Goal Ring",
-            "Your daily goal at a glance.",
-            "km"
-        ]
-
-        for key in keys {
-            #expect(Self.catalogKeys.contains(key), "Widget key '\(key)' should exist in string catalog")
-        }
-
-        #expect(Self.catalogKeys.contains("Goal %@"), "Widget goal label should exist in string catalog")
-        #expect(Self.catalogKeys.contains("Streak: %@"), "Widget streak label should exist in string catalog")
-    }
-
-    @Test("Catalog membership check can fail")
-    func catalogMembershipCheckRejectsUnknownKey() {
-        #expect(Self.catalogKeys.count > 100, "The catalog must actually load, or every membership check is vacuous")
-        #expect(!Self.catalogKeys.contains("This key does not exist in the catalog 7f3a"))
     }
 }

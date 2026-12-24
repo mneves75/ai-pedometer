@@ -30,25 +30,26 @@ struct AIPedometerApp: App {
     @State private var lifecycleTask: Task<Void, Never>?
 
     init() {
-        if LaunchConfiguration.isTesting() && LaunchConfiguration.shouldResetState() {
+        if LaunchFlag.resetState.isOn {
             Self.resetStateForUITesting()
         }
-        if LaunchConfiguration.shouldSeedSavedReminders() {
+        if LaunchFlag.savedReminders.isOn {
             UserDefaults.standard.set(true, forKey: AppConstants.UserDefaultsKeys.notificationsEnabled)
             UserDefaults.standard.set(true, forKey: AppConstants.UserDefaultsKeys.smartRemindersEnabled)
         }
-        if LaunchConfiguration.isTesting() && LaunchConfiguration.shouldSkipOnboarding() {
+        if LaunchFlag.skipOnboarding.isOn {
             onboardingCompleted = true
             UserDefaults.standard.set(true, forKey: AppConstants.UserDefaultsKeys.onboardingCompleted)
         }
-        if LaunchConfiguration.isTesting(), let forced = LaunchConfiguration.forcedHealthKitSyncEnabled() {
+        if LaunchFlag.healthKitSyncOn.isOn || LaunchFlag.healthKitSyncOff.isOn {
+            let forced = LaunchFlag.healthKitSyncOn.isOn
             // Keep UI tests deterministic: allow forcing the sync setting without relying on flakey toggle interactions.
             UserDefaults.standard.set(forced, forKey: AppConstants.UserDefaultsKeys.healthKitSyncEnabled)
             if let suiteDefaults = UserDefaults(suiteName: AppConstants.appGroupID) {
                 suiteDefaults.set(forced, forKey: AppConstants.UserDefaultsKeys.healthKitSyncEnabled)
             }
         }
-        if LaunchConfiguration.isTesting() {
+        if LaunchConfiguration.isTesting {
             Loggers.app.info(
                 "ui_testing.arguments",
                 metadata: ["args": ProcessInfo.processInfo.arguments.joined(separator: " ")]
@@ -65,11 +66,10 @@ struct AIPedometerApp: App {
         let motionAuth = MotionAuthorization()
         let motionService = MotionService()
         let dataStore = SharedDataStore(coalescingInterval: 5)
-        let forceGoalSaveFailure = LaunchConfiguration.shouldForceGoalSaveFailure()
-        let goalService = GoalService(
+                let goalService = GoalService(
             persistence: persistence,
             saveModelContext: { context in
-                if forceGoalSaveFailure {
+                if LaunchFlag.goalSaveFailure.isOn {
                     throw CocoaError(.fileWriteUnknown)
                 }
                 try context.save()
@@ -81,7 +81,7 @@ struct AIPedometerApp: App {
         )
         let fmService = FoundationModelsService()
         let modelContext = persistence.container.mainContext
-        if LaunchConfiguration.shouldSeedUnfinishedWorkout() {
+        if LaunchFlag.unfinishedWorkout.isOn {
             let seededWorkout = WorkoutSession(
                 type: .outdoorWalk,
                 startTime: .now.addingTimeInterval(-10 * 60),
@@ -110,7 +110,7 @@ struct AIPedometerApp: App {
         )
         let workoutMetricsSource: any WorkoutLiveMetricsSource
         let liveActivityManager: any LiveActivityManaging
-        if LaunchConfiguration.isUITesting() {
+        if LaunchConfiguration.isUITesting {
             workoutMetricsSource = DemoLiveMetricsSource()
             liveActivityManager = NoopLiveActivityManager()
         } else {
@@ -119,7 +119,11 @@ struct AIPedometerApp: App {
         }
 
         let badges = BadgeService(persistence: persistence)
-        badges.configure(with: fmService)
+        #if DEBUG
+        if LaunchFlag.badgeCelebration.isOn {
+            badges.seedCelebrationForUITesting()
+        }
+        #endif
 
         // Create StepTrackingService with shared dependencies
         let trackingService = StepTrackingService(
@@ -144,12 +148,6 @@ struct AIPedometerApp: App {
         _sharedDataStore = State(initialValue: dataStore)
         _stepTrackingService = State(initialValue: trackingService)
         _healthKitSyncService = State(initialValue: syncService)
-        let insightService = InsightService(
-            foundationModelsService: fmService,
-            healthKitService: healthKitService,
-            goalService: goalService,
-            dataStore: dataStore
-        )
         let coachService = CoachService(
             foundationModelsService: fmService,
             healthKitService: healthKitService,
@@ -157,12 +155,12 @@ struct AIPedometerApp: App {
         )
 
         _foundationModelsService = State(initialValue: fmService)
-        _insightService = State(initialValue: insightService)
+        _insightService = State(initialValue: InsightService(ai: fmService))
         _coachService = State(initialValue: coachService)
         _trainingPlanService = State(initialValue: TrainingPlanService(
-            foundationModelsService: fmService,
-            healthKitService: healthKitService,
-            goalService: goalService,
+            ai: fmService,
+            health: healthKitService,
+            goals: goalService,
             modelContext: modelContext
         ))
         _workoutSessionController = State(initialValue: WorkoutSessionController(
@@ -200,7 +198,7 @@ struct AIPedometerApp: App {
 
         let coordinators = AppLaunchWiring.makeCoordinators(
             trackingService: trackingService,
-            isTesting: { LaunchConfiguration.isTesting() },
+            isTesting: { LaunchConfiguration.isTesting },
             isOnboardingCompleted: {
                 UserDefaults.standard.bool(forKey: AppConstants.UserDefaultsKeys.onboardingCompleted)
             },
@@ -210,8 +208,7 @@ struct AIPedometerApp: App {
             startWatchSync: { WatchSyncService.shared.start() },
             performAutomaticSync: { [syncService] in try await syncService.performAutomaticSync() },
             refreshAIAvailability: { fmService.refreshAvailability() },
-            refreshCoachSession: { coachService.refreshSession() },
-            clearInsightCacheIfNeeded: { insightService.checkDayRolloverAndClearCache() }
+            refreshCoachSession: { coachService.refreshSession() }
         )
         _startupCoordinator = State(initialValue: coordinators.startup)
         _lifecycleCoordinator = State(initialValue: coordinators.lifecycle)
@@ -220,7 +217,7 @@ struct AIPedometerApp: App {
     private func reconcileReminders() async {
         // Lifecycle side effects are skipped under UI testing, the same contract
         // `AppLifecycleCoordinator.handle` enforces.
-        guard !LaunchConfiguration.isTesting() else { return }
+        guard !LaunchConfiguration.isTesting else { return }
         await reminderService.reconcile()
     }
 

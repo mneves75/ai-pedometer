@@ -9,7 +9,6 @@ private final class LifecycleRecorder {
     var motionAuth = 0
     var aiAvailability = 0
     var coachSession = 0
-    var insightCache = 0
     var today = 0
     var streak = 0
     var foreground = 0
@@ -20,7 +19,7 @@ private final class LifecycleRecorder {
 
     /// Every refresh an active transition performs, in call order.
     var counts: [Int] {
-        [healthAuth, motionAuth, aiAvailability, coachSession, insightCache, today, streak, foreground]
+        [healthAuth, motionAuth, aiAvailability, coachSession, today, streak, foreground]
     }
 
     func makeCoordinator(
@@ -39,7 +38,6 @@ private final class LifecycleRecorder {
             refreshMotionAuthorization: { self.motionAuth += 1 },
             refreshAIAvailability: { self.aiAvailability += 1 },
             refreshCoachSession: { self.coachSession += 1 },
-            clearInsightCacheIfNeeded: { self.insightCache += 1 },
             refreshTodayData: {
                 self.today += 1
                 self.duringTodayRefresh()
@@ -52,8 +50,8 @@ private final class LifecycleRecorder {
     }
 }
 
-private let noRefresh = [0, 0, 0, 0, 0, 0, 0, 0]
-private let oneRefresh = [1, 1, 1, 1, 1, 1, 1, 1]
+private let noRefresh = [0, 0, 0, 0, 0, 0, 0]
+private let oneRefresh = [1, 1, 1, 1, 1, 1, 1]
 
 @MainActor
 struct AppLifecycleCoordinatorTests {

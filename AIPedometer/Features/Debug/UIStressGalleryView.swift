@@ -65,12 +65,11 @@ struct UIStressGalleryView: View {
                     }
                 }
 
-                AIInsightCard(insight: fixture.insight, isLoading: false, error: nil, onRefresh: {}, onRetry: {})
-                AIInsightCard(insight: nil, isLoading: true, error: nil, onRefresh: {}, onRetry: {})
-                AIInsightCard(insight: nil, isLoading: false, error: fixture.error, onRefresh: {}, onRetry: {})
-                WeeklyTrendCard(analysis: fixture.trend, isLoading: false, error: nil, onRetry: {})
-                AIWorkoutCard(recommendation: fixture.recommendation, summary: fixture.insight?.suggestion, sourceTitle: fixture.planName, isLoading: false, hasLoadedRecommendation: true, error: nil, canRefresh: true, onRefresh: {}, unitName: fixture.mode.unitName, onStartWorkout: { _ in })
-                AIWorkoutCard(recommendation: nil, summary: nil, sourceTitle: nil, isLoading: true, hasLoadedRecommendation: false, error: nil, canRefresh: true, onRefresh: {}, unitName: fixture.mode.unitName, onStartWorkout: { _ in })
+                AdviceCard(title: fixture.words, fact: fixture.words, detail: fixture.words, ownAdvice: fixture.words, ask: nil)
+                AdviceCard(title: fixture.words, fact: fixture.words, ownAdvice: fixture.words, ask: { _ in fixture.words })
+                AdviceCard(title: fixture.words, fact: fixture.words, ownAdvice: fixture.words, isLoading: true, ask: { _ in "" })
+                AIErrorRow(message: fixture.words) {}
+                WorkoutPlanCard(suggestion: fixture.suggestion, mode: fixture.mode) {}
 
                 ForEach(fixture.messages) { ChatMessageView(message: $0) }
             }
@@ -105,11 +104,8 @@ private struct Fixture {
     var summaries: [DailyStepSummary] = []
     var badges: [BadgeDisplayItem] = []
     var workouts: [WorkoutSession] = []
-    var insight: DailyInsight?
-    var trend: WeeklyTrendAnalysis?
-    var recommendation: AIWorkoutRecommendation?
-    var planName: String?
-    var error = AIServiceError.generationFailed(underlying: "timeout")
+    var words = "You're past halfway to today's goal."
+    var suggestion = WorkoutSuggestion(today: 8_420, goal: 10_000, recent: nil, isWeekend: false)
     var messages: [ChatMessage] = []
 
     init(_ dataset: UIStressGalleryView.Dataset) {
@@ -120,10 +116,6 @@ private struct Fixture {
             summaries = (0..<3).map { DailyStepSummary(date: day($0), steps: 9_800 - $0 * 1_700, distance: 6_000, floors: 8, calories: 300, goal: 8_000) }
             badges = titles.suffix(2).enumerated().map { BadgeDisplayItem(type: $1, isEarned: $0 == 0, earnedBadge: nil) }
             workouts = [WorkoutSession(type: .outdoorWalk, startTime: day(0), endTime: day(0).addingTimeInterval(1_860), steps: 3_210, distance: 2_400)]
-            insight = DailyInsight(greeting: "Great progress today!", highlight: "You've walked 8,420 steps, 84% of your goal.", suggestion: "A 15-minute walk gets you there.", encouragement: "Keep it up!")
-            trend = WeeklyTrendAnalysis(summary: "Activity rose 12% over last week.", trend: .increasing, observation: "Most active on Tuesdays.", recommendation: "Keep the weekend going.")
-            recommendation = AIWorkoutRecommendation(intent: .build, difficulty: 3, rationale: "Close the gap.", targetSteps: 4_500, estimatedMinutes: 30, suggestedTimeOfDay: .afternoon)
-            planName = "Reach 10,000 Steps Daily"
             messages = [ChatMessage(role: .user, content: "How am I doing?"), ChatMessage(role: .assistant, content: "You're at 84% of today's goal.")]
         case .worst:
             let longWord = "Pneumoultramicroscopicossilicovulcanoconiótico"
@@ -144,11 +136,11 @@ private struct Fixture {
                 WorkoutSession(type: .outdoorRun, startTime: day(400), endTime: day(400).addingTimeInterval(86_399), steps: 1_234_567, distance: 1_234_567),
                 WorkoutSession(type: .hike, startTime: day(0), endTime: nil, steps: 0, distance: 0)
             ]
-            insight = DailyInsight(greeting: paragraphs, highlight: paragraphs, suggestion: paragraphs, encouragement: longWord)
-            trend = WeeklyTrendAnalysis(summary: paragraphs, trend: .decreasing, observation: paragraphs, recommendation: longWord)
-            recommendation = AIWorkoutRecommendation(intent: .recover, difficulty: 5, rationale: paragraphs, targetSteps: 1_234_567, estimatedMinutes: 1_440, suggestedTimeOfDay: .anytime)
-            planName = "Plano de recuperação pós-maratona para quem voltou a caminhar depois da cirurgia no joelho"
-            error = .generationFailed(underlying: paragraphs)
+            words = paragraphs
+            let plan = TrainingPlanRecord()
+            plan.name = "Plano de recuperação pós-maratona para quem voltou a caminhar depois da cirurgia no joelho"
+            plan.weeklyTargets = [WeeklyTarget(weekNumber: 1, dailyStepTarget: 1_234_567, activeDaysRequired: 7, focusTip: paragraphs)]
+            suggestion = WorkoutSuggestion(plan) ?? suggestion
             messages = [
                 ChatMessage(role: .user, content: paragraphs),
                 ChatMessage(role: .assistant, content: paragraphs, terminalError: .tokenLimitExceeded),
@@ -161,7 +153,7 @@ private struct Fixture {
             distance = 0
             calories = 0
             heartRate = L10n.localized("No Data", comment: "Dashboard stat fallback when a metric has no value")
-            insight = DailyInsight(greeting: "", highlight: "", suggestion: "", encouragement: "")
+            words = ""
         case .one:
             steps = 1
             goal = 1
@@ -170,7 +162,7 @@ private struct Fixture {
             summaries = [DailyStepSummary(date: day(0), steps: 1, distance: 1, floors: 1, calories: 1, goal: 1)]
             badges = [BadgeDisplayItem(type: titles[0], isEarned: true, earnedBadge: nil)]
             workouts = [WorkoutSession(type: .indoorWalk, startTime: day(1), endTime: day(1).addingTimeInterval(1), steps: 1, distance: 1)]
-            recommendation = AIWorkoutRecommendation(intent: .maintain, difficulty: 1, rationale: "", targetSteps: 1, estimatedMinutes: 1, suggestedTimeOfDay: .morning)
+            words = "J"
             messages = [ChatMessage(role: .assistant, content: "Ok")]
         }
     }

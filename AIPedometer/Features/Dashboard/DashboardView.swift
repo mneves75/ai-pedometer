@@ -55,9 +55,7 @@ struct DashboardView: View {
     @Environment(HealthKitAuthorization.self) private var healthAuthorization
 
     @State private var animateProgress = false
-    @State private var dailyInsight: DailyInsight?
-    @State private var insightError: AIServiceError?
-    @State private var insightRequestID = UUID()
+    @State private var hasLoadedToday = false
     @State private var showHealthHelp = false
     // Hidden easter egg: tapping the ring's center triggers a local confetti burst
     // (automatically suppressed under Reduce Motion).
@@ -65,15 +63,6 @@ struct DashboardView: View {
     @State private var celebrateSecret = false
     @State private var secretTapTask: Task<Void, Never>?
     private static let secretTapThreshold = 7
-
-    private struct LoadTrigger: Hashable {
-        let activityModeRaw: String
-    }
-
-    private struct InsightTrigger: Hashable {
-        let activityModeRaw: String
-        let aiAvailable: Bool
-    }
 
     private var activityMode: ActivityTrackingMode {
         ActivityTrackingMode(rawValue: activityModeRaw) ?? .steps
@@ -118,7 +107,7 @@ struct DashboardView: View {
                 heroSection
                 statsGridSection
                 healthPermissionBanner
-                aiInsightSection
+                adviceSection
             }
             .padding(.horizontal, DesignTokens.Spacing.mdPlus)
             .padding(.top, DesignTokens.Spacing.sm)
@@ -132,10 +121,6 @@ struct DashboardView: View {
         }
         .tabBarAwareScrollContentBottomInset()
         .accessibilityIdentifier(A11yID.Dashboard.view)
-        .uiTestMarker(
-            A11yID.AIAvailability.banner,
-            when: !aiService.availability.isAvailable
-        )
         .background {
             AmbientZenithBackground()
         }
@@ -158,14 +143,9 @@ struct DashboardView: View {
         .sheet(isPresented: $showHealthHelp) {
             HealthAccessHelpSheet()
         }
-        .task(id: LoadTrigger(activityModeRaw: activityModeRaw)) {
+        .task(id: activityModeRaw) {
             await trackingService.refreshForDashboardAppearance()
-        }
-        .task(id: InsightTrigger(
-            activityModeRaw: activityModeRaw,
-            aiAvailable: aiService.availability.isAvailable
-        )) {
-            await loadDailyInsight()
+            if !Task.isCancelled { hasLoadedToday = true }
         }
     }
 
@@ -394,40 +374,23 @@ struct DashboardView: View {
         return L10n.localized("Enable Health access to improve history and insights.", comment: "Dashboard banner description when HealthKit not authorized")
     }
 
-    // MARK: - AI Insight
+    // MARK: - Advice
 
     @ViewBuilder
-    private var aiInsightSection: some View {
-        if aiService.availability.isAvailable {
-            AIInsightCard(
-                insight: dailyInsight,
-                isLoading: insightService.isGeneratingDailyInsight,
-                error: insightError,
-                onRefresh: { Task { await loadDailyInsight(forceRefresh: true) } },
-                onRetry: { Task { await loadDailyInsight() } }
+    private var adviceSection: some View {
+        // `.distantPast` means that neither Health nor Motion could be read, so there is nothing to talk about.
+        if !hasLoadedToday || trackingService.lastUpdated != .distantPast {
+            let stage = DailyStage(count: trackingService.todaySteps, goal: trackingService.currentGoal)
+            let mode = activityMode
+            let canWrite = aiService.canWrite(for: mode)
+            AdviceCard(
+                title: L10n.localized("Your Day", comment: "Dashboard card with a sentence about today and a suggestion"),
+                fact: stage.headline,
+                ownAdvice: stage.suggestion,
+                isLoading: !hasLoadedToday,
+                ask: canWrite ? { await insightService.suggestion(for: stage, mode: mode, insteadOf: $0) } : nil
             )
-        } else if case .unavailable(let reason) = aiService.availability {
-            AIAvailabilityBanner(reason: reason)
-        }
-    }
-
-    private func loadDailyInsight(forceRefresh: Bool = false) async {
-        let requestID = UUID()
-        insightRequestID = requestID
-        let requestedMode = activityMode
-        guard aiService.availability.isAvailable else { return }
-
-        insightError = nil
-        do {
-            let insight = try await insightService.generateDailyInsight(forceRefresh: forceRefresh)
-            guard !Task.isCancelled, insightRequestID == requestID,
-                  activityMode == requestedMode, aiService.availability.isAvailable else { return }
-            dailyInsight = insight
-            insightError = nil
-        } catch {
-            guard !Task.isCancelled, insightRequestID == requestID,
-                  activityMode == requestedMode, aiService.availability.isAvailable else { return }
-            insightError = error
+            .id([stage, mode, canWrite, hasLoadedToday] as [AnyHashable])
         }
     }
 }
@@ -661,11 +624,6 @@ struct StatCard: View {
     ))
     .environment(healthAuthorization)
     .environment(fmService)
-    .environment(InsightService(
-        foundationModelsService: fmService,
-        healthKitService: healthKitService,
-        goalService: goalService,
-        dataStore: SharedDataStore()
-    ))
+    .environment(InsightService(ai: fmService))
     .environment(demoModeStore)
 }

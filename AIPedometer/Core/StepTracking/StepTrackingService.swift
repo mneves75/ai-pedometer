@@ -235,7 +235,7 @@ final class StepTrackingService: StepTrackingServiceProtocol {
                 && !calculator.didCrossMidnight(previousDate: capturedStartOfDay, currentDate: now())
                 && HealthKitSyncSettings.isEnabled(userDefaults: userDefaults)
         }
-        if !LaunchConfiguration.isUITesting() {
+        if !LaunchConfiguration.isUITesting {
             let healthAvailable = await ensureHealthAuthorizationIfNeeded()
             guard isCurrent() else {
                 return .success(())
@@ -544,6 +544,8 @@ final class StepTrackingService: StepTrackingServiceProtocol {
         if activitySettings.activityMode != previousMode {
             let startOfDay = calculator.startOfDay(for: now())
             invalidatePendingRefreshes()
+            // Steps are not pushes: showing the old week with the new unit would be wrong.
+            weeklySummaries = []
             configureLiveUpdates(startOfDay: startOfDay)
             if activitySettings.activityMode == .wheelchairPushes {
                 emitStepTrackingFormalTrace(action: "SwitchToWheelchair", capturedStartOfDay: startOfDay, refreshInFlight: isRefreshInFlight)
@@ -697,7 +699,7 @@ final class StepTrackingService: StepTrackingServiceProtocol {
     private func ensureHealthAuthorizationIfNeeded() async -> Bool {
         // Unit/UI tests use mock HealthKit services; avoid querying real authorization state,
         // but still exercise the "requestAuthorization" call so tests can verify integration.
-        if LaunchConfiguration.isTesting() {
+        if LaunchConfiguration.isTesting {
             do {
                 try await healthKitService.requestAuthorization()
             } catch {

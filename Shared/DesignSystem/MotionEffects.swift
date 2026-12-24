@@ -29,7 +29,7 @@ private struct BreathingGlowModifier: ViewModifier {
     let isActive: Bool
 
     private var animatesGlow: Bool {
-        isActive && !reduceMotion && !LaunchConfiguration.isUITesting()
+        isActive && !reduceMotion && !LaunchConfiguration.isUITesting
     }
 
     func body(content: Content) -> some View {
@@ -77,7 +77,7 @@ private struct GoalCelebrationModifier: ViewModifier {
     }
 
     private func scale(burst: Bool) -> CGFloat {
-        guard trigger, !reduceMotion, !LaunchConfiguration.isUITesting() else { return 1 }
+        guard trigger, !reduceMotion, !LaunchConfiguration.isUITesting else { return 1 }
         return burst ? 1.05 : 1
     }
 }
@@ -98,7 +98,7 @@ private struct ScrollFadeModifier: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
-        let suppressed = reduceMotion || LaunchConfiguration.isUITesting()
+        let suppressed = reduceMotion || LaunchConfiguration.isUITesting
         return content.scrollTransition(.interactive) { view, phase in
             let active = !phase.isIdentity && !suppressed
             return view
@@ -119,7 +119,7 @@ private struct StaggeredRevealModifier: ViewModifier {
     let isRevealed: Bool
 
     private var animates: Bool {
-        !reduceMotion && !LaunchConfiguration.isUITesting()
+        !reduceMotion && !LaunchConfiguration.isUITesting
     }
 
     func body(content: Content) -> some View {

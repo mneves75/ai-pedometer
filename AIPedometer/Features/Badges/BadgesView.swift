@@ -2,10 +2,17 @@ import SwiftUI
 
 struct BadgesView: View {
     @Environment(BadgeService.self) private var badgeService
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.isPresented) private var isPresented
-    @State private var activeSheet: BadgeSheet?
-    @State private var presentedCelebrationBadge: BadgeType?
+    @State private var openedBadge: BadgeDisplayItem?
+
+    /// A new badge goes before one the user opened. Closing the sheet closes both.
+    private var sheet: Binding<BadgeSheet?> {
+        Binding {
+            badgeService.celebratedBadge.map(BadgeSheet.celebration) ?? openedBadge.map(BadgeSheet.details)
+        } set: { _ in
+            badgeService.dismissCelebration()
+            openedBadge = nil
+        }
+    }
 
     private var allBadges: [BadgeDisplayItem] {
         let earnedBadges = badgeService.earnedBadges()
@@ -19,10 +26,6 @@ struct BadgesView: View {
                     earnedBadge: earnedByType[type]
                 )
             }
-    }
-
-    private var showsCustomBackButton: Bool {
-        isPresented && LaunchConfiguration.isUITesting()
     }
 
     var body: some View {
@@ -41,47 +44,18 @@ struct BadgesView: View {
         }
         .navigationTitle(L10n.localized("Badges", comment: "Navigation title for badges"))
         .navigationBarTitleDisplayMode(.large)
-        .navigationBarBackButtonHidden(showsCustomBackButton)
-        .toolbar {
-            if showsCustomBackButton {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        Label(L10n.localized("Back", comment: "Back button label"), systemImage: "chevron.backward")
-                    }
-                    .accessibilityIdentifier("badges_back_button")
-                }
-            }
-        }
-        .task {
-            updateCelebrationSheet()
-        }
-        .onChange(of: badgeService.pendingCelebration != nil) { _, _ in
-            updateCelebrationSheet()
-        }
-        .onChange(of: badgeService.celebratingBadge) { _, newValue in
-            if newValue == nil, case .celebration = activeSheet {
-                activeSheet = nil
-            }
-            updateCelebrationSheet()
-        }
-        .sheet(item: $activeSheet, onDismiss: celebrationSheetDidDismiss) { sheet in
+        .sheet(item: sheet) { sheet in
             switch sheet {
-            case .celebration(let badgeType, let celebration):
-                BadgeCelebrationSheet(
-                    badgeType: badgeType,
-                    celebration: celebration,
-                    onDismiss: {
-                        activeSheet = nil
-                    }
-                )
+            case .celebration(let badge):
+                BadgeCelebrationSheet(badge: badge, onDismiss: closeSheet)
             case .details(let badge):
-                BadgeDetailSheet(badge: badge) {
-                    activeSheet = nil
-                }
+                BadgeDetailSheet(badge: badge, onDismiss: closeSheet)
             }
         }
+    }
+
+    private func closeSheet() {
+        sheet.wrappedValue = nil
     }
 
     private var emptyState: some View {
@@ -168,28 +142,7 @@ struct BadgesView: View {
     }
 
     private func badgesGrid(badges: [BadgeDisplayItem]) -> some View {
-        BadgeGrid(badges: badges) { selected in
-            if badgeService.celebratingBadge == nil {
-                activeSheet = .details(selected)
-            }
-        }
-    }
-
-    private func updateCelebrationSheet() {
-        guard activeSheet == nil, presentedCelebrationBadge == nil,
-              let badgeType = badgeService.celebratingBadge,
-              let celebration = badgeService.pendingCelebration else { return }
-        presentedCelebrationBadge = badgeType
-        activeSheet = .celebration(badgeType, celebration)
-    }
-
-    private func celebrationSheetDidDismiss() {
-        if let presentedCelebrationBadge,
-           badgeService.celebratingBadge == presentedCelebrationBadge {
-            badgeService.dismissCelebration()
-        }
-        presentedCelebrationBadge = nil
-        updateCelebrationSheet()
+        BadgeGrid(badges: badges) { openedBadge = $0 }
     }
 }
 
@@ -214,13 +167,13 @@ struct BadgeDisplayItem: Identifiable {
 }
 
 private enum BadgeSheet: Identifiable {
-    case celebration(BadgeType, AchievementCelebration)
+    case celebration(BadgeType)
     case details(BadgeDisplayItem)
 
     var id: String {
         switch self {
-        case .celebration(let type, _):
-            "celebration-\(type.rawValue)"
+        case .celebration(let badge):
+            "celebration-\(badge.rawValue)"
         case .details(let badge):
             "details-\(badge.id)"
         }
@@ -443,48 +396,28 @@ struct BadgeDetailSheet: View {
 // MARK: - Badge Celebration Sheet
 
 struct BadgeCelebrationSheet: View {
-    let badgeType: BadgeType
-    let celebration: AchievementCelebration
+    let badge: BadgeType
     let onDismiss: () -> Void
     @ScaledMetric(relativeTo: .largeTitle) private var trophySize: CGFloat = DesignTokens.FontSize.xxl
 
     var body: some View {
         ScrollView {
             VStack(spacing: DesignTokens.Spacing.xl) {
-                Image(systemName: badgeType.iconName)
+                Image(systemName: badge.iconName)
                     .font(.system(size: min(trophySize, 96)))
                     .foregroundStyle(DesignTokens.Colors.yellow.gradient)
                     .shadow(color: DesignTokens.Colors.yellow.opacity(0.35), radius: DesignTokens.Spacing.md)
                     .accessibilityHidden(true)
 
                 VStack(spacing: DesignTokens.Spacing.md) {
-                    Text(badgeType.localizedTitle)
+                    Text(badge.localizedTitle)
                         .font(DesignTokens.Typography.title.bold())
-                        .multilineTextAlignment(.center)
 
-                    Text(celebration.congratulation)
+                    Text(badge.localizedDescription)
                         .font(DesignTokens.Typography.body)
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-
-                    Text(celebration.significance)
-                        .font(DesignTokens.Typography.subheadline)
-                        .multilineTextAlignment(.center)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
-
-                VStack(spacing: DesignTokens.Spacing.xs) {
-                    Text(L10n.localized("Next Challenge", comment: "Badge celebration next challenge header"))
-                        .font(DesignTokens.Typography.caption.weight(.semibold))
-                        .foregroundStyle(DesignTokens.Colors.textTertiary)
-
-                    Text(celebration.nextChallenge)
-                        .font(DesignTokens.Typography.subheadline.weight(.medium))
-                        .multilineTextAlignment(.center)
-                }
-                .padding(DesignTokens.Spacing.md)
-                .frame(maxWidth: .infinity)
-                .calmCard()
+                .multilineTextAlignment(.center)
             }
             .frame(maxWidth: .infinity)
             .padding(.horizontal, DesignTokens.Spacing.lg)

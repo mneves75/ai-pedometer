@@ -1,6 +1,5 @@
 import Foundation
 import SwiftData
-import FoundationModels
 
 @MainActor
 @Observable
@@ -8,14 +7,11 @@ final class BadgeService {
     private let persistence: PersistenceController
     private let saveModelContext: @MainActor (ModelContext) throws -> Void
     private let fetchEarnedBadges: @MainActor (ModelContext) throws -> [EarnedBadge]
-    private var foundationModelsService: (any FoundationModelsServiceProtocol)?
     @ObservationIgnored private var didLoadEarnedBadges = false
 
     private(set) var earnedBadgesCache: [EarnedBadge] = []
-    private(set) var pendingCelebration: AchievementCelebration?
-    private(set) var celebratingBadge: BadgeType?
-    @ObservationIgnored private(set) var pendingCelebrationTask: Task<Void, Never>?
-    @ObservationIgnored private var celebrationGeneration: UUID?
+    /// The badge just earned, until the user has seen it.
+    private(set) var celebratedBadge: BadgeType?
 
     init(
         persistence: PersistenceController,
@@ -30,32 +26,19 @@ final class BadgeService {
         refreshEarnedBadges()
     }
 
-    func configure(with aiService: any FoundationModelsServiceProtocol) {
-        self.foundationModelsService = aiService
-        #if DEBUG
-        if LaunchConfiguration.isUITesting(),
-           ProcessInfo.processInfo.arguments.contains("-seed-badge-celebration") {
-            // Seed all types so the deterministic tracking refresh cannot replace this celebration.
-            let badges = BadgeType.allCases.map { EarnedBadge(badgeType: $0) }
-            for badge in badges {
-                persistence.container.mainContext.insert(badge)
-            }
-            do {
-                try saveModelContext(persistence.container.mainContext)
-                refreshEarnedBadges()
-                celebratingBadge = .steps5K
-                pendingCelebration = AchievementCelebration(
-                    congratulation: "UI test celebration",
-                    significance: "A deterministic achievement.",
-                    nextChallenge: "Keep walking."
-                )
-            } catch {
-                for badge in badges {
-                    persistence.container.mainContext.delete(badge)
-                }
-            }
+    #if DEBUG
+    /// Every badge earned, so the tracking refresh of a UI test cannot replace the celebrated one.
+    func seedCelebrationForUITesting() {
+        for type in BadgeType.allCases {
+            persistence.container.mainContext.insert(EarnedBadge(badgeType: type))
         }
-        #endif
+        refreshEarnedBadges()
+        celebratedBadge = .steps5K
+    }
+    #endif
+
+    func dismissCelebration() {
+        celebratedBadge = nil
     }
 
     @discardableResult
@@ -125,7 +108,7 @@ final class BadgeService {
                 "badge": badgeType.rawValue
             ])
             refreshEarnedBadges()
-            startCelebration(for: badgeType)
+            celebratedBadge = badgeType
             return true
         } catch {
             context.delete(badge)
@@ -134,86 +117,6 @@ final class BadgeService {
                 "error": error.localizedDescription
             ])
             return false
-        }
-    }
-    
-    func dismissCelebration() {
-        celebrationGeneration = nil
-        pendingCelebrationTask?.cancel()
-        pendingCelebrationTask = nil
-        pendingCelebration = nil
-        celebratingBadge = nil
-    }
-
-    private func startCelebration(for badgeType: BadgeType) {
-        celebrationGeneration = nil
-        pendingCelebrationTask?.cancel()
-        pendingCelebration = nil
-        celebratingBadge = nil
-
-        let generation = UUID()
-        celebrationGeneration = generation
-        pendingCelebrationTask = Task { [weak self] in
-            await self?.generateCelebration(for: badgeType, generation: generation)
-        }
-    }
-
-    private func generateCelebration(for badgeType: BadgeType, generation: UUID) async {
-        var didPublishCelebration = false
-        defer {
-            finishCelebrationGeneration(generation, preservingCelebration: didPublishCelebration)
-        }
-
-        guard celebrationGeneration == generation, !Task.isCancelled else { return }
-        guard let aiService = foundationModelsService,
-              aiService.availability.isAvailable else { return }
-
-        celebratingBadge = badgeType
-        
-        let prompt = """
-        Generate a personalized achievement celebration for unlocking this badge:
-        
-        Badge: \(badgeType.localizedTitle)
-        Description: \(badgeType.localizedDescription)
-        
-        Create:
-        1. A congratulatory message (1-2 sentences, enthusiastic)
-        2. Why this achievement matters (1 sentence)
-        3. A challenge or encouragement for what's next (1 sentence)
-        """
-        
-        do {
-            let celebration: AchievementCelebration = try await aiService.respond(
-                to: prompt,
-                as: AchievementCelebration.self
-            )
-
-            guard celebrationGeneration == generation, !Task.isCancelled else { return }
-            pendingCelebration = celebration
-            didPublishCelebration = true
-            
-            Loggers.ai.info("ai.achievement_celebration_generated", metadata: [
-                "badge": badgeType.rawValue
-            ])
-        } catch {
-            guard celebrationGeneration == generation, !Task.isCancelled else { return }
-            Loggers.ai.error("ai.achievement_celebration_failed", metadata: [
-                "badge": badgeType.rawValue,
-                "error": error.localizedDescription
-            ])
-        }
-    }
-
-    private func finishCelebrationGeneration(
-        _ generation: UUID,
-        preservingCelebration: Bool
-    ) {
-        guard celebrationGeneration == generation else { return }
-        celebrationGeneration = nil
-        pendingCelebrationTask = nil
-        if !preservingCelebration {
-            pendingCelebration = nil
-            celebratingBadge = nil
         }
     }
 

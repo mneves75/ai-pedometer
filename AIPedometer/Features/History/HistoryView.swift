@@ -12,8 +12,6 @@ struct HistoryView: View {
     @State private var animateChart = false
     @State private var isLoading = true
     @State private var loadError: String?
-    @State private var weeklyAnalysis: WeeklyTrendAnalysis?
-    @State private var isLoadingAnalysis = false
     @State private var loadGeneration = 0
     @State private var showHealthHelp = false
     @State private var selectedSummaryID: Date?
@@ -21,7 +19,6 @@ struct HistoryView: View {
     private struct LoadTrigger: Hashable {
         let syncEnabled: Bool
         let activityModeRaw: String
-        let aiAvailable: Bool
     }
 
     private var activityMode: ActivityTrackingMode {
@@ -46,96 +43,27 @@ struct HistoryView: View {
                     animateChart = true
                 }
             }
-            .task(id: LoadTrigger(
-                syncEnabled: healthKitSyncEnabled,
-                activityModeRaw: activityModeRaw,
-                aiAvailable: foundationModelsService.availability.isAvailable
-            )) {
-                await loadData(forceRefreshAnalysis: false)
+            .task(id: LoadTrigger(syncEnabled: healthKitSyncEnabled, activityModeRaw: activityModeRaw)) {
+                await loadData()
             }
             .refreshable {
-                await loadData(forceRefreshAnalysis: true)
+                await loadData()
             }
     }
 
-    private func loadData(forceRefreshAnalysis: Bool = false) async {
-        loadGeneration &+= 1
+    private func loadData() async {
+        loadGeneration += 1
         let generation = loadGeneration
-        let isCurrent: @MainActor () -> Bool = { loadGeneration == generation }
-        isLoading = true
+        // A week that is already here stays on screen while it is refreshed.
+        isLoading = trackingService.weeklySummaries.isEmpty
         loadError = nil
-        resetWeeklyAnalysis()
-        guard healthKitSyncEnabled else {
-            isLoading = false
-            return
+        let result = await trackingService.refreshWeeklySummaries()
+        // `.task`, pull to refresh and Try Again can overlap, and a refresh that was replaced reports success early.
+        guard generation == loadGeneration else { return }
+        isLoading = false
+        if case .failure(let error) = result {
+            loadError = error.localizedDescription
         }
-        await HistoryAnalysisGate.load(
-            isCurrent: isCurrent,
-            refreshSummaries: {
-                let result = await trackingService.refreshWeeklySummaries()
-                if case .failure(let error) = result {
-                    return error.localizedDescription
-                }
-                return nil
-            },
-            finishLoading: { error in
-                isLoading = false
-                loadError = error
-            },
-            shouldLoadAnalysis: { error in
-                HistoryAnalysisGate.shouldLoadWeeklyAnalysis(
-                    syncEnabled: healthKitSyncEnabled,
-                    loadError: error,
-                    summaries: trackingService.weeklySummaries
-                )
-            },
-            loadAnalysis: {
-                await loadWeeklyAnalysis(forceRefresh: forceRefreshAnalysis, isCurrent: isCurrent)
-            }
-        )
-    }
-
-    private func loadWeeklyAnalysis(forceRefresh: Bool, isCurrent: @escaping @MainActor () -> Bool) async {
-        guard foundationModelsService.availability.isAvailable else { return }
-
-        isLoadingAnalysis = true
-
-        let analysis: WeeklyTrendAnalysis
-        do {
-            analysis = try await insightService.generateWeeklyAnalysis(forceRefresh: forceRefresh)
-        } catch {
-            analysis = weeklyAnalysisEmergencyFallback
-            Loggers.ai.warning("ai.weekly_analysis_history_emergency_fallback", metadata: [
-                "error": error.logDescription
-            ])
-        }
-
-        guard isCurrent() else { return }
-        weeklyAnalysis = analysis
-        isLoadingAnalysis = false
-    }
-
-    private func resetWeeklyAnalysis() {
-        weeklyAnalysis = nil
-        isLoadingAnalysis = false
-    }
-
-    private var weeklyAnalysisEmergencyFallback: WeeklyTrendAnalysis {
-        WeeklyTrendAnalysis(
-            summary: L10n.localized(
-                "No Activity Data",
-                comment: "Weekly trend summary when no data is available"
-            ),
-            trend: .stable,
-            observation: L10n.localized(
-                "Start walking to see your activity history here. Make sure Health access is enabled in Settings.",
-                comment: "Weekly trend observation when no data is available"
-            ),
-            recommendation: L10n.localized(
-                "Enable HealthKit Sync in Settings to see your activity history.",
-                comment: "Weekly trend recommendation when no data is available"
-            )
-        )
     }
 
     @ViewBuilder
@@ -335,7 +263,7 @@ struct HistoryView: View {
             VStack(spacing: DesignTokens.Spacing.lg) {
                 weeklySummaryCard
                 dailyBreakdownCard
-                aiTrendCard
+                trendCard
             }
             .padding(.horizontal, DesignTokens.Spacing.mdPlus)
             .padding(.top, DesignTokens.Spacing.sm)
@@ -344,21 +272,19 @@ struct HistoryView: View {
     }
 
     @ViewBuilder
-    private var aiTrendCard: some View {
-        if foundationModelsService.availability.isAvailable {
-            WeeklyTrendCard(
-                analysis: weeklyAnalysis,
-                isLoading: isLoadingAnalysis,
-                error: nil,
-                onRetry: {
-                    let generation = loadGeneration
-                    Task {
-                        await loadWeeklyAnalysis(forceRefresh: true, isCurrent: { loadGeneration == generation })
-                    }
-                }
+    private var trendCard: some View {
+        if let recent = RecentActivity(trackingService.weeklySummaries, mode: activityMode) {
+            let canWrite = foundationModelsService.canWrite(for: recent.mode)
+            AdviceCard(
+                title: L10n.localized("Weekly Trend", comment: "Weekly trend card header"),
+                symbol: recent.trend.symbol,
+                tint: recent.trend.tint,
+                fact: recent.summary,
+                detail: recent.strongestDay,
+                ownAdvice: recent.recommendation,
+                ask: canWrite ? { await insightService.recommendation(for: recent, insteadOf: $0) } : nil
             )
-        } else if case .unavailable(let reason) = foundationModelsService.availability {
-            AIAvailabilityBanner(reason: reason)
+            .id([recent.prompt, canWrite] as [AnyHashable])
         }
     }
 
@@ -522,6 +448,24 @@ struct HistoryView: View {
     }
 }
 
+private extension ActivityTrend {
+    var symbol: String {
+        switch self {
+        case .increasing: "arrow.up.right.circle.fill"
+        case .decreasing: "arrow.down.right.circle.fill"
+        case .stable: "arrow.right.circle.fill"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .increasing: DesignTokens.Colors.success
+        case .decreasing: DesignTokens.Colors.warning
+        case .stable: DesignTokens.Colors.accent
+        }
+    }
+}
+
 struct HistoryRow: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let summary: DailyStepSummary
@@ -592,12 +536,6 @@ struct GoalStatusIndicator: View {
     let streakCalculator = StreakCalculator(stepAggregator: StepDataAggregator(), goalService: goalService)
     let badgeService = BadgeService(persistence: persistence)
     let foundationModelsService = FoundationModelsService()
-    let insightService = InsightService(
-        foundationModelsService: foundationModelsService,
-        healthKitService: healthKitService,
-        goalService: goalService,
-        dataStore: SharedDataStore()
-    )
     NavigationStack {
         HistoryView()
     }
@@ -611,7 +549,7 @@ struct GoalStatusIndicator: View {
         streakCalculator: streakCalculator
     ))
     .environment(healthAuthorization)
-    .environment(insightService)
+    .environment(InsightService(ai: foundationModelsService))
     .environment(foundationModelsService)
     .environment(demoModeStore)
 }

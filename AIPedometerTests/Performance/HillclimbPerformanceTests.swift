@@ -119,8 +119,7 @@ final class HillclimbLaunchRig {
             startWatchSync: {},
             performAutomaticSync: { false },
             refreshAIAvailability: {},
-            refreshCoachSession: {},
-            clearInsightCacheIfNeeded: {}
+            refreshCoachSession: {}
         )
     }
 

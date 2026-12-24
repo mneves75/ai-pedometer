@@ -1019,6 +1019,30 @@ struct StepTrackingServiceTests {
         #expect(mockHealthKit.lastFetchDailySummariesArgs?.activityMode == .steps)
     }
 
+    /// History showed last week's steps as pushes until the new week arrived.
+    @Test("Switching between steps and pushes drops the other mode's week, even when the new one cannot be read")
+    @MainActor
+    func modeChangeDropsTheOtherWeek() async {
+        let health = MockHealthKitService()
+        health.dailySummariesToReturn = [
+            DailyStepSummary(date: .now, steps: 100, distance: 0, floors: 0, calories: 0, goal: 1000)
+        ]
+        let testDefaults = TestUserDefaults()
+        defer { testDefaults.reset() }
+        let (service, _) = makeService(healthKit: health, motion: MockMotionService(), userDefaults: testDefaults.defaults)
+        await service.start()
+        #expect(!service.weeklySummaries.isEmpty)
+
+        health.errorToThrow = CocoaError(.fileReadUnknown)
+        testDefaults.defaults.set(
+            ActivityTrackingMode.wheelchairPushes.rawValue,
+            forKey: AppConstants.UserDefaultsKeys.activityTrackingMode
+        )
+        await service.applySettingsChange()
+
+        #expect(service.weeklySummaries.isEmpty)
+    }
+
     @Test("A refresh that reads the new mode first cannot keep live updates from restarting")
     @MainActor
     func refreshBeforeSettingsChangeStillRestartsLiveUpdates() async {

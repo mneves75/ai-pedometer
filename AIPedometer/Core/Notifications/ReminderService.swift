@@ -31,7 +31,7 @@ final class ReminderService {
     @ObservationIgnored private var latestRun: Task<Void, Never>?
     /// Survives a run that is replaced before it could ask.
     @ObservationIgnored private var mayAskForPermission = false
-    @ObservationIgnored private var modelFailedOn: Date?
+    @ObservationIgnored private var askedModelOn: Date?
 
     init(
         delivery: any ReminderDelivery = SystemReminderDelivery(),
@@ -122,46 +122,27 @@ final class ReminderService {
     private func personalizeSmartReminder(writtenOn: Date?) async {
         let today = now()
         let isToday = { (date: Date?) in date.map { Calendar.current.isDate($0, inSameDayAs: today) } ?? false }
-        guard ai.availability.isAvailable, !isToday(writtenOn), !isToday(modelFailedOn) else { return }
+        guard ai.availability.isAvailable, !isToday(writtenOn), !isToday(askedModelOn),
+              let recent = try? await RecentActivity.load(from: health, goals: goals, userDefaults: userDefaults, now: today)
+        else { return }
+        let text = await ai.words(for: recent.mode, Self.prompt(recent)) { (text: ReminderText) in text.usable }
+        // A newer run replaced this one, for example because the user turned the reminder off.
+        guard !Task.isCancelled else { return }
+        askedModelOn = today
+        guard let text else { return }
+        var reminder = Self.smart
+        reminder.text = text
+        reminder.writtenOn = today
         do {
-            let recent = try await RecentActivity.load(from: health, goals: goals, userDefaults: userDefaults, now: today)
-            let written = try await ai.respond(to: Self.prompt(recent), as: ReminderText.self)
-            // A newer run replaced this one, for example because the user turned the reminder off.
-            guard !Task.isCancelled else { return }
-            guard let text = written.usable else { throw AIServiceError.invalidResponse }
-            var reminder = Self.smart
-            reminder.text = text
-            reminder.writtenOn = today
             try await delivery.schedule(reminder)
         } catch {
-            guard !Task.isCancelled else { return }
-            modelFailedOn = today
-            Loggers.ai.error("notifications.smart_text_failed", metadata: ["error": error.localizedDescription])
+            Loggers.app.error("notifications.schedule_failed", metadata: ["error": error.localizedDescription])
         }
     }
 
-    static func prompt(_ recent: RecentActivity?) -> String {
-        let progress = recent.map { recent in
-            let goalDays = switch recent.goalDays * 2 {
-            case 0: "has not reached the daily goal"
-            case ..<recent.days.count: "reached the daily goal on some days"
-            default: "reached the daily goal on most days"
-            }
-            let trend = switch recent.trend {
-            case .increasing: "is moving more than before"
-            case .decreasing: "is moving less than before"
-            case .stable: "is moving about as much as before"
-            }
-            return "In the last week this person \(goalDays) and \(trend)."
-        } ?? "Nothing is known about this person's recent activity. Do not claim anything about it."
-        return """
-        Write one notification that encourages a person to move. It repeats every morning until they open the app again.
-        \(progress)
-
-        - Title under 30 characters. Body is one sentence under 100 characters.
-        - No numbers, dates or claims about today, because the same text repeats.
-        - Kind and practical, never judgmental. No medical advice, diagnoses or weight talk.
-        """
+    private static func prompt(_ recent: RecentActivity) -> String {
+        let ask = recent.goalDays * 2 >= recent.days.count ? "Encourage them to keep it up." : "Invite them to start small."
+        return "Write a morning notification for them. \(recent.prompt) \(ask)"
     }
 
     private static var dailyGoal: Reminder {
@@ -170,7 +151,7 @@ final class ReminderService {
             hour: AppConstants.Notifications.dailyReminderHour,
             text: ReminderText(
                 title: L10n.localized("Daily Goal", comment: "Notification title for daily goal reminder"),
-                body: L10n.localized("Keep moving to reach your step goal today.", comment: "Notification body for daily goal reminder")
+                body: L10n.localized("Keep moving to reach your goal today.", comment: "Notification body for daily goal reminder")
             )
         )
     }

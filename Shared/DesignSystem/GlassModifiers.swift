@@ -1,7 +1,7 @@
 import SwiftUI
 
 private var shouldUseMaterialFallbackForUITesting: Bool {
-    LaunchConfiguration.isUITesting() && !LaunchConfiguration.shouldUseProductionGlass()
+    LaunchConfiguration.isUITesting && !LaunchFlag.productionGlass.isOn
 }
 
 struct GlassCardModifier: ViewModifier {

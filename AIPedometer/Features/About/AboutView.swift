@@ -1,10 +1,8 @@
-import StoreKit
 import SwiftUI
 import UIKit
 
 struct AboutView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @Environment(\.requestReview) private var requestReview
     @Environment(TipJarStore.self) private var tipJarStore
     private let appVersion: AppVersion
     @State private var tipJarAlert: TipJarAlert?
@@ -310,18 +308,10 @@ struct AboutView: View {
     // MARK: - Actions
     
     private func openAppStoreReview() {
-        switch AppConstants.reviewAction(appStoreURL: AppConstants.appStoreReviewURL) {
-        case .openURL(let url):
-            UIApplication.shared.open(url)
-        case .requestInApp:
-            Loggers.app.warning("appstore.review_unavailable", metadata: [
-                "app_store_id": AppConstants.appStoreID
-            ])
-            HapticService.shared.error()
-            requestReview()
-        }
+        guard let url = AppConstants.Links.appStoreReview else { return }
+        UIApplication.shared.open(url)
     }
-    
+
     private func openSupport() {
         guard let url = AppConstants.Links.support else { return }
         UIApplication.shared.open(url)

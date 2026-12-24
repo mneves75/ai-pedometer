@@ -118,10 +118,6 @@ enum A11yID {
         static let sendButton = "ai_coach_send_button"
     }
 
-    enum AIAvailability {
-        static let banner = "ai_availability_banner"
-    }
-
     enum About {
         static let view = "about_view"
         static let tipJarCoffeeButton = "tipjar_coffee_button"

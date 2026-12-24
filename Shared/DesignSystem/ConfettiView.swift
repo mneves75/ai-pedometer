@@ -29,7 +29,7 @@ struct ConfettiView: View {
     @State private var isFinished = false
 
     private var isEnabled: Bool {
-        !reduceMotion && !LaunchConfiguration.isUITesting()
+        !reduceMotion && !LaunchConfiguration.isUITesting
     }
 
     var body: some View {

@@ -5,7 +5,7 @@ extension View {
     func applyIfNotUITesting<Content: View>(
         _ transform: (Self) -> Content
     ) -> some View {
-        if LaunchConfiguration.isUITesting() {
+        if LaunchConfiguration.isUITesting {
             self
         } else {
             transform(self)
@@ -31,7 +31,7 @@ extension View {
     /// reliably in the accessibility tree. This creates a tiny element that UI tests can assert on.
     @ViewBuilder
     func uiTestMarker(_ identifier: String) -> some View {
-        if LaunchConfiguration.isUITesting() {
+        if LaunchConfiguration.isUITesting {
             overlay(alignment: .topLeading) {
                 UITestMarkerView(identifier: identifier)
                     .allowsHitTesting(false)
@@ -60,7 +60,7 @@ private struct MotionEnabledTransform<Base: View, Content: View>: View {
     let transform: (Base) -> Content
 
     var body: some View {
-        if LaunchConfiguration.isUITesting() || reduceMotion {
+        if LaunchConfiguration.isUITesting || reduceMotion {
             base
         } else {
             transform(base)

@@ -19,6 +19,7 @@ struct BadgeServiceTests {
         #expect(earned.count == 1)
         #expect(earned.first?.badgeType == .steps5K)
         #expect(earned.first?.metadata["steps"] == "5000")
+        #expect(service.celebratedBadge == .steps5K)
     }
 
     @Test("Unlock is idempotent")
@@ -45,6 +46,7 @@ struct BadgeServiceTests {
         )
 
         #expect(service.unlock(.steps10K) == false)
+        #expect(service.celebratedBadge == nil)
         try context.save()
 
         let badges = try context.fetch(FetchDescriptor<EarnedBadge>())
@@ -77,128 +79,6 @@ struct BadgeServiceTests {
 
         #expect(unlocked == true)
         #expect(service.earnedBadgesCache.contains { $0.badgeType == .steps5K })
-    }
-
-    @Test("Badge celebration runs when AI is available without a purchase")
-    func celebrationRunsWhenAIAvailableWithoutPurchase() async {
-        let persistence = PersistenceController(inMemory: true)
-        let service = BadgeService(persistence: persistence)
-        let mockAI = MockFoundationModelsService()
-        mockAI.availability = .available
-        mockAI.respondResult = .success(Self.celebration(message: "Nice work"))
-        service.configure(with: mockAI)
-
-        let unlocked = service.unlock(.steps5K)
-        #expect(unlocked == true)
-        await service.pendingCelebrationTask?.value
-
-        #expect(service.pendingCelebration != nil)
-        #expect(mockAI.respondCallCount == 1)
-    }
-
-    @Test("Badge celebration is skipped when AI is unavailable")
-    func celebrationSkippedWhenAIUnavailable() async {
-        let persistence = PersistenceController(inMemory: true)
-        let service = BadgeService(persistence: persistence)
-        let mockAI = MockFoundationModelsService()
-        mockAI.availability = .unavailable(reason: .modelNotReady)
-        service.configure(with: mockAI)
-
-        let unlocked = service.unlock(.streak3)
-        #expect(unlocked == true)
-        await service.pendingCelebrationTask?.value
-
-        #expect(service.celebratingBadge == nil)
-        #expect(service.pendingCelebration == nil)
-        #expect(mockAI.respondCallCount == 0)
-    }
-
-    @Test("A failed AI celebration releases the badge detail gate")
-    func failedCelebrationReleasesBadgeDetailGate() async {
-        let persistence = PersistenceController(inMemory: true)
-        let service = BadgeService(persistence: persistence)
-        let mockAI = MockFoundationModelsService()
-        mockAI.availability = .available
-        mockAI.respondResult = .failure(.generationFailed(underlying: "celebration unavailable"))
-        service.configure(with: mockAI)
-
-        let unlocked = service.unlock(.streak7)
-        #expect(unlocked == true)
-        await service.pendingCelebrationTask?.value
-
-        #expect(mockAI.respondCallCount == 1)
-        #expect(service.pendingCelebration == nil)
-        #expect(service.celebratingBadge == nil)
-    }
-
-    @Test("Dismissing an in-flight celebration prevents a late response from republishing it")
-    func dismissingInFlightCelebrationPreventsLatePublication() async throws {
-        let persistence = PersistenceController(inMemory: true)
-        let service = BadgeService(persistence: persistence)
-        let modelStarted = BadgeTestLatch()
-        let releaseModel = BadgeTestLatch()
-        let mockAI = MockFoundationModelsService()
-        mockAI.availability = .available
-        mockAI.beforeRespond = {
-            modelStarted.signal()
-            await releaseModel.wait()
-        }
-        mockAI.respondResult = .success(Self.celebration(message: "Late response"))
-        service.configure(with: mockAI)
-
-        #expect(service.unlock(.streak7))
-        let generationTask = try #require(service.pendingCelebrationTask)
-        await modelStarted.wait()
-
-        service.dismissCelebration()
-        releaseModel.signal()
-        await generationTask.value
-
-        #expect(mockAI.respondCallCount == 1)
-        #expect(service.pendingCelebration == nil)
-        #expect(service.celebratingBadge == nil)
-        #expect(service.pendingCelebrationTask == nil)
-    }
-
-    @Test("A replaced celebration generation cannot clear or publish over the current result")
-    func replacedCelebrationCannotMutateCurrentResult() async throws {
-        let persistence = PersistenceController(inMemory: true)
-        let service = BadgeService(persistence: persistence)
-        let firstModelStarted = BadgeTestLatch()
-        let releaseFirstModel = BadgeTestLatch()
-        let secondModelStarted = BadgeTestLatch()
-        let mockAI = MockFoundationModelsService()
-        mockAI.availability = .available
-        mockAI.beforeRespond = {
-            if mockAI.respondCallCount == 1 {
-                firstModelStarted.signal()
-                await releaseFirstModel.wait()
-            } else {
-                secondModelStarted.signal()
-            }
-        }
-        mockAI.respondResult = .success(Self.celebration(message: "Current response"))
-        service.configure(with: mockAI)
-
-        #expect(service.unlock(.streak7))
-        let replacedTask = try #require(service.pendingCelebrationTask)
-        await firstModelStarted.wait()
-
-        #expect(service.unlock(.steps10K))
-        let currentTask = try #require(service.pendingCelebrationTask)
-        await secondModelStarted.wait()
-        await currentTask.value
-
-        #expect(service.celebratingBadge == .steps10K)
-        #expect(service.pendingCelebration?.congratulation == "Current response")
-
-        releaseFirstModel.signal()
-        await replacedTask.value
-
-        #expect(mockAI.respondCallCount == 2)
-        #expect(service.celebratingBadge == .steps10K)
-        #expect(service.pendingCelebration?.congratulation == "Current response")
-        #expect(service.pendingCelebrationTask == nil)
     }
 
     @Test("refreshEarnedBadges deduplicates duplicate badge types")
@@ -246,7 +126,7 @@ struct BadgeServiceTests {
         #expect(service.unlock(.steps5K) == false)
         try context.save()
         #expect(try context.fetch(FetchDescriptor<EarnedBadge>()).count == 1)
-        #expect(service.pendingCelebrationTask == nil)
+        #expect(service.celebratedBadge == nil)
 
         store.shouldFail = false
         #expect(service.earnedBadgeTypes() == [.steps5K])
@@ -277,44 +157,11 @@ struct BadgeServiceTests {
         #expect(service.unlock(.steps5K, existingBadgeTypes: staleTypes) == false)
         try context.save()
         #expect(try context.fetch(FetchDescriptor<EarnedBadge>()).count == 1)
-        #expect(service.pendingCelebrationTask == nil)
-    }
-
-    private static func celebration(message: String) -> AchievementCelebration {
-        AchievementCelebration(
-            congratulation: message,
-            significance: "Meaningful progress",
-            nextChallenge: "Keep going"
-        )
+        #expect(service.celebratedBadge == nil)
     }
 }
 
 @MainActor
 private final class BadgeFetchSwitch {
     var shouldFail = false
-}
-
-@MainActor
-private final class BadgeTestLatch {
-    private var isSignaled = false
-
-    func wait(timeout: Duration = .seconds(5)) async {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: timeout)
-
-        while !isSignaled {
-            if Task.isCancelled { return }
-            guard clock.now < deadline else {
-                Issue.record("Timed out waiting for a badge test rendezvous")
-                signal()
-                return
-            }
-            await Task.yield()
-        }
-    }
-
-    func signal() {
-        guard !isSignaled else { return }
-        isSignaled = true
-    }
 }

@@ -113,9 +113,16 @@ final class AIPedometerUITests: XCTestCase {
             driver.expect(A11yID.Workouts.routeImportCard)
             driver.expect(A11yID.Workouts.routeImportButton)
             driver.captureScreen(named: "Workouts")
+        }
+        step("A training plan, without Apple Intelligence, becomes today's plan") {
             driver.tap(A11yID.Workouts.trainingPlansCard)
             driver.expect(A11yID.TrainingPlans.marker)
+            driver.tap(A11yID.TrainingPlans.createButton)
+            driver.expect(app.buttons["Create"]).tap()
+            driver.expect(app.staticTexts["Active"])
             driver.captureScreen(named: "Training Plans")
+            driver.openTab(.workouts)
+            driver.expect(app.staticTexts["Reach 10,000 Steps Daily"])
         }
         step("AI Coach") {
             driver.openTab(.aiCoach)
@@ -153,7 +160,7 @@ final class AIPedometerUITests: XCTestCase {
         }
         step("A swiped-away celebration leaves the badges usable") {
             driver.openBadges()
-            let celebration = driver.expect(app.staticTexts["UI test celebration"])
+            let celebration = driver.expect(app.buttons["Continue"])
             driver.captureScreen(named: "Badges - Celebration")
             let window = app.windows.firstMatch
             window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)).press(
@@ -308,20 +315,21 @@ final class AIPedometerUITests: XCTestCase {
 
     // MARK: - AI availability
 
-    func testAIUnavailableAndThenAFreshOnboardingSkip() throws {
-        driver.launch(arguments: ["-force-ai-unavailable"])
+    func testWithoutAppleIntelligenceAndThenAFreshOnboardingSkip() throws {
+        driver.launch(arguments: ["-force-ai-disabled"])
 
-        step("Dashboard and coach explain that AI is unavailable") {
-            driver.expect(A11yID.AIAvailability.banner)
+        step("The Dashboard keeps its advice, and only the coach asks for Apple Intelligence") {
+            driver.expect(app.staticTexts["Your Day"])
             driver.openTab(.aiCoach)
             driver.expect(A11yID.AICoach.unavailableState)
+            driver.expect(app.buttons["Open Settings"])
             XCTAssertFalse(driver.element(A11yID.AICoach.input).exists)
             XCTAssertFalse(driver.element(A11yID.AICoach.sendButton).exists)
         }
         step("The next launch starts clean, and onboarding can be skipped") {
             let next = AppDriver(test: self, app: app)
             next.launch(skipOnboarding: false)
-            XCTAssertFalse(app.launchArguments.contains("-force-ai-unavailable"))
+            XCTAssertFalse(app.launchArguments.contains("-force-ai-disabled"))
             next.tap(A11yID.Onboarding.skipButton)
             next.expectMainShell()
         }

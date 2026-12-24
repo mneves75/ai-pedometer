@@ -20,7 +20,6 @@ final class AppLifecycleCoordinator {
     private let refreshMotionAuthorization: () -> Void
     private let refreshAIAvailability: () -> Void
     private let refreshCoachSession: () -> Void
-    private let clearInsightCacheIfNeeded: () -> Void
     private let refreshTodayData: () async -> Void
     private let refreshStreak: () async -> Void
     private let performForegroundRefresh: () async -> Void
@@ -41,7 +40,6 @@ final class AppLifecycleCoordinator {
         refreshMotionAuthorization: @escaping () -> Void,
         refreshAIAvailability: @escaping () -> Void,
         refreshCoachSession: @escaping () -> Void,
-        clearInsightCacheIfNeeded: @escaping () -> Void,
         refreshTodayData: @escaping () async -> Void,
         refreshStreak: @escaping () async -> Void,
         performForegroundRefresh: @escaping () async -> Void,
@@ -55,7 +53,6 @@ final class AppLifecycleCoordinator {
         self.refreshMotionAuthorization = refreshMotionAuthorization
         self.refreshAIAvailability = refreshAIAvailability
         self.refreshCoachSession = refreshCoachSession
-        self.clearInsightCacheIfNeeded = clearInsightCacheIfNeeded
         self.refreshTodayData = refreshTodayData
         self.refreshStreak = refreshStreak
         self.performForegroundRefresh = performForegroundRefresh
@@ -137,7 +134,6 @@ final class AppLifecycleCoordinator {
         if work == .coveredByStartup {
             refreshAIAvailability()
             refreshCoachSession()
-            clearInsightCacheIfNeeded()
             guard isCurrentActive(generation: generation) else { return }
             lastPhase = .active
             return
@@ -148,7 +144,6 @@ final class AppLifecycleCoordinator {
         refreshMotionAuthorization()
         refreshAIAvailability()
         refreshCoachSession()
-        clearInsightCacheIfNeeded()
         guard isCurrentActive(generation: generation) else { return }
 
         await refreshTodayData()

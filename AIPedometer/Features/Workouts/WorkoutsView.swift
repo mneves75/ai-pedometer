@@ -7,12 +7,15 @@ struct WorkoutsView: View {
     @AppStorage(AppConstants.UserDefaultsKeys.activityTrackingMode) private var activityModeRaw = ActivityTrackingMode.steps.rawValue
     @AppStorage(AppConstants.UserDefaultsKeys.expeditionModeEnabled) private var expeditionModeEnabled = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(InsightService.self) private var insightService
-    @Environment(FoundationModelsService.self) private var aiService
-    @Environment(TrainingPlanService.self) private var trainingPlanService
+    @Environment(StepTrackingService.self) private var trackingService
     @Environment(WorkoutSessionController.self) private var workoutController
 
     @Query(WorkoutsView.recentCompletedWorkoutsDescriptor()) private var recentWorkouts: [WorkoutSession]
+    @Query(
+        filter: #Predicate<TrainingPlanRecord> { $0.deletedAt == nil },
+        sort: \TrainingPlanRecord.createdAt,
+        order: .reverse
+    ) private var plans: [TrainingPlanRecord]
 
     private static func recentCompletedWorkoutsDescriptor(limit: Int = 6) -> FetchDescriptor<WorkoutSession> {
         var descriptor = FetchDescriptor<WorkoutSession>(
@@ -24,11 +27,7 @@ struct WorkoutsView: View {
     }
 
     @State private var selectedWorkoutType: WorkoutType = .outdoorWalk
-    @State private var workoutRecommendation: AIWorkoutRecommendation?
-    @State private var recommendationError: AIServiceError?
-    @State private var isLoadingRecommendation = false
-    @State private var hasLoadedRecommendation = false
-    @State private var recommendationRequestID = UUID()
+    @State private var hasLoadedWeek = false
     @State private var importedRoute: ImportedRoute?
     @State private var isImportingRoute = false
     @State private var routeImportError: RouteImportError?
@@ -38,12 +37,6 @@ struct WorkoutsView: View {
 
     private var activityMode: ActivityTrackingMode {
         ActivityTrackingMode(rawValue: activityModeRaw) ?? .steps
-    }
-
-    private struct RecommendationTrigger: Hashable {
-        let aiAvailable: Bool
-        let activePlanID: UUID?
-        let activityMode: ActivityTrackingMode
     }
 
     private struct PresentedError {
@@ -101,7 +94,7 @@ struct WorkoutsView: View {
                     startWorkoutHero
                 }
 
-                aiWorkoutSection
+                planSection
                 toolsSection
                 recentWorkoutsSection
             }
@@ -170,32 +163,11 @@ struct WorkoutsView: View {
                 importedRoute = GPXRouteImporter.loadImportedRoute()
             }
         }
-        .task(id: RecommendationTrigger(
-            aiAvailable: aiService.availability.isAvailable,
-            activePlanID: activePlan?.id,
-            activityMode: activityMode
-        )) {
-            guard !LaunchConfiguration.isUITesting() else { return }
-
-            recommendationRequestID = UUID()
-            isLoadingRecommendation = false
-            workoutRecommendation = nil
-
-            if activePlan != nil {
-                hasLoadedRecommendation = true
-                recommendationError = nil
-                workoutRecommendation = nil
-                return
+        .task {
+            if trackingService.weeklySummaries.isEmpty {
+                await trackingService.refreshWeeklySummaries()
             }
-
-            guard aiService.availability.isAvailable else {
-                workoutRecommendation = nil
-                recommendationError = nil
-                hasLoadedRecommendation = false
-                return
-            }
-
-            await loadWorkoutRecommendation()
+            hasLoadedWeek = true
         }
     }
 
@@ -383,60 +355,28 @@ struct WorkoutsView: View {
         .padding(.horizontal, DesignTokens.Spacing.mdPlus)
     }
 
-    // MARK: - AI Recommendation
+    // MARK: - Today's Plan
 
-    @ViewBuilder
-    private var aiWorkoutSection: some View {
-        if displayedRecommendation != nil || aiService.availability.isAvailable {
-            AIWorkoutCard(
-                recommendation: displayedRecommendation,
-                summary: displayedRecommendationSummary,
-                sourceTitle: activePlan?.name,
-                isLoading: isLoadingRecommendation && activePlan == nil,
-                hasLoadedRecommendation: hasLoadedRecommendation,
-                error: activePlan == nil ? recommendationError : nil,
-                canRefresh: activePlan == nil && aiService.availability.isAvailable,
-                onRefresh: { Task { await loadWorkoutRecommendation(forceRefresh: true) } },
-                unitName: activityMode.unitName,
-                onStartWorkout: { recommendation in
-                    startWorkout(type: selectedWorkoutType, targetSteps: recommendation.targetSteps)
-                }
-            )
-            .padding(.horizontal, DesignTokens.Spacing.mdPlus)
-        } else if case .unavailable(let reason) = aiService.availability {
-            AIAvailabilityBanner(reason: reason)
-                .padding(.horizontal, DesignTokens.Spacing.mdPlus)
-        }
+    private var activePlan: TrainingPlanRecord? {
+        plans.first(where: \.isActive)
     }
 
-    private func loadWorkoutRecommendation(forceRefresh: Bool = false) async {
-        guard aiService.availability.isAvailable else { return }
-        let requestID = UUID()
-        recommendationRequestID = requestID
-        let requestedMode = activityMode
-
-        isLoadingRecommendation = true
-        recommendationError = nil
-        defer {
-            if recommendationRequestID == requestID {
-                isLoadingRecommendation = false
-                hasLoadedRecommendation = true
-            }
+    private var planSection: some View {
+        let planned = activePlan.flatMap(WorkoutSuggestion.init)
+        let suggestion = planned ?? WorkoutSuggestion(
+            today: trackingService.todaySteps,
+            goal: trackingService.currentGoal,
+            recent: RecentActivity(trackingService.weeklySummaries, mode: activityMode),
+            isWeekend: Calendar.current.isDateInWeekend(.now)
+        )
+        let isLoading = planned == nil && !hasLoadedWeek && trackingService.weeklySummaries.isEmpty
+        return WorkoutPlanCard(suggestion: suggestion, mode: activityMode) {
+            HapticService.shared.confirm()
+            startWorkout(type: selectedWorkoutType, targetSteps: suggestion.target)
         }
-
-        do {
-            let recommendation = try await insightService.generateWorkoutRecommendation(forceRefresh: forceRefresh)
-            guard !Task.isCancelled, recommendationRequestID == requestID,
-                  activityMode == requestedMode, activePlan == nil,
-                  aiService.availability.isAvailable else { return }
-            workoutRecommendation = recommendation
-            recommendationError = nil
-        } catch {
-            guard !Task.isCancelled, recommendationRequestID == requestID,
-                  activityMode == requestedMode, activePlan == nil,
-                  aiService.availability.isAvailable else { return }
-            recommendationError = error
-        }
+        .redacted(reason: isLoading ? .placeholder : [])
+        .disabled(isLoading)
+        .padding(.horizontal, DesignTokens.Spacing.mdPlus)
     }
 
     // MARK: - Streamlined Tools (Training Plans, Routes & GPX, Expedition Mode)
@@ -458,7 +398,7 @@ struct WorkoutsView: View {
                 IconBadge(systemName: "calendar.badge.plus", size: DesignTokens.IconSize.lg)
 
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
-                    Text(L10n.localized("AI Training Plans", comment: "Training plans card title"))
+                    Text(L10n.localized("Training Plans", comment: "Training plans navigation title"))
                         .font(DesignTokens.Typography.headline)
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
 
@@ -483,8 +423,8 @@ struct WorkoutsView: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier(A11yID.Workouts.trainingPlansCard)
         .accessibleCard(
-            label: L10n.localized("AI Training Plans", comment: "Training plans card title"),
-            hint: L10n.localized("Opens AI-powered training plan creation", comment: "Accessibility hint")
+            label: L10n.localized("Training Plans", comment: "Training plans navigation title"),
+            hint: L10n.localized("Opens your training plans", comment: "Accessibility hint for the training plans card")
         )
     }
 
@@ -667,23 +607,6 @@ struct WorkoutsView: View {
         try GPXRouteImporter.importRoute(from: url)
     }
 
-    private var activePlan: TrainingPlanRecord? {
-        trainingPlanService.fetchActivePlans().first
-    }
-
-    private var displayedRecommendation: AIWorkoutRecommendation? {
-        if let activePlan {
-            return activePlan.currentWorkoutRecommendation
-        }
-        return workoutRecommendation
-    }
-
-    private var displayedRecommendationSummary: String? {
-        if let activePlan {
-            return activePlan.currentWorkoutRecommendationSummary
-        }
-        return workoutRecommendation.map { $0.intent.localizedDescription }
-    }
 }
 
 private struct RouteImportError: Identifiable {
@@ -954,19 +877,14 @@ extension WorkoutType {
     let demoModeStore = DemoModeStore()
     let healthKitService = HealthKitServiceFallback(demoModeStore: demoModeStore)
     let goalService = GoalService(persistence: persistence)
-    let dataStore = SharedDataStore()
-    let foundationModelsService = FoundationModelsService()
-    let insightService = InsightService(
-        foundationModelsService: foundationModelsService,
+    let trackingService = StepTrackingService(
         healthKitService: healthKitService,
+        motionService: MotionService(),
+        healthAuthorization: HealthKitAuthorization(),
         goalService: goalService,
-        dataStore: dataStore
-    )
-    let trainingPlanService = TrainingPlanService(
-        foundationModelsService: foundationModelsService,
-        healthKitService: healthKitService,
-        goalService: goalService,
-        modelContext: persistence.container.mainContext
+        badgeService: BadgeService(persistence: persistence),
+        dataStore: SharedDataStore(),
+        streakCalculator: StreakCalculator(stepAggregator: StepDataAggregator(), goalService: goalService)
     )
     let workoutController = WorkoutSessionController(
         modelContext: persistence.container.mainContext,
@@ -979,8 +897,6 @@ extension WorkoutType {
     }
     .modelContainer(persistence.container)
     .environment(demoModeStore)
-    .environment(foundationModelsService)
-    .environment(insightService)
-    .environment(trainingPlanService)
+    .environment(trackingService)
     .environment(workoutController)
 }

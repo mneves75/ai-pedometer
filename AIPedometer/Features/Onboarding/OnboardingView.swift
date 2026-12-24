@@ -484,7 +484,7 @@ struct OnboardingView: View {
     }
 
     private func completeOnboarding() async {
-        let isUITesting = LaunchConfiguration.isUITesting()
+        let isUITesting = LaunchConfiguration.isUITesting
         let didPersistGoal: Bool
         if isUITesting {
             didPersistGoal = trackingService.updateGoal(Int(dailyGoal))
@@ -515,7 +515,7 @@ struct OnboardingView: View {
     }
 
     private func requestPermissionsIfNeeded() async {
-        guard !LaunchConfiguration.isTesting() else { return }
+        guard !LaunchConfiguration.isTesting else { return }
         guard !isRequestingPermissions else { return }
         isRequestingPermissions = true
         defer { isRequestingPermissions = false }

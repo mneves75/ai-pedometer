@@ -15,8 +15,6 @@ struct SettingsView: View {
     @Environment(DemoModeStore.self) private var demoModeStore
     @Environment(ReminderService.self) private var reminderService
     @Environment(FoundationModelsService.self) private var aiService
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.isPresented) private var isPresented
     @Environment(\.scenePhase) private var scenePhase
     private let appVersion = AppVersion()
     @State private var showGoalEditor = false
@@ -30,10 +28,6 @@ struct SettingsView: View {
     private var distanceMode: DistanceEstimationMode {
         get { DistanceEstimationMode(rawValue: distanceModeRaw) ?? .automatic }
         nonmutating set { distanceModeRaw = newValue.rawValue }
-    }
-
-    private var showsCustomBackButton: Bool {
-        isPresented && LaunchConfiguration.isUITesting()
     }
 
     var body: some View {
@@ -50,19 +44,6 @@ struct SettingsView: View {
         .accessibilityIdentifier(A11yID.Settings.list)
         .uiTestMarker(A11yID.Settings.marker)
         .navigationTitle(L10n.localized("Settings", comment: "Settings navigation title"))
-        .navigationBarBackButtonHidden(showsCustomBackButton)
-        .toolbar {
-            if showsCustomBackButton {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        Label(L10n.localized("Back", comment: "Back button label"), systemImage: "chevron.backward")
-                    }
-                    .accessibilityIdentifier("settings_back_button")
-                }
-            }
-        }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(AmbientZenithBackground())

@@ -13,21 +13,16 @@ struct Reminder: Equatable, Sendable {
 
 @Generable
 struct ReminderText: Equatable, Sendable {
-    @Guide(description: "Notification title, under 30 characters, no digits")
+    @Guide(description: "Notification title of two to four words")
     let title: String
 
-    @Guide(description: "One encouraging sentence, under 100 characters, no digits")
+    @Guide(description: "One sentence under 100 characters")
     let body: String
 
-    /// The model's words without stray spaces, or nil when they do not fit a notification. The text repeats until it
-    /// is written again, so a number in it would soon be wrong.
+    /// Nil when the model's words do not fit a notification.
     var usable: ReminderText? {
-        let text = ReminderText(
-            title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-            body: body.trimmingCharacters(in: .whitespacesAndNewlines)
-        )
-        let fits = (1..<30).contains(text.title.count) && (1..<100).contains(text.body.count)
-        return fits && !(text.title + text.body).contains { $0.isNumber || $0.isNewline } ? text : nil
+        guard let title = title.modelText(upTo: 30), let body = body.modelText(upTo: 100) else { return nil }
+        return ReminderText(title: title, body: body)
     }
 }
 

@@ -16,7 +16,12 @@ struct ReminderPropertyTests {
         defer { saved.reset() }
         let ios = FakeReminderDelivery(seed: seed)
         let ai = MockFoundationModelsService()
-        ai.beforeRespond = { await ios.jitter() }
+        func modelAnswers(_ answer: MockFoundationModelsService.Answer) {
+            ai.model = { _ in
+                await ios.jitter()
+                return answer
+            }
+        }
         var today = Date(timeIntervalSinceReferenceDate: 800_000_000)
         let reminders = ReminderService(
             delivery: ios, ai: ai, health: MockHealthKitService(), goals: FixedGoal(),
@@ -42,8 +47,8 @@ struct ReminderPropertyTests {
             case 0: mayAsk = toggle(ReminderService.dailyGoalID, key: AppConstants.UserDefaultsKeys.notificationsEnabled)
             case 1, 2: mayAsk = toggle(ReminderService.smartID, key: AppConstants.UserDefaultsKeys.smartRemindersEnabled)
             case 3: ios.status = rng.nextElement(from: [.authorized, .denied, .notDetermined])
-            case 4: ai.availability = rng.nextElement(from: [.available, .checking, .unavailable(reason: .modelNotReady)])
-            case 5: ai.respondResult = rng.nextElement(from: Self.answers)
+            case 4: ai.availability = rng.nextElement(from: [.available, .unavailable(reason: .modelNotReady)])
+            case 5: modelAnswers(rng.nextElement(from: Self.answers))
             case 6: ios.canSchedule.toggle()
             default: today += 86_400
             }
@@ -72,17 +77,17 @@ struct ReminderPropertyTests {
         #expect(reminders.problem == nil)
 
         // The model gets one try a day, and by the next day a working model has written the words.
-        let calls = ai.respondCallCount
+        let calls = ai.prompts.count
         await reminders.reconcile()
-        #expect(ai.respondCallCount == calls)
+        #expect(ai.prompts.count == calls)
         today += 86_400
         ai.availability = .available
-        ai.respondResult = .success(Self.goodAnswer)
+        modelAnswers(.success(Self.goodAnswer))
         await reminders.reconcile()
         #expect(turnedOn.contains(ReminderService.smartID) == (ios.reminders[ReminderService.smartID]?.writtenOn == today))
-        let callsToday = ai.respondCallCount
+        let callsToday = ai.prompts.count
         await reminders.reconcile()
-        #expect(ai.respondCallCount == callsToday)
+        #expect(ai.prompts.count == callsToday)
 
         // Withdrawing permission reports the problem and keeps the preference.
         ios.status = .denied
@@ -91,7 +96,7 @@ struct ReminderPropertyTests {
     }
 
     private static let goodAnswer = ReminderText(title: "Time to stretch your legs", body: "You have found a good rhythm lately. Keep it going!")
-    private static let answers: [Result<Any, AIServiceError>] = [
+    private static let answers: [MockFoundationModelsService.Answer] = [
         .success(goodAnswer),
         .success(ReminderText(title: "  \(goodAnswer.title) ", body: "\n\(goodAnswer.body)")),
         .success(ReminderText(title: "Day 5 of 7", body: goodAnswer.body)),

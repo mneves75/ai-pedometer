@@ -14,7 +14,7 @@ final class WatchSyncClient: NSObject, WCSessionDelegate {
 
     override init() {
         super.init()
-        if LaunchConfiguration.shouldUseWatchDemoPayload() {
+        if LaunchFlag.watchDemoPayload.isOn {
             payload = WatchPayload(
                 todaySteps: 7_842,
                 goalSteps: 10_000,

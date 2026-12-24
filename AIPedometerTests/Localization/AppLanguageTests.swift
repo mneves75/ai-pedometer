@@ -5,27 +5,6 @@ import Testing
 
 @Suite("AppLanguage Tests")
 struct AppLanguageTests {
-    @Test("Prompt instruction includes language code")
-    func promptInstructionIncludesLanguageCode() {
-        let instruction = AppLanguage.promptInstruction(
-            languageCode: "pt-BR",
-            locale: Locale(identifier: "en_US")
-        )
-
-        #expect(instruction.contains("Respond in the user's app language"))
-        #expect(instruction.contains("pt-BR"))
-    }
-
-    @Test("Display name falls back to English for unsupported language")
-    func displayNameFallsBackToEnglish() {
-        let name = AppLanguage.displayName(
-            for: "xx-YY",
-            locale: Locale(identifier: "en_US")
-        )
-
-        #expect(name == "English")
-    }
-
     @Test("Strict language policy allows only pt-BR and defaults to en")
     func strictLanguagePolicy() {
         #expect(AppLanguage.supportedLanguageCode(for: "pt-BR") == "pt-BR")
