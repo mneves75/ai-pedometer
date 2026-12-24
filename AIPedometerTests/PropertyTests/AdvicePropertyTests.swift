@@ -118,7 +118,7 @@ struct AdvicePropertyTests {
         let context = persistence.container.mainContext
         let mood = rng.nextElement(from: ModelMood.allCases)
         let ai = MockFoundationModelsService()
-        ai.model = Self.model(mood, turns: rng.nextInt(in: 1...4))
+        let answer = Self.model(mood, turns: rng.nextInt(in: 1...4))
         let health = MockHealthKitService()
         health.dailySummariesToReturn = Self.week(&rng)
         if rng.nextBool(probability: 0.2) { health.errorToThrow = CocoaError(.fileReadUnknown) }
@@ -135,10 +135,16 @@ struct AdvicePropertyTests {
         let level = rng.nextElement(from: FitnessLevel.allCases)
         let daysPerWeek = rng.nextInt(in: 3...7)
 
-        // Two taps on the button.
-        async let first = plans.createPlan(goal: goal, level: level, daysPerWeek: daysPerWeek)
-        async let second = plans.createPlan(goal: goal, level: level, daysPerWeek: daysPerWeek)
-        #expect(await [first, second].count { $0 } == (canSave ? 1 : 0))
+        // The second tap comes while the model writes the first plan. Two `async let` calls need not overlap: on a
+        // busy runner the first ended before the second began, and both plans were rightly saved.
+        ai.model = { prompt in
+            if ai.prompts.count == 1 {
+                #expect(await plans.createPlan(goal: goal, level: level, daysPerWeek: daysPerWeek) == false)
+            }
+            return await answer(prompt)
+        }
+        #expect(await plans.createPlan(goal: goal, level: level, daysPerWeek: daysPerWeek) == canSave)
+        #expect(ai.prompts.count == 1)
         try context.save()
         let records = try context.fetch(FetchDescriptor<TrainingPlanRecord>())
         #expect(records.count == (canSave ? 1 : 0))
