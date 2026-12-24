@@ -141,17 +141,17 @@ struct HistoryView: View {
     @ViewBuilder
     private var mainContent: some View {
         if !healthKitSyncEnabled {
-            syncDisabledState
+            syncDisabledState.scrollsWhenTooTall()
         } else if healthAuthorization.status == .shouldRequest {
-            healthPermissionState
+            healthPermissionState.scrollsWhenTooTall()
         } else if isLoading {
             loadingState
         } else if let error = loadError {
-            errorState(message: error)
+            errorState(message: error).scrollsWhenTooTall()
         } else if shouldShowHealthTroubleshootingState {
-            healthTroubleshootingState
+            healthTroubleshootingState.scrollsWhenTooTall()
         } else if trackingService.weeklySummaries.isEmpty {
-            emptyState
+            emptyState.scrollsWhenTooTall()
         } else {
             scrollContent
         }
@@ -378,19 +378,15 @@ struct HistoryView: View {
                         .font(DesignTokens.Typography.footnote.weight(.medium))
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
 
-                    HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.xs) {
-                        Text(headlineValue.formattedSteps)
-                            .font(.system(.largeTitle, design: .rounded, weight: .bold))
-                            .monospacedDigit()
-                            .contentTransition(.numericText())
-
-                        Text(activityMode.unitName)
-                            .font(DesignTokens.Typography.subheadline)
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    }
+                    CountWithUnit(
+                        value: headlineValue.formattedSteps,
+                        unit: activityMode.unitName,
+                        valueFont: .system(.largeTitle, design: .rounded, weight: .bold),
+                        unitFont: DesignTokens.Typography.subheadline
+                    )
                 }
 
-                Spacer()
+                Spacer(minLength: DesignTokens.Spacing.sm)
 
                 HStack(spacing: DesignTokens.Spacing.xs) {
                     Image(systemName: "checkmark.circle.fill")
@@ -404,6 +400,7 @@ struct HistoryView: View {
                 .padding(.horizontal, DesignTokens.Spacing.smPlus)
                 .padding(.vertical, DesignTokens.Spacing.xsPlus)
                 .background(DesignTokens.Colors.success.opacity(0.12), in: Capsule())
+                .fixedSize()
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(
                     Localization.format(
@@ -538,15 +535,21 @@ struct HistoryRow: View {
                         GoalStatusIndicator(met: summary.goalMet)
                         dateText
                     }
-                    stepCountRow
+                    CountWithUnit(value: summary.steps.formattedSteps, unit: activityMode.unitName)
                         .padding(.leading, DesignTokens.Spacing.lg)
                 }
             } else {
                 HStack(spacing: DesignTokens.Spacing.md) {
                     GoalStatusIndicator(met: summary.goalMet)
                     dateText
-                    Spacer()
-                    stepCountRow
+                    Spacer(minLength: DesignTokens.Spacing.none)
+                    // The count keeps its width; a long date wraps instead.
+                    CountWithUnit(
+                        value: summary.steps.formattedSteps,
+                        unit: activityMode.unitName,
+                        stackedAlignment: .trailing
+                    )
+                    .layoutPriority(1)
                 }
             }
         }
@@ -563,18 +566,6 @@ struct HistoryRow: View {
         Text(summary.dateString)
             .font(DesignTokens.Typography.body.weight(.medium))
             .foregroundStyle(DesignTokens.Colors.textPrimary)
-    }
-
-    private var stepCountRow: some View {
-        HStack(alignment: .firstTextBaseline, spacing: DesignTokens.Spacing.xxs) {
-            Text(summary.steps.formattedSteps)
-                .font(DesignTokens.Typography.headline.monospacedDigit())
-                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                .contentTransition(.numericText())
-            Text(activityMode.unitName)
-                .font(DesignTokens.Typography.caption)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-        }
     }
 }
 

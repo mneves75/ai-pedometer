@@ -9,7 +9,6 @@ struct AboutView: View {
     private let appVersion: AppVersion
     @State private var tipJarAlert: TipJarAlert?
     @ScaledMetric(relativeTo: .largeTitle) private var heroIconSize: CGFloat = 36
-    @ScaledMetric(relativeTo: .body) private var supportIconBoxSize: CGFloat = 34
     
     init(bundle: Bundle = .main) {
         appVersion = AppVersion(info: bundle.infoDictionary ?? [:])
@@ -168,12 +167,7 @@ struct AboutView: View {
     private var supportSection: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
             HStack(spacing: DesignTokens.Spacing.sm) {
-                Image(systemName: "cup.and.saucer.fill")
-                    .font(DesignTokens.Typography.callout.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.brown)
-                    .frame(width: min(supportIconBoxSize, 46), height: min(supportIconBoxSize, 46))
-                    .background(DesignTokens.Colors.brown.opacity(0.14), in: RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.xs, style: .continuous))
-                    .accessibilityHidden(true)
+                IconBadge(systemName: "cup.and.saucer.fill", tint: DesignTokens.Colors.brown, cornerRadius: DesignTokens.CornerRadius.xs)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(L10n.localized("Support AI Pedometer", comment: "Support section title in About screen"))
@@ -385,16 +379,10 @@ private struct FeatureTile: View {
     let color: Color
     let title: String
     let subtitle: String
-    @ScaledMetric(relativeTo: .body) private var iconBoxSize: CGFloat = 34
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
-            Image(systemName: icon)
-                .font(DesignTokens.Typography.callout.weight(.semibold))
-                .foregroundStyle(color)
-                .frame(width: min(iconBoxSize, 46), height: min(iconBoxSize, 46))
-                .background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.xs, style: .continuous))
-                .accessibilityHidden(true)
+            IconBadge(systemName: icon, tint: color, cornerRadius: DesignTokens.CornerRadius.xs)
 
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
                 Text(title)
@@ -429,13 +417,8 @@ private struct LinkRow: View {
             action()
         }) {
             HStack(spacing: DesignTokens.Spacing.sm) {
-                Image(systemName: icon)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(color)
-                    .frame(width: 32, height: 32)
-                    .background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.xs, style: .continuous))
-                    .accessibilityHidden(true)
-                
+                IconBadge(systemName: icon, tint: color, cornerRadius: DesignTokens.CornerRadius.xs)
+
                 Text(title)
                     .font(DesignTokens.Typography.subheadline.weight(.medium))
                     .foregroundStyle(DesignTokens.Colors.textPrimary)

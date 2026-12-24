@@ -62,6 +62,7 @@ struct TrainingPlansView: View {
                 .padding(.horizontal, DesignTokens.Spacing.md)
         }
         .padding(.horizontal, DesignTokens.Spacing.md)
+        .scrollsWhenTooTall()
     }
 
     private var emptyStateView: some View {
@@ -85,6 +86,7 @@ struct TrainingPlansView: View {
             AIDisclaimerText()
                 .padding(.horizontal, DesignTokens.Spacing.md)
         }
+        .scrollsWhenTooTall()
     }
 
     private var plansList: some View {
@@ -124,13 +126,15 @@ struct PlanRowView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
-            HStack {
+            HStack(alignment: .firstTextBaseline) {
                 Text(plan.name)
                     .font(DesignTokens.Typography.headline)
 
-                Spacer()
+                Spacer(minLength: DesignTokens.Spacing.sm)
 
+                // A long plan name wraps; the status never does.
                 statusBadge
+                    .fixedSize()
             }
 
             Text(plan.planDescription)
@@ -217,23 +221,31 @@ struct PlanDetailView: View {
                     ProgressView(value: plan.progressPercentage)
                         .tint(DesignTokens.Colors.accent)
 
-                    HStack {
-                        Text(
-                            Localization.format(
-                                "Started: %@",
-                                comment: "Training plan start date label",
-                                plan.startDate.formatted(Self.startDateStyle)
-                            )
+                    let started = Text(
+                        Localization.format(
+                            "Started: %@",
+                            comment: "Training plan start date label",
+                            plan.startDate.formatted(Self.startDateStyle)
                         )
-                        Spacer()
-                        Text(
-                            Localization.format(
-                                "Week %lld of %lld",
-                                comment: "Training plan week progress label",
-                                Int64(plan.currentWeek),
-                                Int64(plan.weeklyTargets.count)
-                            )
+                    )
+                    let week = Text(
+                        Localization.format(
+                            "Week %lld of %lld",
+                            comment: "Training plan week progress label",
+                            Int64(plan.currentWeek),
+                            Int64(plan.weeklyTargets.count)
                         )
+                    )
+                    ViewThatFits(in: .horizontal) {
+                        HStack {
+                            started
+                            Spacer(minLength: DesignTokens.Spacing.sm)
+                            week
+                        }
+                        VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
+                            started
+                            week
+                        }
                     }
                     .font(DesignTokens.Typography.caption.monospacedDigit())
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
@@ -302,8 +314,9 @@ struct WeeklyTargetRow: View {
             } else {
                 HStack {
                     weekTitleSection
-                    Spacer()
+                    Spacer(minLength: DesignTokens.Spacing.sm)
                     targetDailyStepsSection
+                        .fixedSize()
                 }
             }
         }

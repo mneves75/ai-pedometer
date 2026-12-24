@@ -160,12 +160,7 @@ struct ActiveWorkoutView: View {
 
     private func metricTile(title: String, value: String, icon: String, tint: Color) -> some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.sm) {
-            Image(systemName: icon)
-                .font(DesignTokens.Typography.callout.weight(.semibold))
-                .foregroundStyle(tint)
-                .frame(width: DesignTokens.IconSize.md, height: DesignTokens.IconSize.md)
-                .background(tint.opacity(0.14), in: Circle())
-                .accessibilityHidden(true)
+            IconBadge(systemName: icon, tint: tint)
 
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
                 Text(value)
@@ -214,7 +209,12 @@ struct ActiveWorkoutView: View {
     // MARK: - Floating Liquid Glass Action Controls
 
     private var actionButtons: some View {
-        HStack(spacing: DesignTokens.Spacing.md) {
+        // Side by side until the labels stop fitting on one line; stacked at accessibility sizes,
+        // where the bar also stops growing so it never covers the metrics it controls.
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: DesignTokens.Spacing.sm))
+            : AnyLayout(HStackLayout(spacing: DesignTokens.Spacing.md))
+        return layout {
             Button(action: togglePause) {
                 Label(pauseButtonTitle, systemImage: pauseButtonIcon)
                     .font(DesignTokens.Typography.headline)
@@ -234,6 +234,9 @@ struct ActiveWorkoutView: View {
             .glassButton()
             .accessibilityIdentifier(A11yID.ActiveWorkout.endButton)
         }
+        .lineLimit(1)
+        .minimumScaleFactor(0.75)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         .controlSize(.large)
         .glassContainer(spacing: DesignTokens.Spacing.md)
     }

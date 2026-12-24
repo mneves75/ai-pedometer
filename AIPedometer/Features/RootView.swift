@@ -7,16 +7,29 @@ struct RootView: View {
         let shouldBypassOnboarding = LaunchConfiguration.isTesting()
             && LaunchConfiguration.shouldSkipOnboarding()
         Group {
-            if onboardingCompleted || shouldBypassOnboarding {
-                MainTabView()
+            #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains(UIStressGalleryView.launchArgument) {
+                NavigationStack { UIStressGalleryView() }
             } else {
-                OnboardingView()
+                appContent(bypassingOnboarding: shouldBypassOnboarding)
             }
+            #else
+            appContent(bypassingOnboarding: shouldBypassOnboarding)
+            #endif
         }
         .onChange(of: onboardingCompleted) { _, newValue in
             if LaunchConfiguration.isTesting() {
                 Loggers.app.info("onboarding.completed_changed", metadata: ["value": "\(newValue)"])
             }
+        }
+    }
+
+    @ViewBuilder
+    private func appContent(bypassingOnboarding: Bool) -> some View {
+        if onboardingCompleted || bypassingOnboarding {
+            MainTabView()
+        } else {
+            OnboardingView()
         }
     }
 }

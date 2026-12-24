@@ -132,16 +132,20 @@ struct SettingsView: View {
                 HapticService.shared.tap()
                 showGoalEditor = true
             } label: {
-                HStack {
+                // LabeledContent stacks the value under the label once large text stops fitting.
+                LabeledContent {
+                    HStack(spacing: DesignTokens.Spacing.xs) {
+                        Text("\(trackingService.currentGoal.formattedSteps) \(activityMode.unitName)")
+                            .font(DesignTokens.Typography.body.monospacedDigit())
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                        Image(systemName: "chevron.right")
+                            .font(DesignTokens.Typography.caption)
+                            .foregroundStyle(DesignTokens.Colors.textTertiary)
+                            .accessibilityHidden(true)
+                    }
+                } label: {
                     Label(L10n.localized("Daily Goal"), systemImage: activityMode.iconName)
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    Spacer()
-                    Text("\(trackingService.currentGoal.formattedSteps) \(activityMode.unitName)")
-                        .font(DesignTokens.Typography.body.monospacedDigit())
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    Image(systemName: "chevron.right")
-                        .font(DesignTokens.Typography.caption)
-                        .foregroundStyle(DesignTokens.Colors.textTertiary)
                 }
             }
             .accessibleButton(
@@ -163,36 +167,17 @@ struct SettingsView: View {
     private var activityTrackingSection: some View {
         Section {
             ForEach(ActivityTrackingMode.allCases, id: \.self) { mode in
-                Button {
+                SelectableSettingsRow(
+                    symbol: mode.iconName,
+                    title: mode.localizedName,
+                    detail: mode.localizedDescription,
+                    isSelected: activityMode == mode
+                ) {
                     guard activityMode != mode else { return }
                     HapticService.shared.selection()
                     activityModeRaw = mode.rawValue
                     Task { await trackingService.applySettingsChange() }
-                } label: {
-                    HStack {
-                        Image(systemName: mode.iconName)
-                            .font(DesignTokens.Typography.title2)
-                            .foregroundStyle(activityMode == mode ? DesignTokens.Colors.accent : DesignTokens.Colors.textSecondary)
-                            .frame(width: DesignTokens.IconSize.md)
-                        VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
-                            Text(mode.localizedName)
-                                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                            Text(mode.localizedDescription)
-                                .font(DesignTokens.Typography.caption)
-                                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        }
-                        Spacer()
-                        if activityMode == mode {
-                            Image(systemName: "checkmark")
-                                .foregroundStyle(DesignTokens.Colors.accent)
-                                .fontWeight(.semibold)
-                        }
-                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(mode.localizedName)
-                .accessibilityHint(mode.localizedDescription)
-                .accessibilityAddTraits(activityMode == mode ? .isSelected : [])
             }
         } header: {
             Text(L10n.localized("Activity Tracking", comment: "Settings section header for activity tracking"))
@@ -205,48 +190,26 @@ struct SettingsView: View {
     private var distanceEstimationSection: some View {
         Section {
             ForEach(DistanceEstimationMode.allCases, id: \.self) { mode in
-                Button {
+                SelectableSettingsRow(
+                    symbol: mode == .automatic ? "waveform.path.ecg" : "ruler",
+                    title: mode.localizedName,
+                    detail: mode == .automatic ? mode.localizedDescription : nil,
+                    isSelected: distanceMode == mode
+                ) {
                     guard distanceMode != mode else { return }
                     HapticService.shared.selection()
                     distanceModeRaw = mode.rawValue
                     Task { await trackingService.applySettingsChange() }
-                } label: {
-                    HStack {
-                        Image(systemName: mode == .automatic ? "waveform.path.ecg" : "ruler")
-                            .font(DesignTokens.Typography.title2)
-                            .foregroundStyle(distanceMode == mode ? DesignTokens.Colors.accent : DesignTokens.Colors.textSecondary)
-                            .frame(width: DesignTokens.IconSize.md)
-                        VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
-                            Text(mode.localizedName)
-                                .foregroundStyle(DesignTokens.Colors.textPrimary)
-                            if mode == .automatic {
-                                Text(mode.localizedDescription)
-                                    .font(DesignTokens.Typography.caption)
-                                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-                            }
-                        }
-                        Spacer()
-                        if distanceMode == mode {
-                            Image(systemName: "checkmark")
-                                .foregroundStyle(DesignTokens.Colors.accent)
-                                .fontWeight(.semibold)
-                        }
-                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(mode.localizedName)
-                .accessibilityAddTraits(distanceMode == mode ? .isSelected : [])
             }
 
             if distanceMode == .manual {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
-                    HStack {
-                        Text(L10n.localized("Step Length", comment: "Settings label for step length"))
-                        Spacer()
-                        Text(Formatters.stepLengthString(meters: manualStepLength))
-                            .foregroundStyle(DesignTokens.Colors.textSecondary)
-                            .monospacedDigit()
-                    }
+                    LabeledContent(
+                        L10n.localized("Step Length", comment: "Settings label for step length"),
+                        value: Formatters.stepLengthString(meters: manualStepLength)
+                    )
+                    .monospacedDigit()
                     Slider(
                         value: $manualStepLength,
                         in: 0.4...1.2,
@@ -304,12 +267,12 @@ struct SettingsView: View {
                 showHealthHelp = true
             } label: {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
-                    HStack {
-                        Label(L10n.localized("Health Access", comment: "Settings row label for HealthKit access"), systemImage: "heart.text.square")
-                            .foregroundStyle(DesignTokens.Colors.accent)
-                        Spacer()
+                    LabeledContent {
                         Text(healthAccessStatusText)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    } label: {
+                        Label(L10n.localized("Health Access", comment: "Settings row label for HealthKit access"), systemImage: "heart.text.square")
+                            .foregroundStyle(DesignTokens.Colors.accent)
                     }
                     if let detail = healthAccessDetailText {
                         Text(detail)
@@ -374,12 +337,12 @@ struct SettingsView: View {
             NavigationLink {
                 AboutView()
             } label: {
-                HStack {
-                    Label(L10n.localized("About", comment: "Settings row that opens About screen"), systemImage: "info.circle")
-                    Spacer()
+                LabeledContent {
                     Text(appVersion.display)
                         .font(DesignTokens.Typography.body.monospacedDigit())
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
+                } label: {
+                    Label(L10n.localized("About", comment: "Settings row that opens About screen"), systemImage: "info.circle")
                 }
             }
             .accessibilityIdentifier(A11yID.Settings.aboutRow)
@@ -401,6 +364,12 @@ struct SettingsView: View {
                 HealthKitDebugView()
             } label: {
                 Label(L10n.localized("HealthKit Debug", comment: "Navigation label for HealthKit debug diagnostics view"), systemImage: "heart.text.square")
+            }
+
+            NavigationLink {
+                UIStressGalleryView()
+            } label: {
+                Label { Text(verbatim: "UI Stress Gallery") } icon: { Image(systemName: "rectangle.3.group") }
             }
 
             Toggle(isOn: $demoModeStore.useFakeData) {
@@ -713,6 +682,49 @@ struct SettingsView: View {
     private func openNotificationSettings() {
         guard let url = URL(string: UIApplication.openNotificationSettingsURLString) else { return }
         UIApplication.shared.open(url)
+    }
+}
+
+/// One choice in a single-selection settings list: symbol, title, optional detail and a checkmark.
+private struct SelectableSettingsRow: View {
+    let symbol: String
+    let title: String
+    var detail: String?
+    let isSelected: Bool
+    let action: () -> Void
+    @ScaledMetric(relativeTo: .title2) private var symbolWidth = DesignTokens.IconSize.md
+
+    var body: some View {
+        Button(action: action) {
+            HStack {
+                // The symbol and its column stop growing at the first accessibility size, so the
+                // glyph never runs into the title and the text keeps most of the row.
+                Image(systemName: symbol)
+                    .font(DesignTokens.Typography.title2)
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                    .foregroundStyle(isSelected ? DesignTokens.Colors.accent : DesignTokens.Colors.textSecondary)
+                    .frame(width: min(symbolWidth, 48))
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
+                    Text(title)
+                        .foregroundStyle(DesignTokens.Colors.textPrimary)
+                    if let detail {
+                        Text(detail)
+                            .font(DesignTokens.Typography.caption)
+                            .foregroundStyle(DesignTokens.Colors.textSecondary)
+                    }
+                }
+                Spacer()
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(DesignTokens.Colors.accent)
+                        .fontWeight(.semibold)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityHint(detail ?? "")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
 
