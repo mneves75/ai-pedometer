@@ -68,11 +68,6 @@ enum AppConstants {
         static let healthKitSyncEnabled = "healthKitSyncEnabled"
         static let notificationsEnabled = "notificationsEnabled"
         static let smartRemindersEnabled = "smartRemindersEnabled"
-        /// Set when delivery was stopped without the user asking (on-device AI unavailable; through 1.0.7
-        /// also a lapsed subscription) so the reminder can come back. The stored name predates 1.0.8.
-        static let smartRemindersSuspended = "smartRemindersSuspendedByAccess"
-        static let smartNotificationLastDate = "smartNotificationLastDate"
-        static let smartNotificationCount = "smartNotificationCount"
         static let expeditionModeEnabled = "expeditionModeEnabled"
         static let importedGPXRoute = "importedGPXRoute"
     }
@@ -113,10 +108,7 @@ enum AppConstants {
     }
 
     enum Notifications {
-        static let dailyGoalReminder = "daily_goal_reminder"
-        static let defaultDailyReminderHour = 20
-        static let defaultDailyReminderMinute = 0
-        static let defaultSmartReminderHour = 9
-        static let defaultSmartReminderMinute = 0
+        static let dailyReminderHour = 20
+        static let smartReminderHour = 9
     }
 }

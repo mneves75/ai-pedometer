@@ -1,6 +1,5 @@
 import SwiftUI
 import UIKit
-import UserNotifications
 
 struct SettingsView: View {
     @AppStorage(AppConstants.UserDefaultsKeys.onboardingCompleted) private var onboardingCompleted = true
@@ -10,29 +9,17 @@ struct SettingsView: View {
     @AppStorage(AppConstants.UserDefaultsKeys.healthKitSyncEnabled) private var healthKitEnabled = true
     @AppStorage(AppConstants.UserDefaultsKeys.notificationsEnabled) private var notificationsEnabled = false
     @AppStorage(AppConstants.UserDefaultsKeys.smartRemindersEnabled) private var smartRemindersEnabled = false
-    // Set when delivery stopped because on-device AI became unavailable, so the reminder comes back when
-    // it returns. Cleared whenever the user acts on the toggle.
-    @AppStorage(AppConstants.UserDefaultsKeys.smartRemindersSuspended) private var smartRemindersSuspended = false
     @Environment(HealthKitAuthorization.self) private var healthAuthorization
     @Environment(StepTrackingService.self) private var trackingService
     @Environment(HealthKitSyncService.self) private var healthKitSyncService
     @Environment(DemoModeStore.self) private var demoModeStore
-    @Environment(NotificationService.self) private var notificationService
-    @Environment(SmartNotificationService.self) private var smartNotificationService
+    @Environment(ReminderService.self) private var reminderService
     @Environment(FoundationModelsService.self) private var aiService
     @Environment(\.dismiss) private var dismiss
     @Environment(\.isPresented) private var isPresented
     @Environment(\.scenePhase) private var scenePhase
     private let appVersion = AppVersion()
     @State private var showGoalEditor = false
-    /// `nil` until the first read, so no permission notice flashes before the status is known.
-    @State private var notificationStatus: UNAuthorizationStatus?
-    @State private var showNotificationAlert = false
-    @State private var notificationAlertMessage = ""
-    @State private var notificationAlertOffersSettings = false
-    @State private var isUpdatingNotifications = false
-    @State private var isUpdatingSmartReminders = false
-    @State private var smartReminderUpdateGeneration = 0
     @State private var showHealthHelp = false
 
     private var activityMode: ActivityTrackingMode {
@@ -80,19 +67,15 @@ struct SettingsView: View {
         .scrollContentBackground(.hidden)
         .background(AmbientZenithBackground())
         .task {
-            await refreshNotificationStatus()
             await healthAuthorization.refreshStatus()
         }
         .task(id: aiService.availability.isAvailable) {
-            await enforceSmartReminderAccessIfNeeded()
+            await reminderService.reconcile()
         }
         .onChange(of: scenePhase) { _, phase in
-            // Returning from iOS Settings is how permissions change; reread both.
+            // Returning from iOS Settings is how the permission changes. The app rechecks reminders itself.
             guard phase == .active else { return }
-            Task {
-                await refreshNotificationStatus()
-                await healthAuthorization.refreshStatus()
-            }
+            Task { await healthAuthorization.refreshStatus() }
         }
         .sheet(isPresented: $showGoalEditor) {
             GoalEditorSheet(
@@ -113,16 +96,6 @@ struct SettingsView: View {
         }
         .sheet(isPresented: $showHealthHelp) {
             HealthAccessHelpSheet()
-        }
-        .alert(L10n.localized("Notifications", comment: "Alert title for notification settings"), isPresented: $showNotificationAlert) {
-            if notificationAlertOffersSettings {
-                Button(L10n.localized("Open Settings", comment: "Button to open system settings")) {
-                    openNotificationSettings()
-                }
-            }
-            Button(L10n.localized("OK", comment: "Dismiss alert button"), role: .cancel) {}
-        } message: {
-            Text(notificationAlertMessage)
         }
     }
 
@@ -287,10 +260,9 @@ struct SettingsView: View {
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
             }
-            .disabled(isUpdatingNotifications)
-            .onChange(of: notificationsEnabled) { _, newValue in
+            .onChange(of: notificationsEnabled) { _, isOn in
                 HapticService.shared.selection()
-                Task { await updateDailyReminder(enabled: newValue) }
+                Task { await reminderService.reconcile(mayAsk: isOn) }
             }
             .accessibilityIdentifier(A11yID.Settings.notificationsToggle)
             .accessibilityLabel(L10n.localized("Daily Goal Reminder", comment: "Settings toggle for daily reminder"))
@@ -298,7 +270,7 @@ struct SettingsView: View {
 
             smartRemindersRow
 
-            notificationPermissionNotice
+            reminderProblemNotice
 
             Button {
                 showHealthHelp = true
@@ -446,15 +418,14 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
                     Label(L10n.localized("Smart Reminders", comment: "Settings toggle for AI reminders"), systemImage: "sparkles")
                         .foregroundStyle(DesignTokens.Colors.accent)
-                    Text(L10n.localized("AI-generated reminders based on your progress.", comment: "Smart reminders description"))
+                    Text(L10n.localized("A morning nudge. Apple Intelligence adapts its words to your recent activity.", comment: "Smart reminders description"))
                         .font(DesignTokens.Typography.caption)
                         .foregroundStyle(DesignTokens.Colors.textSecondary)
                 }
             }
-            .disabled(isUpdatingSmartReminders || (!aiService.availability.isAvailable && !smartRemindersEnabled))
-            .onChange(of: smartRemindersEnabled) { _, newValue in
+            .onChange(of: smartRemindersEnabled) { _, isOn in
                 HapticService.shared.selection()
-                Task { await updateSmartReminders(enabled: newValue) }
+                Task { await reminderService.reconcile(mayAsk: isOn) }
             }
             .accessibilityIdentifier(A11yID.Settings.smartNotificationsToggle)
             .accessibilityLabel(L10n.localized("Smart Reminders", comment: "Settings toggle for AI reminders"))
@@ -495,37 +466,21 @@ struct SettingsView: View {
         }
     }
 
-    /// Reads the permission only. A reminder the user turned on stays on when iOS stops delivering it:
-    /// only the user clears that preference, and delivery resumes when they allow notifications again.
-    private func refreshNotificationStatus() async {
-        notificationStatus = await notificationService.authorizationStatus()
-    }
-
-    /// Shown while a saved reminder cannot be delivered, with the one action that fixes it.
+    /// Shown while a reminder the user turned on cannot be delivered, with the one action that fixes it.
     @ViewBuilder
-    private var notificationPermissionNotice: some View {
-        if let status = notificationStatus, !status.allowsDelivery,
-           notificationsEnabled || smartRemindersEnabled {
+    private var reminderProblemNotice: some View {
+        if let problem = reminderService.problem {
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.xs) {
-                Label(
-                    status == .notDetermined
-                        ? L10n.localized("Allow notifications so your reminders can be delivered.", comment: "Settings notice when reminders are on but notification permission was never granted")
-                        : L10n.localized("Notifications are off for AI Pedometer in iOS Settings. Your reminders stay saved and resume when you turn notifications back on.", comment: "Settings notice when reminders are on but notifications are turned off in iOS Settings"),
-                    systemImage: "bell.slash"
-                )
-                .font(DesignTokens.Typography.caption)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-                Button {
+                Label(message(for: problem), systemImage: "bell.slash")
+                    .font(DesignTokens.Typography.caption)
+                    .foregroundStyle(DesignTokens.Colors.textSecondary)
+                Button(actionTitle(for: problem)) {
                     HapticService.shared.tap()
-                    if status == .notDetermined {
-                        Task { await allowNotificationsForSavedReminders() }
-                    } else {
+                    if problem == .permissionDenied {
                         openNotificationSettings()
+                    } else {
+                        Task { await reminderService.reconcile(mayAsk: true) }
                     }
-                } label: {
-                    Text(status == .notDetermined
-                        ? L10n.localized("Allow Notifications", comment: "Button that asks iOS for notification permission for saved reminders")
-                        : L10n.localized("Open Settings", comment: "Button to open system settings"))
                 }
                 .accessibilityIdentifier(A11yID.Settings.notificationPermissionButton)
             }
@@ -534,180 +489,26 @@ struct SettingsView: View {
         }
     }
 
-    /// The user asked for permission from the notice: schedule the reminders they had already turned on.
-    private func allowNotificationsForSavedReminders() async {
-        guard await ensureNotificationAuthorization() else { return }
-        let plan = SettingsSideEffects.savedRemindersToReschedule(
-            dailyEnabled: notificationsEnabled,
-            smartEnabled: smartRemindersEnabled,
-            aiAvailability: aiService.availability
-        )
-        if smartRemindersEnabled { smartRemindersSuspended = true }
-        if plan.daily {
-            await updateDailyReminder(enabled: true, restoringSaved: true)
-        }
-        if plan.smart {
-            await resumeSavedSmartReminder()
+    private func message(for problem: ReminderProblem) -> String {
+        switch problem {
+        case .permissionNotRequested:
+            L10n.localized("Allow notifications so your reminders can be delivered.", comment: "Settings notice when reminders are on but notification permission was never granted")
+        case .permissionDenied:
+            L10n.localized("Notifications are off for AI Pedometer in iOS Settings. Your reminders stay saved and resume when you turn notifications back on.", comment: "Settings notice when reminders are on but notifications are turned off in iOS Settings")
+        case .schedulingFailed:
+            L10n.localized("Unable to schedule notifications. Please try again.", comment: "Settings notice when scheduling notifications fails")
         }
     }
 
-    private func updateDailyReminder(enabled: Bool, restoringSaved: Bool = false) async {
-        isUpdatingNotifications = true
-        defer { isUpdatingNotifications = false }
-
-        if enabled {
-            if !restoringSaved, !(await ensureNotificationAuthorization()) {
-                notificationsEnabled = false
-                return
-            }
-            do {
-                try await notificationService.scheduleDailyGoalReminder(
-                    hour: AppConstants.Notifications.defaultDailyReminderHour,
-                    minute: AppConstants.Notifications.defaultDailyReminderMinute
-                )
-                Loggers.app.info("notifications.daily_goal_enabled")
-            } catch {
-                if !restoringSaved { notificationsEnabled = false }
-                showNotificationAlert(
-                    message: L10n.localized("Unable to schedule notifications. Please try again.", comment: "Alert when scheduling notifications fails"),
-                    offersSettings: false
-                )
-                Loggers.app.error("notifications.daily_goal_failed", metadata: ["error": error.localizedDescription])
-            }
-        } else {
-            notificationService.cancelDailyGoalReminder()
-            Loggers.app.info("notifications.daily_goal_disabled")
+    private func actionTitle(for problem: ReminderProblem) -> String {
+        switch problem {
+        case .permissionNotRequested:
+            L10n.localized("Allow Notifications", comment: "Button that asks iOS for notification permission for saved reminders")
+        case .permissionDenied:
+            L10n.localized("Open Settings", comment: "Button to open system settings")
+        case .schedulingFailed:
+            L10n.localized("Try Again", comment: "Retry button")
         }
-    }
-
-    private func updateSmartReminders(enabled: Bool) async {
-        guard enabled == smartRemindersEnabled else { return }
-        smartRemindersSuspended = false
-        smartReminderUpdateGeneration &+= 1
-        let updateGeneration = smartReminderUpdateGeneration
-        isUpdatingSmartReminders = true
-        defer {
-            if smartReminderUpdateGeneration == updateGeneration {
-                isUpdatingSmartReminders = false
-            }
-        }
-
-        guard !enabled || aiService.availability.isAvailable else {
-            smartRemindersSuspended = true
-            if case .unavailable(let reason) = aiService.availability {
-                showNotificationAlert(message: reason.userFacingMessage, offersSettings: false)
-            }
-            return
-        }
-
-        if enabled {
-            let result = await SettingsSideEffects.scheduleSmartReminderIfCurrent(
-                isCurrent: { smartReminderUpdateGeneration == updateGeneration },
-                isEnabled: { smartRemindersEnabled },
-                aiAvailability: { aiService.availability },
-                ensureAuthorization: { await ensureNotificationAuthorization() },
-                scheduleReminder: {
-                    await smartNotificationService.scheduleMotivationalReminder(
-                        at: AppConstants.Notifications.defaultSmartReminderHour,
-                        minute: AppConstants.Notifications.defaultSmartReminderMinute
-                    )
-                },
-                cancelReminders: { smartNotificationService.cancelAllSmartNotifications() }
-            )
-
-            switch result {
-            case .scheduled:
-                Loggers.ai.info("notifications.smart_enabled")
-            case .stale:
-                if smartReminderUpdateGeneration == updateGeneration,
-                   smartRemindersEnabled, !aiService.availability.isAvailable {
-                    smartRemindersSuspended = true
-                }
-            case .authorizationDenied:
-                smartNotificationService.cancelAllSmartNotifications()
-                smartRemindersEnabled = false
-            case .scheduleFailed:
-                smartNotificationService.cancelAllSmartNotifications()
-                smartRemindersEnabled = false
-                showNotificationAlert(
-                    message: L10n.localized("Unable to schedule notifications. Please try again.", comment: "Alert when scheduling notifications fails"),
-                    offersSettings: false
-                )
-            }
-        } else {
-            smartNotificationService.cancelAllSmartNotifications()
-            Loggers.ai.info("notifications.smart_disabled")
-        }
-    }
-
-    private func resumeSavedSmartReminder() async {
-        await smartNotificationService.resumeSuspendedReminderIfNeeded(isNotificationAuthorized: {
-            await notificationService.authorizationStatus().allowsDelivery
-        })
-    }
-
-    private func enforceSmartReminderAccessIfNeeded() async {
-        switch SettingsSideEffects.smartReminderAccessDecision(
-            isEnabled: smartRemindersEnabled,
-            aiAvailability: aiService.availability
-        ) {
-        case .keep:
-            // Recovery only: a reminder that is already scheduled is left alone, so opening Settings does
-            // not regenerate it with the model. Nobody asked for this, so it never prompts or alerts.
-            await resumeSavedSmartReminder()
-        case .disableUnavailableAI:
-            // Suspend rather than erase: unavailability is often transient (the model can still be
-            // downloading), and only the user clears the preference.
-            smartReminderUpdateGeneration &+= 1
-            smartNotificationService.cancelAllSmartNotifications()
-            smartRemindersSuspended = true
-            isUpdatingSmartReminders = false
-            Loggers.ai.info("notifications.smart_suspended", metadata: ["reason": "ai_unavailable"])
-        }
-    }
-
-    private func ensureNotificationAuthorization() async -> Bool {
-        let status = await notificationService.authorizationStatus()
-        notificationStatus = status
-
-        switch status {
-        case .authorized, .provisional, .ephemeral:
-            return true
-        case .notDetermined:
-            do {
-                let granted = try await notificationService.requestAuthorization()
-                let updatedStatus = await notificationService.authorizationStatus()
-                notificationStatus = updatedStatus
-                if granted {
-                    return true
-                }
-            } catch {
-                showNotificationAlert(
-                    message: L10n.localized("Unable to request notification permissions.", comment: "Alert when notification permission request fails"),
-                    offersSettings: false
-                )
-                return false
-            }
-            showNotificationAlert(
-                message: L10n.localized("Notifications are disabled. Enable them in Settings.", comment: "Alert message when notifications are denied"),
-                offersSettings: true
-            )
-            return false
-        case .denied:
-            showNotificationAlert(
-                message: L10n.localized("Notifications are disabled. Enable them in Settings.", comment: "Alert message when notifications are denied"),
-                offersSettings: true
-            )
-            return false
-        @unknown default:
-            return false
-        }
-    }
-
-    private func showNotificationAlert(message: String, offersSettings: Bool) {
-        notificationAlertMessage = message
-        notificationAlertOffersSettings = offersSettings
-        showNotificationAlert = true
     }
 
     private func openNotificationSettings() {
@@ -889,19 +690,14 @@ struct GoalEditorSheet: View {
         ))
         .environment(healthAuthorization)
         .environment(demoModeStore)
-        // SettingsView reads six more services from the environment. Without them the
+        // SettingsView reads five more services from the environment. Without them the
         // preview crashes at runtime even though it builds successfully.
         .environment(HealthKitSyncService(
             healthKitService: demoHealthService,
             modelContext: modelContext,
             goalService: goalService
         ))
-        .environment(NotificationService())
-        .environment(SmartNotificationService(
-            foundationModelsService: fmService,
-            healthKitService: demoHealthService,
-            goalService: goalService
-        ))
+        .environment(ReminderService(ai: fmService, health: demoHealthService, goals: goalService))
         .environment(fmService)
 }
 

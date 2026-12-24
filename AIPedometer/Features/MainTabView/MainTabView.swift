@@ -273,12 +273,7 @@ extension MainTabView {
                 goalService: goalService
             ))
             .environment(demoModeStore)
-            .environment(NotificationService())
-            .environment(SmartNotificationService(
-                foundationModelsService: fmService,
-                healthKitService: healthKitService,
-                goalService: goalService
-            ))
+            .environment(ReminderService(ai: fmService, health: healthKitService, goals: goalService))
             .environment(TipJarStore())
             .modelContainer(persistence.container)
     }

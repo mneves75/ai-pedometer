@@ -19,8 +19,7 @@ struct AIPedometerApp: App {
     @State private var healthKitSyncService: HealthKitSyncService
     @State private var demoModeStore: DemoModeStore
     @State private var workoutSessionController: WorkoutSessionController
-    @State private var notificationService: NotificationService
-    @State private var smartNotificationService: SmartNotificationService
+    @State private var reminderService: ReminderService
     @State private var tipJarStore: TipJarStore
     @State private var startupCoordinator: AppStartupCoordinator
     @State private var lifecycleCoordinator: AppLifecycleCoordinator
@@ -176,12 +175,7 @@ struct AIPedometerApp: App {
             }
         ))
         _demoModeStore = State(initialValue: demoStore)
-        _notificationService = State(initialValue: NotificationService())
-        _smartNotificationService = State(initialValue: SmartNotificationService(
-            foundationModelsService: fmService,
-            healthKitService: healthKitService,
-            goalService: goalService
-        ))
+        _reminderService = State(initialValue: ReminderService(ai: fmService, health: healthKitService, goals: goalService))
         _tipJarStore = State(initialValue: TipJarStore())
 
         _badgeService = State(initialValue: badges)
@@ -223,14 +217,11 @@ struct AIPedometerApp: App {
         _lifecycleCoordinator = State(initialValue: coordinators.lifecycle)
     }
 
-    private func resumeSuspendedSmartReminderIfNeeded() async {
+    private func reconcileReminders() async {
         // Lifecycle side effects are skipped under UI testing, the same contract
-        // `AppLifecycleCoordinator.handle` enforces: XCUITest drives foregrounds via `app.activate()`
-        // during tap retries, so running notification work there perturbs the very interaction under test.
+        // `AppLifecycleCoordinator.handle` enforces.
         guard !LaunchConfiguration.isTesting() else { return }
-        await smartNotificationService.resumeSuspendedReminderIfNeeded(isNotificationAuthorized: {
-            await notificationService.authorizationStatus().allowsDelivery
-        })
+        await reminderService.reconcile()
     }
 
     private static func resetStateForUITesting() {
@@ -259,14 +250,13 @@ struct AIPedometerApp: App {
                 .environment(badgeService)
                 .environment(healthKitSyncService)
                 .environment(demoModeStore)
-                .environment(notificationService)
-                .environment(smartNotificationService)
+                .environment(reminderService)
                 .environment(tipJarStore)
                 .modelContainer(persistence.container)
                 .task {
                     await startupCoordinator.startIfNeeded(onboardingCompleted: onboardingCompleted)
                     await lifecycleCoordinator.handleStartupCompletion(scenePhase: scenePhase)
-                    await resumeSuspendedSmartReminderIfNeeded()
+                    await reconcileReminders()
                 }
                 .onChange(of: onboardingCompleted) { _, _ in
                     Task { @MainActor in
@@ -282,7 +272,7 @@ struct AIPedometerApp: App {
                     lifecycleTask = Task { @MainActor in
                         await lifecycleCoordinator.handle(scenePhase: newPhase)
                         guard newPhase == .active, !Task.isCancelled else { return }
-                        await resumeSuspendedSmartReminderIfNeeded()
+                        await reconcileReminders()
                     }
                 }
         }

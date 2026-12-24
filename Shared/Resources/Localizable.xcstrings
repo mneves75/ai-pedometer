@@ -988,23 +988,6 @@
         }
       }
     },
-    "AI-generated reminders based on your progress." : {
-      "comment" : "Smart reminders description",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "AI-generated reminders based on your progress."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Lembretes gerados por IA com base no seu progresso."
-          }
-        }
-      }
-    },
     "AI-Powered Insights" : {
       "comment" : "Feature title",
       "localizations" : {
@@ -4522,40 +4505,6 @@
         }
       }
     },
-    "Notifications" : {
-      "comment" : "Alert title for notification settings",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Notifications"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Notificações"
-          }
-        }
-      }
-    },
-    "Notifications are disabled. Enable them in Settings." : {
-      "comment" : "Alert message when notifications are denied",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Notifications are disabled. Enable them in Settings."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "As notificações estão desativadas. Ative-as nos Ajustes."
-          }
-        }
-      }
-    },
     "Observation" : {
       "comment" : "Weekly trend observation section",
       "localizations" : {
@@ -6789,23 +6738,6 @@
         }
       }
     },
-    "Unable to request notification permissions." : {
-      "comment" : "Alert when notification permission request fails",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Unable to request notification permissions."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Não foi possível solicitar permissão de notificações."
-          }
-        }
-      }
-    },
     "Unable to save goal. Please try again." : {
       "comment" : "Goal editor save failure alert title",
       "localizations" : {
@@ -8490,6 +8422,57 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Últimos %@ dias: total de %@ %@, média diária de %@ %@, meta alcançada em %@ deles"
+          }
+        }
+      }
+    },
+    "A morning nudge. Apple Intelligence adapts its words to your recent activity." : {
+      "comment" : "Smart reminders description",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A morning nudge. Apple Intelligence adapts its words to your recent activity."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um incentivo pela manhã. A Apple Intelligence adapta o texto à sua atividade recente."
+          }
+        }
+      }
+    },
+    "Ready to move?" : {
+      "comment" : "Smart reminder notification title, before Apple Intelligence adapts it",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ready to move?"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vamos nos mexer?"
+          }
+        }
+      }
+    },
+    "A few minutes of activity is an easy way to start the day." : {
+      "comment" : "Smart reminder notification body, before Apple Intelligence adapts it",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A few minutes of activity is an easy way to start the day."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alguns minutos de atividade são um jeito fácil de começar o dia."
           }
         }
       }
