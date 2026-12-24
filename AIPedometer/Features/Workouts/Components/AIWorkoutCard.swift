@@ -14,90 +14,21 @@ struct AIWorkoutCard: View {
     var onStartWorkout: (AIWorkoutRecommendation) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: DesignTokens.Spacing.smPlus) {
-            header
-
-            if let error {
-                errorContent(error)
-            } else if isLoading {
-                loadingContent
-            } else if let recommendation {
-                recommendationContent(recommendation)
-            } else if !hasLoadedRecommendation {
-                loadingContent
-            } else {
-                emptyContent
-            }
-        }
-        .padding(DesignTokens.Spacing.mdPlus)
-        .calmCard()
-        .motionAwareAnimation(DesignTokens.Animation.smooth, value: isLoading)
-    }
-
-    private var header: some View {
-        HStack(spacing: DesignTokens.Spacing.sm) {
-            Image(systemName: "sparkles")
-                .font(DesignTokens.Typography.subheadline.weight(.semibold))
-                .foregroundStyle(DesignTokens.Colors.accent)
-                .accessibilityHidden(true)
-
-            Text(L10n.localized("Today's Plan", comment: "AI workout card header"))
-                .font(DesignTokens.Typography.subheadline.weight(.semibold))
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-
-            Spacer()
-
-            if canRefresh && recommendation != nil && !isLoading {
-                Button(action: onRefresh) {
-                    Image(systemName: "arrow.clockwise")
-                        .font(DesignTokens.Typography.footnote.weight(.medium))
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                        .frame(width: DesignTokens.IconSize.touchTarget, height: DesignTokens.IconSize.touchTarget)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(L10n.localized("Refresh workout plan", comment: "Accessibility label for AI workout refresh button"))
-                .accessibilityHint(L10n.localized("Generates a new workout recommendation", comment: "Accessibility hint for AI workout refresh button"))
-            }
-        }
-    }
-
-    private var loadingContent: some View {
-        VStack(alignment: .leading, spacing: DesignTokens.Spacing.md) {
-            HStack(spacing: DesignTokens.Spacing.sm) {
-                ProgressView()
-                    .controlSize(.small)
-
-                Text(L10n.localized("Generating plan...", comment: "AI workout loading state"))
-                    .font(DesignTokens.Typography.subheadline)
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-            }
-
-            RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.md, style: .continuous)
-                .fill(DesignTokens.Colors.textQuaternary.opacity(0.35))
-                .frame(maxWidth: .infinity)
-                .frame(height: 54)
-                .accessibilityHidden(true)
-        }
-        .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
-        .padding(.vertical, DesignTokens.Spacing.xs)
-    }
-
-    private func errorContent(_ error: AIServiceError) -> some View {
-        HStack(spacing: DesignTokens.Spacing.sm) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(DesignTokens.Colors.warning)
-                .accessibilityHidden(true)
-
-            Text(error.localizedDescription)
-                .font(DesignTokens.Typography.subheadline)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-
-            Spacer()
-
-            Button(L10n.localized("Try Again", comment: "Retry button"), action: onRefresh)
-                .glassSecondaryButton()
-                .controlSize(.small)
-        }
+        AICard(
+            title: L10n.localized("Today's Plan", comment: "AI workout card header"),
+            value: recommendation,
+            isLoading: isLoading || (recommendation == nil && !hasLoadedRecommendation),
+            error: error,
+            loadingTitle: L10n.localized("Generating plan...", comment: "AI workout loading state"),
+            emptyTitle: L10n.localized("No workout plan available", comment: "Empty state"),
+            refresh: canRefresh ? .init(
+                label: L10n.localized("Refresh workout plan", comment: "Accessibility label for AI workout refresh button"),
+                hint: L10n.localized("Generates a new workout recommendation", comment: "Accessibility hint for AI workout refresh button"),
+                action: onRefresh
+            ) : nil,
+            onRetry: onRefresh,
+            content: recommendationContent
+        )
     }
 
     private func recommendationContent(_ recommendation: AIWorkoutRecommendation) -> some View {
@@ -106,14 +37,14 @@ struct AIWorkoutCard: View {
             ?? recommendation.intent.localizedDescription
 
         return VStack(alignment: .leading, spacing: DesignTokens.Spacing.md) {
-            HStack(spacing: DesignTokens.Spacing.smPlus) {
-                Image(systemName: intentIcon(recommendation.intent))
-                    .font(DesignTokens.Typography.title3)
-                    .foregroundStyle(intentColor(recommendation.intent))
-                    .frame(width: DesignTokens.IconSize.lg, height: DesignTokens.IconSize.lg)
-                    .background(intentColor(recommendation.intent).opacity(0.14), in: Circle())
-                    .accessibilityHidden(true)
-
+            IconLeadingStack(spacing: DesignTokens.Spacing.smPlus) {
+                IconBadge(
+                    systemName: intentIcon(recommendation.intent),
+                    tint: intentColor(recommendation.intent),
+                    size: DesignTokens.IconSize.lg,
+                    font: DesignTokens.Typography.title3
+                )
+            } content: {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
                     Text(sourceTitle ?? recommendation.intent.localizedTitle)
                         .font(DesignTokens.Typography.headline)
@@ -203,13 +134,6 @@ struct AIWorkoutCard: View {
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(value) \(label)")
-    }
-
-    private var emptyContent: some View {
-        Text(L10n.localized("No workout plan available", comment: "Empty state"))
-            .font(DesignTokens.Typography.subheadline)
-            .foregroundStyle(DesignTokens.Colors.textSecondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func intentIcon(_ intent: WorkoutIntent) -> String {

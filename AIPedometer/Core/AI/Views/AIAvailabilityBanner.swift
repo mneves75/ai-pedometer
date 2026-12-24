@@ -8,12 +8,7 @@ struct AIAvailabilityBanner: View {
 
     var body: some View {
         HStack(spacing: DesignTokens.Spacing.smPlus) {
-            Image(systemName: iconName)
-                .font(DesignTokens.Typography.callout.weight(.semibold))
-                .foregroundStyle(iconColor)
-                .frame(width: DesignTokens.IconSize.md, height: DesignTokens.IconSize.md)
-                .background(iconColor.opacity(0.12), in: Circle())
-                .accessibilityHidden(true)
+            IconBadge(systemName: iconName, tint: iconColor)
 
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
                 Text(reason.userFacingMessage)

@@ -277,12 +277,12 @@ struct WorkoutsView: View {
             workoutController.isPresenting = true
         } label: {
             HStack(spacing: DesignTokens.Spacing.md) {
-                Image(systemName: "figure.walk.motion")
-                    .font(DesignTokens.Typography.title3.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.success)
-                    .frame(width: DesignTokens.IconSize.touchTarget, height: DesignTokens.IconSize.touchTarget)
-                    .background(DesignTokens.Colors.success.opacity(0.15), in: Circle())
-                    .accessibilityHidden(true)
+                IconBadge(
+                    systemName: "figure.walk.motion",
+                    tint: DesignTokens.Colors.success,
+                    size: DesignTokens.IconSize.touchTarget,
+                    font: DesignTokens.Typography.title3.weight(.semibold)
+                )
 
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
                     Text(L10n.localized("Active Workout", comment: "Banner title for an active workout"))
@@ -455,12 +455,7 @@ struct WorkoutsView: View {
             TrainingPlansView()
         } label: {
             HStack(spacing: DesignTokens.Spacing.md) {
-                Image(systemName: "calendar.badge.plus")
-                    .font(DesignTokens.Typography.callout.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.accent)
-                    .frame(width: DesignTokens.IconSize.lg, height: DesignTokens.IconSize.lg)
-                    .background(DesignTokens.Colors.accentSoft, in: Circle())
-                    .accessibilityHidden(true)
+                IconBadge(systemName: "calendar.badge.plus", size: DesignTokens.IconSize.lg)
 
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
                     Text(L10n.localized("AI Training Plans", comment: "Training plans card title"))
@@ -496,12 +491,7 @@ struct WorkoutsView: View {
     private var routeImportCard: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.md) {
             HStack(alignment: .top, spacing: DesignTokens.Spacing.md) {
-                Image(systemName: "map.fill")
-                    .font(DesignTokens.Typography.callout.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.mint)
-                    .frame(width: DesignTokens.IconSize.lg, height: DesignTokens.IconSize.lg)
-                    .background(DesignTokens.Colors.mint.opacity(0.14), in: Circle())
-                    .accessibilityHidden(true)
+                IconBadge(systemName: "map.fill", tint: DesignTokens.Colors.mint, size: DesignTokens.IconSize.lg)
 
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
                     Text(L10n.localized("Routes & GPX", comment: "Routes GPX card title"))
@@ -552,12 +542,7 @@ struct WorkoutsView: View {
     private var expeditionModeRow: some View {
         Toggle(isOn: $expeditionModeEnabled) {
             HStack(spacing: DesignTokens.Spacing.md) {
-                Image(systemName: "battery.100.bolt")
-                    .font(DesignTokens.Typography.callout.weight(.semibold))
-                    .foregroundStyle(DesignTokens.Colors.green)
-                    .frame(width: DesignTokens.IconSize.lg, height: DesignTokens.IconSize.lg)
-                    .background(DesignTokens.Colors.green.opacity(0.14), in: Circle())
-                    .accessibilityHidden(true)
+                IconBadge(systemName: "battery.100.bolt", tint: DesignTokens.Colors.green, size: DesignTokens.IconSize.lg)
 
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
                     Text(L10n.localized("Expedition Mode", comment: "Expedition Mode card title"))
@@ -871,44 +856,54 @@ struct RoutePreview: View {
 
 struct WorkoutCard: View {
     let workout: WorkoutSession
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .caption) private var cardWidth: CGFloat = DesignTokens.Sizing.workoutCardWidth
 
     var body: some View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.smPlus) {
-            HStack {
-                Image(systemName: workout.type.icon)
-                    .font(DesignTokens.Typography.callout.weight(.semibold))
-                    .foregroundStyle(workout.type.color)
-                    .frame(width: DesignTokens.IconSize.lg, height: DesignTokens.IconSize.lg)
-                    .background(workout.type.color.opacity(0.15), in: Circle())
-                    .accessibilityHidden(true)
-
-                Spacer()
-
+            // The date sits beside the badge, or under it once accessibility sizes need the full width.
+            let stacked = dynamicTypeSize.isAccessibilitySize
+            let header = stacked
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: DesignTokens.Spacing.xs))
+                : AnyLayout(HStackLayout())
+            header {
+                IconBadge(systemName: workout.type.icon, tint: workout.type.color, size: DesignTokens.IconSize.lg)
+                if !stacked { Spacer(minLength: DesignTokens.Spacing.sm) }
                 Text(formattedDate)
                     .font(DesignTokens.Typography.caption)
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    .lineLimit(1)
+                    .lineLimit(stacked ? nil : 1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             Text(workout.type.displayName)
                 .font(DesignTokens.Typography.headline)
-                .lineLimit(1)
+                .lineLimit(2)
                 .minimumScaleFactor(0.85)
 
-            HStack(spacing: DesignTokens.Spacing.sm) {
-                statValue(icon: "figure.walk", value: workout.steps.formattedSteps)
-                statValue(icon: "clock", value: formattedDuration)
-                statValue(icon: "location", value: workout.distance.formattedDistance())
+            // One row while every value fits whole; otherwise one line each. A cut-off count or
+            // duration reads as a different number.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: DesignTokens.Spacing.sm) { stats }
+                VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) { stats }
             }
             .font(DesignTokens.Typography.caption.weight(.medium).monospacedDigit())
             .foregroundStyle(DesignTokens.Colors.textSecondary)
         }
         .padding(DesignTokens.Spacing.md)
-        .frame(width: DesignTokens.Sizing.workoutCardWidth)
+        .frame(width: min(cardWidth, 300), alignment: .leading)
+        .frame(maxHeight: .infinity, alignment: .top)
         .calmCard()
         .accessibleCard(
             label: "\(workout.type.displayName), \(formattedDate), \(formattedDuration), \(workout.steps.formattedSteps) \(L10n.localized("Steps", comment: "Workout metric title")), \(workout.distance.formattedDistance())"
         )
+    }
+
+    @ViewBuilder
+    private var stats: some View {
+        statValue(icon: "figure.walk", value: workout.steps.formattedSteps)
+        statValue(icon: "clock", value: formattedDuration)
+        statValue(icon: "location", value: workout.distance.formattedDistance())
     }
 
     private func statValue(icon: String, value: String) -> some View {

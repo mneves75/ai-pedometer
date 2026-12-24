@@ -261,25 +261,12 @@ struct AICoachView: View {
     }
 
     private func errorBanner(_ error: AIServiceError) -> some View {
-        HStack(spacing: DesignTokens.Spacing.sm) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(DesignTokens.Colors.warning)
-                .accessibilityHidden(true)
-
-            Text(error.localizedDescription)
-                .font(DesignTokens.Typography.subheadline)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
-
-            Spacer()
-
-            if canRetryLastMessage && !coachService.isGenerating {
-                Button(L10n.localized("Try Again", comment: "Retry button")) {
-                    Task { await coachService.retryLastMessage() }
-                }
-                .glassSecondaryButton()
-                .controlSize(.small)
-            }
-        }
+        AIErrorRow(
+            message: error.localizedDescription,
+            onRetry: canRetryLastMessage && !coachService.isGenerating
+                ? { Task { await coachService.retryLastMessage() } }
+                : nil
+        )
         .padding(DesignTokens.Spacing.md)
         .calmCard(cornerRadius: DesignTokens.CornerRadius.lg)
     }

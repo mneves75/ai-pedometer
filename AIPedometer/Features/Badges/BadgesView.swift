@@ -7,10 +7,6 @@ struct BadgesView: View {
     @State private var activeSheet: BadgeSheet?
     @State private var presentedCelebrationBadge: BadgeType?
 
-    private let columns = [
-        GridItem(.adaptive(minimum: 150), spacing: DesignTokens.Spacing.smPlus)
-    ]
-
     private var allBadges: [BadgeDisplayItem] {
         let earnedBadges = badgeService.earnedBadges()
         let earnedByType = Dictionary(uniqueKeysWithValues: earnedBadges.map { ($0.badgeType, $0) })
@@ -172,13 +168,9 @@ struct BadgesView: View {
     }
 
     private func badgesGrid(badges: [BadgeDisplayItem]) -> some View {
-        LazyVGrid(columns: columns, spacing: DesignTokens.Spacing.smPlus) {
-            ForEach(badges) { badge in
-                BadgeCard(badge: badge) { selected in
-                    if badgeService.celebratingBadge == nil {
-                        activeSheet = .details(selected)
-                    }
-                }
+        BadgeGrid(badges: badges) { selected in
+            if badgeService.celebratingBadge == nil {
+                activeSheet = .details(selected)
             }
         }
     }
@@ -235,11 +227,31 @@ private enum BadgeSheet: Identifiable {
     }
 }
 
+/// Badge tiles in as many columns as fit; one column at accessibility sizes, where two would
+/// break badge names mid-word.
+struct BadgeGrid: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    let badges: [BadgeDisplayItem]
+    let onSelect: (BadgeDisplayItem) -> Void
+
+    var body: some View {
+        LazyVGrid(
+            columns: dynamicTypeSize.isAccessibilitySize
+                ? [GridItem(.flexible())]
+                : [GridItem(.adaptive(minimum: 150), spacing: DesignTokens.Spacing.smPlus)],
+            spacing: DesignTokens.Spacing.smPlus
+        ) {
+            ForEach(badges) { BadgeCard(badge: $0, onSelect: onSelect) }
+        }
+    }
+}
+
 // MARK: - Badge Card (Visual-First Trophy Tile)
 
 struct BadgeCard: View {
     let badge: BadgeDisplayItem
     let onSelect: (BadgeDisplayItem) -> Void
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @ScaledMetric(relativeTo: .body) private var badgeCircleSize: CGFloat = 60
     @ScaledMetric(relativeTo: .title2) private var badgeSymbolSize: CGFloat = 26
 
@@ -280,7 +292,7 @@ struct BadgeCard: View {
                         .font(DesignTokens.Typography.subheadline.weight(.semibold))
                         .foregroundStyle(badge.isEarned ? DesignTokens.Colors.textPrimary : DesignTokens.Colors.textSecondary)
                         .multilineTextAlignment(.center)
-                        .lineLimit(3)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 3)
                         .minimumScaleFactor(0.85)
 
                     if badge.isEarned, let earnedAt = badge.earnedAt {

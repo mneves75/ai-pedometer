@@ -446,6 +446,8 @@ struct OnboardingView: View {
         } label: {
             Text(L10n.localized("Skip", comment: "Onboarding skip button"))
                 .font(DesignTokens.Typography.footnote.weight(.semibold))
+                // Floats over the page, so it stops growing before it covers the hero artwork.
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
                 .foregroundStyle(DesignTokens.Colors.textSecondary)
                 .padding(.horizontal, DesignTokens.Spacing.md)
                 .frame(minWidth: DesignTokens.TouchTarget.minimum, minHeight: DesignTokens.TouchTarget.minimum)
@@ -546,19 +548,10 @@ private struct OnboardingFeatureRow: View {
     let symbol: String
     let title: String
     let detail: String
-    @ScaledMetric(relativeTo: .body) private var iconBoxSize: CGFloat = 32
 
     var body: some View {
         HStack(alignment: .top, spacing: DesignTokens.Spacing.sm) {
-            Image(systemName: symbol)
-                .font(DesignTokens.Typography.callout.weight(.semibold))
-                .foregroundStyle(DesignTokens.Colors.accent)
-                .frame(width: min(iconBoxSize, 44), height: min(iconBoxSize, 44))
-                .background(
-                    DesignTokens.Colors.accent.opacity(0.12),
-                    in: RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.xs, style: .continuous)
-                )
-                .accessibilityHidden(true)
+            IconBadge(systemName: symbol, cornerRadius: DesignTokens.CornerRadius.xs)
 
             VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {
                 Text(title)
