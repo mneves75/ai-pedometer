@@ -241,7 +241,7 @@ struct AICoachView: View {
                         .padding(.horizontal, DesignTokens.Spacing.md)
                         .padding(.vertical, DesignTokens.Spacing.smPlus)
                         .frame(minHeight: DesignTokens.TouchTarget.minimum)
-                        .glassCapsuleSurface(interactive: true)
+                        .glassCapsuleSurface()
                 }
                 .buttonStyle(.plain)
             }

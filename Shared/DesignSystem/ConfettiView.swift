@@ -35,10 +35,8 @@ struct ConfettiView: View {
     var body: some View {
         Group {
             if isEnabled && !isFinished {
-                // `paused` is bound to `isFinished` so the 60 FPS timeline stops
-                // ticking the moment the burst lifetime ends, even if the host
-                // overlay (e.g. a celebration sheet) stays mounted afterward.
-                TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: isFinished)) { context in
+                // Removed when the burst ends, so a sheet that stays open stops redrawing.
+                TimelineView(.animation(minimumInterval: 1.0 / 60.0)) { context in
                     Canvas { canvas, size in
                         guard let start else { return }
                         let elapsed = context.date.timeIntervalSince(start)

@@ -28,13 +28,13 @@ final class AIPedometerUITests: XCTestCase {
             driver.tap(A11yID.Onboarding.nextButton)
         }
         try step("Goal") {
-            let slider = driver.expect(app.sliders[A11yID.Onboarding.goalSlider])
-            XCTAssertEqual(slider.label, "Daily step goal")
+            let slider = driver.expect(app.sliders[A11yID.GoalPicker.slider])
+            XCTAssertEqual(slider.label, "Daily steps goal")
             XCTAssertFalse(driver.expect(A11yID.Onboarding.goalNote).label.isEmpty)
             driver.captureScreen(named: "Onboarding - Goal")
             try audit(app)
 
-            let preset = driver.expect(app.buttons[A11yID.Onboarding.goalPreset(12_500)])
+            let preset = driver.expect(app.buttons[A11yID.GoalPicker.preset(12_500)])
             preset.tap()
             XCTAssertTrue(preset.isSelected)
             XCTAssertEqual(slider.value as? String, "12,500 steps")
@@ -74,7 +74,7 @@ final class AIPedometerUITests: XCTestCase {
         }
         step("Continue") {
             driver.tap(A11yID.Onboarding.nextButton)
-            driver.expect(A11yID.Onboarding.goalSlider)
+            driver.expect(A11yID.GoalPicker.slider)
             driver.tap(A11yID.Onboarding.nextButton)
             driver.tap(A11yID.Onboarding.getStartedButton)
             driver.expect(alert).buttons.firstMatch.tap()
@@ -184,8 +184,8 @@ final class AIPedometerUITests: XCTestCase {
         step("Save the lowest goal") {
             driver.openSettings()
             driver.tap(A11yID.Settings.dailyGoalRow)
-            driver.expect(app.sliders[A11yID.GoalEditor.slider]).adjust(toNormalizedSliderPosition: 0)
-            driver.tap(A11yID.GoalEditor.saveButton)
+            driver.expect(app.sliders[A11yID.GoalPicker.slider]).adjust(toNormalizedSliderPosition: 0)
+            driver.tap(A11yID.GoalPicker.saveButton)
             driver.openTab(.dashboard)
             driver.expect(A11yID.Dashboard.goal(1_000))
         }
@@ -224,7 +224,7 @@ final class AIPedometerUITests: XCTestCase {
         step("Goal editor") {
             driver.openSettings()
             driver.tap(A11yID.Settings.dailyGoalRow)
-            let goal = driver.expect(app.sliders[A11yID.GoalEditor.slider]).value as? String ?? ""
+            let goal = driver.expect(app.sliders[A11yID.GoalPicker.slider]).value as? String ?? ""
             XCTAssertTrue(goal.contains("10.000"), goal)
         }
     }

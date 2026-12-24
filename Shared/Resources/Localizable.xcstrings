@@ -287,23 +287,6 @@
         }
       }
     },
-    "%@ steps" : {
-      "comment" : "Accessibility value showing current step goal\nStep count with unit",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ steps"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ passos"
-          }
-        }
-      }
-    },
     "%lld waypoints" : {
       "comment" : "Route waypoint count",
       "localizations" : {
@@ -1170,23 +1153,6 @@
         }
       }
     },
-    "Back" : {
-      "comment" : "Back button label",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Back"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Voltar"
-          }
-        }
-      }
-    },
     "Badge Details" : {
       "comment" : "Badge detail sheet title",
       "localizations" : {
@@ -1929,23 +1895,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Meta Diária: %@ %@"
-          }
-        }
-      }
-    },
-    "Daily step goal" : {
-      "comment" : "Accessibility label for step goal slider",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Daily step goal"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Meta diária de passos"
           }
         }
       }
@@ -6879,23 +6828,6 @@
         }
       }
     },
-    "Insights, coaching and plans from Apple Intelligence on supported devices, without a cloud AI service." : {
-      "comment" : "Onboarding feature detail for on-device AI",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Insights, coaching and plans from Apple Intelligence on supported devices, without a cloud AI service."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Insights, coaching e planos com a Apple Intelligence nos aparelhos compatíveis, sem serviço de IA na nuvem."
-          }
-        }
-      }
-    },
     "AI Pedometer counts your steps with Apple Health and your device's motion sensor. iOS asks for each one next." : {
       "comment" : "Onboarding permissions explanation",
       "localizations" : {
@@ -7402,6 +7334,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Não foi possível salvar seu plano. Tente novamente."
+          }
+        }
+      }
+    },
+    "A coach and daily suggestions from Apple Intelligence on supported devices, without a cloud AI service." : {
+      "comment" : "Onboarding feature detail for on-device AI",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A coach and daily suggestions from Apple Intelligence on supported devices, without a cloud AI service."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Coach e sugestões diárias com a Apple Intelligence nos aparelhos compatíveis, sem serviço de IA na nuvem."
           }
         }
       }

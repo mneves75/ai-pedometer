@@ -96,7 +96,6 @@ struct ActiveWorkoutView: View {
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.55)
-                    .contentTransition(.numericText())
 
                 Text(L10n.localized("Elapsed", comment: "Workout metric title"))
                     .font(DesignTokens.Typography.footnote.weight(.medium))
@@ -114,7 +113,6 @@ struct ActiveWorkoutView: View {
                     .foregroundStyle(DesignTokens.Colors.accent)
                     .lineLimit(1)
                     .minimumScaleFactor(0.65)
-                    .contentTransition(.numericText())
 
                 Text(L10n.localized("Steps", comment: "Workout metric title"))
                     .font(DesignTokens.Typography.footnote.weight(.medium))
@@ -169,7 +167,6 @@ struct ActiveWorkoutView: View {
                     .foregroundStyle(DesignTokens.Colors.textPrimary)
                     .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 1)
                     .minimumScaleFactor(0.8)
-                    .contentTransition(.numericText())
 
                 Text(title)
                     .font(DesignTokens.Typography.caption)

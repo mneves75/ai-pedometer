@@ -50,13 +50,9 @@ struct WorkoutPlanCard: View {
             ? AnyLayout(VStackLayout(spacing: DesignTokens.Spacing.sm))
             : AnyLayout(HStackLayout(spacing: DesignTokens.Spacing.sm))
         return layout {
-            stat(symbol: mode.iconName, value: suggestion.target.formattedSteps, unit: mode.unitName)
+            stat(mode.iconName, suggestion.target.formattedSteps, mode.unitName)
             if mode == .steps {
-                stat(
-                    symbol: "clock",
-                    value: Formatters.stepCountString(suggestion.walkingMinutes),
-                    unit: L10n.localized("min", comment: "Minutes abbreviation")
-                )
+                stat("clock", Formatters.stepCountString(suggestion.walkingMinutes), L10n.localized("min", comment: "Minutes abbreviation"))
             }
         }
         .padding(.vertical, DesignTokens.Spacing.smPlus)
@@ -67,21 +63,15 @@ struct WorkoutPlanCard: View {
         )
     }
 
-    private func stat(symbol: String, value: String, unit: String) -> some View {
-        VStack(spacing: DesignTokens.Spacing.xxs) {
-            Image(systemName: symbol)
-                .font(DesignTokens.Typography.caption)
-                .foregroundStyle(DesignTokens.Colors.accent)
-                .accessibilityHidden(true)
-            Text(value)
-                .font(DesignTokens.Typography.subheadline.weight(.semibold).monospacedDigit())
-                .foregroundStyle(DesignTokens.Colors.textPrimary)
-            Text(unit)
-                .font(DesignTokens.Typography.caption2)
-                .foregroundStyle(DesignTokens.Colors.textSecondary)
+    private func stat(_ symbol: String, _ value: String, _ unit: String) -> some View {
+        Label {
+            Text(Localization.format("%@ %@", comment: "A count and its unit", value, unit))
+        } icon: {
+            Image(systemName: symbol).foregroundStyle(DesignTokens.Colors.accent)
         }
+        .font(DesignTokens.Typography.subheadline.weight(.semibold).monospacedDigit())
+        .foregroundStyle(DesignTokens.Colors.textPrimary)
         .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .combine)
     }
 }
 

@@ -9,7 +9,6 @@ struct HistoryView: View {
     @Environment(InsightService.self) private var insightService
     @Environment(FoundationModelsService.self) private var foundationModelsService
     @Environment(HealthKitAuthorization.self) private var healthAuthorization
-    @State private var animateChart = false
     @State private var isLoading = true
     @State private var loadError: String?
     @State private var loadGeneration = 0
@@ -38,11 +37,6 @@ struct HistoryView: View {
             }
             .navigationTitle(L10n.localized("History", comment: "History screen title"))
             .navigationBarTitleDisplayMode(.large)
-            .onAppear {
-                withAnimation(reduceMotion ? nil : DesignTokens.Animation.smooth.delay(0.1)) {
-                    animateChart = true
-                }
-            }
             .task(id: LoadTrigger(syncEnabled: healthKitSyncEnabled, activityModeRaw: activityModeRaw)) {
                 await loadData()
             }
@@ -320,7 +314,7 @@ struct HistoryView: View {
                 let hasSelection = selectedSummaryID != nil
                 BarMark(
                     x: .value(L10n.localized("Date", comment: "Chart axis label"), summary.date, unit: .day),
-                    y: .value(activityMode.unitName, animateChart ? summary.steps : 0),
+                    y: .value(activityMode.unitName, summary.steps),
                     width: .ratio(0.52)
                 )
                 .foregroundStyle(
@@ -387,7 +381,6 @@ struct HistoryView: View {
             }
         }
         .frame(height: DesignTokens.Sizing.chartHeight)
-        .motionAwareAnimation(DesignTokens.Animation.smooth, value: animateChart)
     }
 
     private func dailyBreakdownCard(_ summaries: [DailyStepSummary]) -> some View {

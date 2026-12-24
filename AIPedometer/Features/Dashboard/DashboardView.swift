@@ -54,7 +54,6 @@ struct DashboardView: View {
     @Environment(FoundationModelsService.self) private var aiService
     @Environment(HealthKitAuthorization.self) private var healthAuthorization
 
-    @State private var animateProgress = false
     @State private var hasLoadedToday = false
     @State private var showHealthHelp = false
     // Hidden easter egg: tapping the ring's center triggers a local confetti burst
@@ -131,11 +130,6 @@ struct DashboardView: View {
                 profileButton
             }
         }
-        .onAppear {
-            withAnimation(reduceMotion ? nil : DesignTokens.Animation.smooth.delay(0.1)) {
-                animateProgress = true
-            }
-        }
         .sensoryFeedback(.success, trigger: goalReached) { _, newValue in newValue }
         .sensoryFeedback(trigger: Self.milestoneBucket(progress: progress)) { oldValue, newValue in
             (newValue > oldValue && newValue < 4) ? .impact(weight: .light) : nil
@@ -177,7 +171,6 @@ struct DashboardView: View {
                 goal: trackingService.currentGoal,
                 progress: progress,
                 unitName: activityMode.unitName,
-                isRevealed: animateProgress,
                 onCenterTap: registerSecretTap
             )
             streakPill
@@ -224,7 +217,6 @@ struct DashboardView: View {
             Text(value)
                 .font(DesignTokens.Typography.subheadline.weight(.semibold).monospacedDigit())
                 .foregroundStyle(DesignTokens.Colors.textPrimary)
-                .contentTransition(.numericText())
                 .accessibilityIdentifier(A11yID.Dashboard.statCardValue(A11yID.Dashboard.streakStatCard))
         }
         .padding(.horizontal, DesignTokens.Spacing.md)
@@ -411,7 +403,6 @@ struct DailyProgressRing: View {
     let goal: Int
     let progress: Double
     let unitName: String
-    let isRevealed: Bool
     var onCenterTap: () -> Void = {}
 
     private let progressRingSize: CGFloat = DesignTokens.Sizing.progressRing
@@ -438,6 +429,7 @@ struct DailyProgressRing: View {
                 }
             }
             .frame(width: progressRingSize, height: progressRingSize)
+            .animation(reduceMotion ? nil : DesignTokens.Animation.smooth, value: steps)
             .goalCelebration(trigger: progress >= 1)
 
             if labelsBelow { goalLabels }
@@ -470,7 +462,7 @@ struct DailyProgressRing: View {
 
     private var progressRingForeground: some View {
         Circle()
-            .trim(from: 0, to: isRevealed ? progress : 0)
+            .trim(from: 0, to: progress)
             .stroke(
                 AngularGradient(
                     colors: [
@@ -487,15 +479,13 @@ struct DailyProgressRing: View {
             )
             .rotationEffect(.degrees(-90))
             .shadow(
-                color: DesignTokens.Colors.accent.opacity(isRevealed && progress > 0 ? 0.25 : 0),
+                color: DesignTokens.Colors.accent.opacity(progress > 0 ? 0.25 : 0),
                 radius: DesignTokens.Spacing.smPlus
             )
     }
 
     private var progressRingTip: some View {
-        let radius = (progressRingSize - progressRingLineWidth) / 2
-        let angle = Angle.degrees((isRevealed ? progress : 0) * 360 - 90)
-        return Circle()
+        Circle()
             .fill(DesignTokens.Colors.inverseText)
             .frame(width: progressRingLineWidth * 0.65, height: progressRingLineWidth * 0.65)
             .overlay {
@@ -504,17 +494,18 @@ struct DailyProgressRing: View {
                     .frame(width: progressRingLineWidth * 0.32, height: progressRingLineWidth * 0.32)
             }
             .shadow(color: DesignTokens.Colors.accent.opacity(0.45), radius: DesignTokens.Spacing.xsPlus)
-            .offset(x: radius * cos(angle.radians), y: radius * sin(angle.radians))
+            .offset(y: -progressRingSize / 2)
+            // Turned rather than moved, so it stays on the ring while the ring fills.
+            .rotationEffect(.degrees(progress * 360))
             .opacity(progress > 0 ? 1 : 0)
-            .animation(reduceMotion ? nil : DesignTokens.Animation.smooth, value: isRevealed)
     }
 
     private var countLabel: some View {
         Text(steps.formattedSteps)
-            .font(.system(size: min(progressValueFontSize, DesignTokens.FontSize.lg), weight: .bold, design: .rounded))
+            .font(.system(size: progressValueFontSize, weight: .bold, design: .rounded))
             .monospacedDigit()
             .lineLimit(1)
-            .minimumScaleFactor(0.5)
+            .minimumScaleFactor(0.3)
             .accessibilityIdentifier(A11yID.Dashboard.progressValue)
             .contentTransition(.numericText())
     }

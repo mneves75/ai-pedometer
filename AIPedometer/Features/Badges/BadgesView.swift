@@ -368,7 +368,7 @@ struct BadgeDetailSheet: View {
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .frame(width: DesignTokens.TouchTarget.minimum, height: DesignTokens.TouchTarget.minimum)
             }
-            .glassCapsuleSurface(interactive: true)
+            .glassCapsuleSurface()
             .padding(DesignTokens.Spacing.md)
             .accessibilityLabel(L10n.localized("Dismiss", comment: "Dismiss banner button"))
         }
@@ -434,7 +434,7 @@ struct BadgeCelebrationSheet: View {
                     .foregroundStyle(DesignTokens.Colors.textSecondary)
                     .frame(width: DesignTokens.TouchTarget.minimum, height: DesignTokens.TouchTarget.minimum)
             }
-            .glassCapsuleSurface(interactive: true)
+            .glassCapsuleSurface()
             .padding(DesignTokens.Spacing.md)
             .accessibilityLabel(L10n.localized("Dismiss", comment: "Dismiss banner button"))
         }

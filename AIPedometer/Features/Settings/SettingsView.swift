@@ -511,89 +511,24 @@ private struct SelectableSettingsRow: View {
 }
 
 struct GoalEditorSheet: View {
-    let initialGoal: Int
     let unitName: String
     let onSave: (Int) async -> Bool
     @Environment(\.dismiss) private var dismiss
-    @State private var tempGoal: Double
+    @State private var goal: Double
     @State private var isSaving = false
     @State private var showSaveError = false
-    @ScaledMetric(relativeTo: .largeTitle) private var goalValueFontSize = DesignTokens.FontSize.xl
-
-    private var boundedGoalValueFontSize: CGFloat {
-        min(max(goalValueFontSize, DesignTokens.FontSize.xl), DesignTokens.FontSize.xxl)
-    }
 
     init(initialGoal: Int, unitName: String, onSave: @escaping (Int) async -> Bool) {
-        self.initialGoal = initialGoal
         self.unitName = unitName
         self.onSave = onSave
-        _tempGoal = State(initialValue: Double(initialGoal))
+        _goal = State(initialValue: Double(initialGoal))
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: DesignTokens.Spacing.xl) {
-                    Spacer(minLength: DesignTokens.Spacing.sm)
-
-                    VStack(spacing: DesignTokens.Spacing.xxs) {
-                        Text(Int(tempGoal).formattedSteps)
-                            .font(.system(size: boundedGoalValueFontSize, weight: .bold, design: .rounded))
-                            .monospacedDigit()
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                            .contentTransition(.numericText(value: tempGoal))
-                            .accessibilityIdentifier(A11yID.GoalEditor.value)
-
-                        Text(
-                            Localization.format(
-                                "%@ per day",
-                                comment: "Label in goal editor showing unit per day",
-                                unitName
-                            )
-                        )
-                        .font(DesignTokens.Typography.subheadline.weight(.medium))
-                        .foregroundStyle(DesignTokens.Colors.textSecondary)
-                    }
-
-                    VStack(spacing: DesignTokens.Spacing.md) {
-                        VStack(spacing: DesignTokens.Spacing.sm) {
-                            HStack(spacing: DesignTokens.Spacing.sm) {
-                                goalPresetButtons(OnboardingGoalPreset.values.prefix(2))
-                            }
-                            HStack(spacing: DesignTokens.Spacing.sm) {
-                                goalPresetButtons(OnboardingGoalPreset.values.suffix(2))
-                            }
-                        }
-                        .glassContainer(spacing: DesignTokens.Spacing.sm)
-
-                        Slider(value: $tempGoal, in: 1000...30000, step: 500)
-                            .tint(DesignTokens.Colors.accent)
-                            .accessibilityIdentifier(A11yID.GoalEditor.slider)
-                            .accessibilityLabel(
-                                Localization.format(
-                                    "Daily %@ goal",
-                                    comment: "Accessibility label for daily goal slider with unit",
-                                    unitName
-                                )
-                            )
-                            .accessibilityValue(
-                                Localization.format(
-                                    "%@ %@",
-                                    comment: "Accessibility value showing current goal and unit",
-                                    Int(tempGoal).formattedSteps,
-                                    unitName
-                                )
-                            )
-                    }
+                GoalPicker(goal: $goal, unitName: unitName)
                     .padding(DesignTokens.Spacing.mdPlus)
-                    .calmCard(cornerRadius: DesignTokens.CornerRadius.xl)
-                    .padding(.horizontal, DesignTokens.Spacing.mdPlus)
-
-                    Spacer(minLength: DesignTokens.Spacing.sm)
-                }
-                .padding(.vertical, DesignTokens.Spacing.md)
             }
             .background(AmbientZenithBackground())
             .navigationTitle(L10n.localized("Daily Goal", comment: "Goal editor navigation title"))
@@ -609,7 +544,7 @@ struct GoalEditorSheet: View {
                     Button(L10n.localized("Save", comment: "Button to save changes")) {
                         Task { @MainActor in
                             isSaving = true
-                            let didSave = await onSave(Int(tempGoal))
+                            let didSave = await onSave(Int(goal))
                             isSaving = false
                             if didSave {
                                 HapticService.shared.confirm()
@@ -622,7 +557,7 @@ struct GoalEditorSheet: View {
                     }
                     .fontWeight(.semibold)
                     .disabled(isSaving)
-                    .accessibilityIdentifier(A11yID.GoalEditor.saveButton)
+                    .accessibilityIdentifier(A11yID.GoalPicker.saveButton)
                 }
             }
             .alert(
@@ -634,28 +569,6 @@ struct GoalEditorSheet: View {
             ) {
                 Button(L10n.localized("OK", comment: "Dismiss alert button"), role: .cancel) {}
             }
-        }
-    }
-
-    private func goalPresetButtons(_ values: ArraySlice<Int>) -> some View {
-        ForEach(values, id: \.self) { value in
-            let isSelected = Int(tempGoal) == value
-            Button {
-                HapticService.shared.tap()
-                tempGoal = Double(value)
-            } label: {
-                Text(value.formattedSteps)
-                    .font(DesignTokens.Typography.subheadline.weight(.semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(isSelected ? DesignTokens.Colors.onAccent : DesignTokens.Colors.textPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                    .frame(maxWidth: .infinity, minHeight: DesignTokens.TouchTarget.minimum)
-                    .padding(.horizontal, DesignTokens.Spacing.xs)
-                    .selectableGlassCapsule(isSelected: isSelected)
-            }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(isSelected ? .isSelected : [])
         }
     }
 }

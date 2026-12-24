@@ -84,9 +84,7 @@ enum A11yID {
         static let nextButton = "onboarding_next_button"
         static let skipButton = "onboarding_skip_button"
         static let getStartedButton = "onboarding_get_started_button"
-        static let goalSlider = "onboarding_goal_slider"
         static let goalNote = "onboarding_goal_note"
-        static func goalPreset(_ steps: Int) -> String { "onboarding_goal_preset_\(steps)" }
         static let permissionsExplanation = "onboarding_permissions_explanation"
     }
 
@@ -104,9 +102,9 @@ enum A11yID {
         static let notificationPermissionButton = "notification_permission_button"
     }
 
-    enum GoalEditor {
-        static let slider = "goal_editor_slider"
-        static let value = "goal_editor_value"
+    enum GoalPicker {
+        static let slider = "goal_picker_slider"
+        static func preset(_ goal: Int) -> String { "goal_picker_preset_\(goal)" }
         static let saveButton = "goal_editor_save_button"
     }
 

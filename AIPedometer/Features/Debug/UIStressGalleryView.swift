@@ -35,8 +35,7 @@ struct UIStressGalleryView: View {
                     steps: fixture.steps,
                     goal: fixture.goal,
                     progress: min(Double(fixture.steps) / Double(max(fixture.goal, 1)), 1),
-                    unitName: fixture.mode.unitName,
-                    isRevealed: true
+                    unitName: fixture.mode.unitName
                 )
                 .frame(maxWidth: .infinity)
 
