@@ -6,8 +6,7 @@ import Testing
 // Hillclimb Tier A harness: deterministic work counters for the launch, resume and Dashboard
 // re-appearance paths, driven through the production `AppLaunchWiring` with mock HealthKit and
 // motion services. Each workload emits one JSON line (stdout and `HILLCLIMB_OUT`, set through
-// `TEST_RUNNER_HILLCLIMB_OUT`). This file is frozen by hash; ratcheting ceilings live in
-// `HillclimbBudgetTests.swift`.
+// `TEST_RUNNER_HILLCLIMB_OUT`). Ratcheting ceilings live in `HillclimbBudgetTests.swift`.
 
 struct HillclimbLaunchMetrics: Equatable {
     var fetchSteps = 0
@@ -70,7 +69,18 @@ final class HillclimbLaunchRig {
     @MainActor
     private final class Counters {
         var authRefreshes = 0
-        var watchSends = 0
+        private(set) var watchSends = 0
+        private var lastWatchSend: (at: Date, data: SharedStepData)?
+
+        /// Counts what reaches the watch: `WatchSyncService` owns the only throttle, so ask it.
+        func offerToWatch(_ data: SharedStepData) {
+            let now = Date.now
+            guard WatchSyncService.shouldSendReachableMessage(
+                lastSentAt: lastWatchSend?.at, lastSentData: lastWatchSend?.data, newData: data, now: now
+            ) else { return }
+            lastWatchSend = (now, data)
+            watchSends += 1
+        }
     }
 
     init() {
@@ -96,7 +106,7 @@ final class HillclimbLaunchRig {
             dataStore: store,
             streakCalculator: streak,
             userDefaults: defaults.defaults,
-            sendToWatch: { _ in counters.watchSends += 1 }
+            sendToWatch: { counters.offerToWatch($0) }
         )
         service = trackingService
         coordinators = AppLaunchWiring.makeCoordinators(
