@@ -275,9 +275,6 @@ struct AIPedometerApp: App {
                     }
                 }
                 .onChange(of: scenePhase) { _, newPhase in
-                    if newPhase == .active {
-                        tipJarStore.handleAppBecameActive()
-                    }
                     lifecycleTask?.cancel()
                     lifecycleTask = Task { @MainActor in
                         await lifecycleCoordinator.handle(scenePhase: newPhase)

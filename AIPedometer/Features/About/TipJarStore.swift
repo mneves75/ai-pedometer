@@ -5,7 +5,8 @@ import StoreKit
 @MainActor
 @Observable
 final class TipJarStore {
-    private enum PurchaseMarkerPhase: String {
+    /// A purchase StoreKit may still charge or deliver. Persisted, so it also blocks after a relaunch.
+    private enum PurchasePhase: String {
         case attempting
         case pending
     }
@@ -32,7 +33,18 @@ final class TipJarStore {
     }
 
     private(set) var loadState: LoadState = .idle
-    private(set) var purchaseState: PurchaseState = .idle
+    private(set) var purchaseState: PurchaseState = .idle {
+        didSet { persistPhase() }
+    }
+
+    /// `nil` means a new purchase is safe. Derived, so the button and the stored keys cannot disagree.
+    private var phase: PurchasePhase? {
+        switch purchaseState {
+        case .purchasing: .attempting
+        case .pending: .pending
+        case .idle, .success, .cancelled, .failed: nil
+        }
+    }
 
     private let driver: any TipJarDriver
     private var transactionTask: Task<Void, Never>?
@@ -40,8 +52,8 @@ final class TipJarStore {
     private let initialRetryDelay: Duration
     private let pendingPurchaseDefaults: UserDefaults
     private let onTransactionEventHandled: @MainActor @Sendable (TipJarTransactionEvent) -> Void
-    private var hasPersistedPendingPurchase: Bool
     private var settlementGeneration: UInt64 = 0
+    // The next three feed the formal trace only.
     private var reconcileActive = false
     private var reconcileCapturedGeneration: UInt64 = 0
     private var everSettledSuccess = false
@@ -73,19 +85,10 @@ final class TipJarStore {
         self.initialRetryDelay = initialRetryDelay
         self.pendingPurchaseDefaults = pendingPurchaseDefaults
         self.onTransactionEventHandled = onTransactionEventHandled
-        if pendingPurchaseDefaults.string(forKey: Self.verifiedSettlementKey) != nil {
-            // A verified transaction was handed off before a previous process ended.
-            // StoreKit will redeliver it if it was not finished; it is no longer pending.
-            pendingPurchaseDefaults.removeObject(forKey: Self.pendingPurchaseKey)
-            pendingPurchaseDefaults.removeObject(forKey: Self.pendingPurchasePhaseKey)
-            pendingPurchaseDefaults.removeObject(forKey: Self.verifiedSettlementKey)
-        }
-        let hasPersistedPendingPurchase = pendingPurchaseDefaults.bool(forKey: Self.pendingPurchaseKey)
-        self.hasPersistedPendingPurchase = hasPersistedPendingPurchase
-        if hasPersistedPendingPurchase {
-            purchaseState = Self.purchaseMarkerPhase(in: pendingPurchaseDefaults) == .attempting
-                ? .purchasing
-                : .pending
+        switch Self.storedPhase(in: pendingPurchaseDefaults) {
+        case .attempting: purchaseState = .purchasing
+        case .pending: purchaseState = .pending
+        case nil: break
         }
         startTransactionListener()
     }
@@ -108,26 +111,11 @@ final class TipJarStore {
     }
 
     var isPurchasing: Bool {
-        if case .purchasing = purchaseState {
-            return true
-        }
-        return false
-    }
-
-    private var hasPurchaseInFlight: Bool {
-        if hasPersistedPendingPurchase {
-            return true
-        }
-        switch purchaseState {
-        case .purchasing, .pending:
-            return true
-        default:
-            return false
-        }
+        purchaseState == .purchasing
     }
 
     var canPurchase: Bool {
-        product != nil && !hasPurchaseInFlight && driver.canMakePayments
+        product != nil && phase == nil && driver.canMakePayments
     }
 
     func loadProduct() async {
@@ -195,11 +183,6 @@ final class TipJarStore {
         await loadProduct()
     }
 
-    func handleAppBecameActive() {
-        // StoreKit owns the lifetime of a pending purchase. Only its transaction
-        // update may settle this state; foregrounding must not enable a duplicate.
-    }
-
     /// Loads product with exponential backoff retry (0.5s → 1s → 2s).
     /// Returns nil if all attempts return empty products.
     private func loadProductWithRetry() async throws -> TipJarProduct? {
@@ -230,50 +213,37 @@ final class TipJarStore {
         return nil
     }
 
-    func purchase() async {
-        guard product != nil else { return }
-        guard !hasPurchaseInFlight else { return }
 
-        setPurchaseMarker(.attempting)
+    func purchase() async {
+        guard product != nil, phase == nil else { return }
+
         purchaseState = .purchasing
 
         do {
-            let result = try await driver.purchase()
-            switch result {
+            switch try await driver.purchase() {
             case .success(let transactionID):
                 await settleVerifiedTransaction(transactionID, surfaceSuccess: true)
                 Loggers.app.info("tip_jar.purchase_success", metadata: [
                     "product_id": AppConstants.TipJar.productID
                 ])
             case .pending:
-                setPurchaseMarker(.pending)
                 purchaseState = .pending
                 Loggers.app.info("tip_jar.purchase_pending")
             case .cancelled:
-                setPendingPurchase(false)
                 purchaseState = .cancelled
             case .failedVerification:
-                setPurchaseMarker(.pending)
+                // The transaction stays unfinished, so StoreKit keeps it: trying again is safe.
                 purchaseState = .failed(Self.verificationFailureMessage)
             case .unknown:
-                setPendingPurchase(false)
                 purchaseState = .failed(L10n.localized("Please try again later.", comment: "Generic retry message"))
             }
-        } catch let error as TipJarDriverError {
-            switch error {
-            case .failedVerification:
-                setPurchaseMarker(.pending)
-            case .productUnavailable:
-                setPendingPurchase(false)
-            }
-            purchaseState = .failed(error.localizedDescription)
-            Loggers.app.error("tip_jar.purchase_failed", metadata: ["error": error.localizedDescription])
         } catch {
-            setPendingPurchase(false)
-            let message = L10n.localized(
-                "Unable to complete purchase. Please try again.",
-                comment: "Tip jar purchase failed message"
-            )
+            let message = error is TipJarDriverError
+                ? error.localizedDescription
+                : L10n.localized(
+                    "Unable to complete purchase. Please try again.",
+                    comment: "Tip jar purchase failed message"
+                )
             purchaseState = .failed(message)
             Loggers.app.error("tip_jar.purchase_failed", metadata: ["error": error.localizedDescription])
         }
@@ -287,7 +257,7 @@ final class TipJarStore {
             for await event in events {
                 switch event {
                 case .tipDelivered(let transactionID):
-                    let shouldSurfaceSuccess = self.hasPurchaseInFlight
+                    let shouldSurfaceSuccess = self.phase != nil
                     await self.settleVerifiedTransaction(
                         transactionID,
                         surfaceSuccess: shouldSurfaceSuccess
@@ -298,13 +268,10 @@ final class TipJarStore {
                         ])
                     }
                 case .verificationFailed(let productID):
-                    guard productID == AppConstants.TipJar.productID else { break }
-                    switch self.purchaseState {
-                    case .pending, .purchasing:
-                        self.setPurchaseMarker(.pending)
+                    // Only a purchase that was waiting resolves here. A `purchase()` call in flight
+                    // reports its own outcome, and unblocking under it would allow a second one.
+                    if productID == AppConstants.TipJar.productID, self.purchaseState == .pending {
                         self.purchaseState = .failed(Self.verificationFailureMessage)
-                    default:
-                        break
                     }
                 }
                 self.onTransactionEventHandled(event)
@@ -312,56 +279,47 @@ final class TipJarStore {
         }
     }
 
-    private func setPendingPurchase(_ isPending: Bool) {
-        hasPersistedPendingPurchase = isPending
-        if isPending {
+    private func persistPhase() {
+        if let phase {
             pendingPurchaseDefaults.set(true, forKey: Self.pendingPurchaseKey)
+            pendingPurchaseDefaults.set(phase.rawValue, forKey: Self.pendingPurchasePhaseKey)
         } else {
             pendingPurchaseDefaults.removeObject(forKey: Self.pendingPurchaseKey)
             pendingPurchaseDefaults.removeObject(forKey: Self.pendingPurchasePhaseKey)
         }
     }
 
-    private func setPurchaseMarker(_ phase: PurchaseMarkerPhase) {
-        setPendingPurchase(true)
-        pendingPurchaseDefaults.set(phase.rawValue, forKey: Self.pendingPurchasePhaseKey)
+    /// Reads the three keys installed apps have written.
+    private static func storedPhase(in defaults: UserDefaults) -> PurchasePhase? {
+        if defaults.string(forKey: verifiedSettlementKey) != nil {
+            // A verified transaction was handed off before a previous process ended.
+            // StoreKit will redeliver it if it was not finished; it is no longer pending.
+            defaults.removeObject(forKey: pendingPurchaseKey)
+            defaults.removeObject(forKey: pendingPurchasePhaseKey)
+            defaults.removeObject(forKey: verifiedSettlementKey)
+        }
+        guard defaults.bool(forKey: pendingPurchaseKey) else { return nil }
+        // The first released marker was the boolean alone.
+        return defaults.string(forKey: pendingPurchasePhaseKey).flatMap(PurchasePhase.init) ?? .pending
     }
 
     private func reconcilePurchaseAttempt() async {
-        guard Self.purchaseMarkerPhase(in: pendingPurchaseDefaults) == .attempting else {
+        guard purchaseState == .purchasing else {
             emitTipJarFormalTrace(action: "LoadProductComplete")
             return
         }
-        let gen = settlementGeneration
+        let generation = settlementGeneration
         reconcileActive = true
-        reconcileCapturedGeneration = gen
+        reconcileCapturedGeneration = generation
         emitTipJarFormalTrace(action: "LoadProductComplete")
-        defer { reconcileActive = false }
 
         let hasUnfinished = await driver.hasVerifiedUnfinishedTransaction(productID: AppConstants.TipJar.productID)
         reconcileActive = false
-        guard gen == settlementGeneration,
-              purchaseState != .success,
-              Self.purchaseMarkerPhase(in: pendingPurchaseDefaults) == .attempting else {
-            emitTipJarFormalTrace(action: "CommitReconcile")
-            return
-        }
-        if hasUnfinished {
-            setPurchaseMarker(.pending)
-            purchaseState = .pending
-        } else {
-            setPendingPurchase(false)
-            purchaseState = .idle
+        // A settlement during the await wins, even if a new purchase has started since.
+        if generation == settlementGeneration, purchaseState == .purchasing {
+            purchaseState = hasUnfinished ? .pending : .idle
         }
         emitTipJarFormalTrace(action: "CommitReconcile")
-    }
-
-    private static func purchaseMarkerPhase(in defaults: UserDefaults) -> PurchaseMarkerPhase? {
-        guard defaults.bool(forKey: pendingPurchaseKey) else { return nil }
-        guard let rawValue = defaults.string(forKey: pendingPurchasePhaseKey) else {
-            return .pending
-        }
-        return PurchaseMarkerPhase(rawValue: rawValue) ?? .pending
     }
 
     private func settleVerifiedTransaction(
@@ -372,7 +330,6 @@ final class TipJarStore {
         // Persist the verified handoff before the irreversible StoreKit finish.
         // If the process ends first, StoreKit redelivers the unfinished transaction.
         pendingPurchaseDefaults.set(transactionID, forKey: Self.verifiedSettlementKey)
-        setPendingPurchase(false)
         if surfaceSuccess {
             purchaseState = .success
             everSettledSuccess = true
@@ -398,17 +355,12 @@ final class TipJarStore {
         case .pending: "pending"
         case .success: "success"
         }
-        let markerString = switch Self.purchaseMarkerPhase(in: pendingPurchaseDefaults) {
-        case nil: "none"
-        case .attempting: "attempting"
-        case .pending: "pending"
-        }
         formalTraceObserver(FormalTraceObservation(
             action: action,
             state: [
                 "loadState": .string(loadString),
                 "purchaseState": .string(purchaseString),
-                "marker": .string(markerString),
+                "marker": .string(phase?.rawValue ?? "none"),
                 "settlementGen": .int(Int(settlementGeneration % 4) + 1),
                 "reconcileActive": .bool(reconcileActive),
                 "reconcileCapturedGen": .int(Int(reconcileCapturedGeneration % 4) + 1),
