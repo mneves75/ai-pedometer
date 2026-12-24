@@ -1,5 +1,4 @@
 import Foundation
-import Observation
 
 struct WorkoutSummary: Equatable, Sendable {
     let type: WorkoutType
@@ -30,12 +29,10 @@ enum WorkoutEvent: Sendable {
     case error(WorkoutError)
 }
 
-@Observable
-@MainActor
-final class WorkoutStateMachine {
+struct WorkoutStateMachine {
     private(set) var state: WorkoutState = .idle
 
-    func send(_ event: WorkoutEvent) {
+    mutating func send(_ event: WorkoutEvent) {
         state = nextState(for: event)
     }
 

@@ -5,6 +5,31 @@ import Testing
 @testable import AIPedometer
 
 @MainActor
+private func makeController(
+    _ persistence: PersistenceController,
+    healthKit: any HealthKitServiceProtocol = WorkoutSessionHealthKitStub(),
+    metrics: any WorkoutLiveMetricsSource = MockMetricsSource(),
+    liveActivity: any LiveActivityManaging = MockLiveActivityManager(),
+    fetchRecoverableSession: @escaping @MainActor (ModelContext, FetchDescriptor<WorkoutSession>) throws -> WorkoutSession? = {
+        try $0.fetch($1).first
+    },
+    saveModelContext: @escaping @MainActor (ModelContext) throws -> Void = { try $0.save() },
+    now: @escaping () -> Date = { .now },
+    isExpeditionModeEnabled: @escaping () -> Bool = { false }
+) -> WorkoutSessionController {
+    WorkoutSessionController(
+        modelContext: persistence.container.mainContext,
+        healthKitService: healthKit,
+        metricsSource: metrics,
+        liveActivityManager: liveActivity,
+        fetchRecoverableSession: fetchRecoverableSession,
+        saveModelContext: saveModelContext,
+        now: now,
+        isExpeditionModeEnabled: isExpeditionModeEnabled
+    )
+}
+
+@MainActor
 struct WorkoutSessionControllerTests {
     @Test("HealthKit failure leaves a completed workout pending for durable retry")
     func failedHealthKitExportLeavesPendingWorkout() async throws {
@@ -12,11 +37,7 @@ struct WorkoutSessionControllerTests {
         let context = persistence.container.mainContext
         let healthKit = WorkoutSessionHealthKitStub()
         healthKit.saveError = HealthKitError.queryFailed
-        let controller = WorkoutSessionController(
-            modelContext: context,
-            healthKitService: healthKit,
-            metricsSource: MockMetricsSource()
-        )
+        let controller = makeController(persistence, healthKit: healthKit)
 
         await controller.startWorkout(type: .outdoorWalk, targetSteps: nil)
         await controller.finishWorkout()
@@ -29,17 +50,32 @@ struct WorkoutSessionControllerTests {
         #expect(workouts[0].healthKitWorkoutID == nil)
     }
 
+    @Test("A cancelled HealthKit export stays pending without counting as a failure")
+    func cancelledHealthKitExportIsNotAFailure() async throws {
+        let persistence = PersistenceController(inMemory: true)
+        let context = persistence.container.mainContext
+        let healthKit = WorkoutSessionHealthKitStub()
+        healthKit.saveError = CancellationError()
+        let controller = makeController(persistence, healthKit: healthKit)
+
+        await controller.startWorkout(type: .outdoorWalk, targetSteps: nil)
+        await controller.finishWorkout()
+
+        let workout = try #require(context.fetch(FetchDescriptor<WorkoutSession>()).first)
+        #expect(workout.endTime != nil)
+        #expect(workout.healthKitExportState == .pending)
+        #expect(workout.healthKitExportFailureCount == 0)
+        #expect(workout.healthKitExportLastFailureAt == nil)
+        #expect(workout.healthKitExportLastErrorCode == nil)
+    }
+
     @Test("HealthKit save without an identifier leaves the workout pending")
     func healthKitSaveWithoutIdentifierLeavesPendingWorkout() async throws {
         let persistence = PersistenceController(inMemory: true)
         let context = persistence.container.mainContext
         let healthKit = WorkoutSessionHealthKitStub()
         healthKit.assignedWorkoutID = nil
-        let controller = WorkoutSessionController(
-            modelContext: context,
-            healthKitService: healthKit,
-            metricsSource: MockMetricsSource()
-        )
+        let controller = makeController(persistence, healthKit: healthKit)
 
         await controller.startWorkout(type: .outdoorWalk, targetSteps: nil)
         await controller.finishWorkout()
@@ -57,12 +93,7 @@ struct WorkoutSessionControllerTests {
         // real manager enumerated and ended every activity — including the one this workout had just started.
         let persistence = PersistenceController(inMemory: true)
         let liveActivity = OrderedLiveActivityManager()
-        let controller = WorkoutSessionController(
-            modelContext: persistence.container.mainContext,
-            healthKitService: WorkoutSessionHealthKitStub(),
-            metricsSource: MockMetricsSource(),
-            liveActivityManager: liveActivity
-        )
+        let controller = makeController(persistence, liveActivity: liveActivity)
 
         let start = Task { await controller.startWorkout(type: .outdoorWalk, targetSteps: nil) }
         await liveActivity.waitUntilOrphanCleanupBegins()
@@ -83,11 +114,10 @@ struct WorkoutSessionControllerTests {
         metricsSource.snapshotToReturn = PedometerSnapshot(steps: 100, distance: 80, floorsAscended: 0)
         let liveActivity = MockLiveActivityManager()
         let currentDate = Date(timeIntervalSince1970: 1_000)
-        let controller = WorkoutSessionController(
-            modelContext: persistence.container.mainContext,
-            healthKitService: WorkoutSessionHealthKitStub(),
-            metricsSource: metricsSource,
-            liveActivityManager: liveActivity,
+        let controller = makeController(
+            persistence,
+            metrics: metricsSource,
+            liveActivity: liveActivity,
             now: { currentDate }
         )
 
@@ -109,12 +139,7 @@ struct WorkoutSessionControllerTests {
         let metricsSource = MockMetricsSource()
         metricsSource.snapshotErrorToThrow = MotionError.noData
         let liveActivity = MockLiveActivityManager()
-        let controller = WorkoutSessionController(
-            modelContext: persistence.container.mainContext,
-            healthKitService: WorkoutSessionHealthKitStub(),
-            metricsSource: metricsSource,
-            liveActivityManager: liveActivity
-        )
+        let controller = makeController(persistence, metrics: metricsSource, liveActivity: liveActivity)
 
         await controller.startWorkout(type: .outdoorWalk, targetSteps: nil)
         await controller.finishWorkout()
@@ -129,13 +154,11 @@ struct WorkoutSessionControllerTests {
         let persistence = PersistenceController(inMemory: true)
         let metricsSource = MockMetricsSource()
         let liveActivity = MockLiveActivityManager()
-        let healthKit = WorkoutSessionHealthKitStub()
         let fixedNow = Date(timeIntervalSince1970: 1000)
-        let controller = WorkoutSessionController(
-            modelContext: persistence.container.mainContext,
-            healthKitService: healthKit,
-            metricsSource: metricsSource,
-            liveActivityManager: liveActivity,
+        let controller = makeController(
+            persistence,
+            metrics: metricsSource,
+            liveActivity: liveActivity,
             now: { fixedNow }
         )
 
@@ -168,12 +191,7 @@ struct WorkoutSessionControllerTests {
         context.insert(unfinished)
         try context.save()
 
-        let controller = WorkoutSessionController(
-            modelContext: context,
-            healthKitService: WorkoutSessionHealthKitStub(),
-            metricsSource: MockMetricsSource(),
-            liveActivityManager: MockLiveActivityManager()
-        )
+        let controller = makeController(persistence)
 
         #expect(controller.requiresWorkoutRecovery)
         #expect(controller.recoverableSession === unfinished)
@@ -192,12 +210,7 @@ struct WorkoutSessionControllerTests {
 
         let persistence = PersistenceController(inMemory: true)
         let context = persistence.container.mainContext
-        let controller = WorkoutSessionController(
-            modelContext: context,
-            healthKitService: WorkoutSessionHealthKitStub(),
-            metricsSource: MockMetricsSource(),
-            fetchRecoverableSession: { _, _ in throw RecoveryLookupFailure() }
-        )
+        let controller = makeController(persistence, fetchRecoverableSession: { _, _ in throw RecoveryLookupFailure() })
 
         #expect(controller.lastError == .sessionUnavailable)
 
@@ -224,12 +237,7 @@ struct WorkoutSessionControllerTests {
         try context.save()
         let healthKit = WorkoutSessionHealthKitStub()
         let liveActivity = MockLiveActivityManager()
-        let controller = WorkoutSessionController(
-            modelContext: context,
-            healthKitService: healthKit,
-            metricsSource: MockMetricsSource(),
-            liveActivityManager: liveActivity
-        )
+        let controller = makeController(persistence, healthKit: healthKit, liveActivity: liveActivity)
 
         await controller.finishRecoverableWorkout()
 
@@ -252,11 +260,9 @@ struct WorkoutSessionControllerTests {
         context.insert(unfinished)
         try context.save()
         let liveActivity = MockLiveActivityManager()
-        let controller = WorkoutSessionController(
-            modelContext: context,
-            healthKitService: WorkoutSessionHealthKitStub(),
-            metricsSource: MockMetricsSource(),
-            liveActivityManager: liveActivity,
+        let controller = makeController(
+            persistence,
+            liveActivity: liveActivity,
             now: { Date(timeIntervalSince1970: 1_200) }
         )
 
@@ -273,11 +279,9 @@ struct WorkoutSessionControllerTests {
         let metricsSource = MockMetricsSource()
         metricsSource.snapshotErrorToThrow = MotionError.noData
         var saveCalls = 0
-        let controller = WorkoutSessionController(
-            modelContext: persistence.container.mainContext,
-            healthKitService: WorkoutSessionHealthKitStub(),
-            metricsSource: metricsSource,
-            liveActivityManager: MockLiveActivityManager(),
+        let controller = makeController(
+            persistence,
+            metrics: metricsSource,
             saveModelContext: { context in
                 saveCalls += 1
                 if saveCalls == 1 {
@@ -304,12 +308,7 @@ struct WorkoutSessionControllerTests {
         let metricsSource = MockMetricsSource()
         let startupError = CocoaError(.fileReadUnknown)
         metricsSource.startErrorToThrow = startupError
-        let controller = WorkoutSessionController(
-            modelContext: persistence.container.mainContext,
-            healthKitService: WorkoutSessionHealthKitStub(),
-            metricsSource: metricsSource,
-            liveActivityManager: MockLiveActivityManager()
-        )
+        let controller = makeController(persistence, metrics: metricsSource)
 
         await controller.startWorkout(type: .outdoorWalk, targetSteps: nil)
 
@@ -324,14 +323,10 @@ struct WorkoutSessionControllerTests {
     func pauseAndResumeStopsAndRestartsMetrics() async throws {
         let persistence = PersistenceController(inMemory: true)
         let metricsSource = MockMetricsSource()
-        let liveActivity = MockLiveActivityManager()
-        let healthKit = WorkoutSessionHealthKitStub()
         var now = Date(timeIntervalSince1970: 1000)
-        let controller = WorkoutSessionController(
-            modelContext: persistence.container.mainContext,
-            healthKitService: healthKit,
-            metricsSource: metricsSource,
-            liveActivityManager: liveActivity,
+        let controller = makeController(
+            persistence,
+            metrics: metricsSource,
             now: { now }
         )
 
@@ -352,12 +347,7 @@ struct WorkoutSessionControllerTests {
         let persistence = PersistenceController(inMemory: true)
         let metricsSource = MockMetricsSource()
         metricsSource.snapshotErrorToThrow = MotionError.noData
-        let controller = WorkoutSessionController(
-            modelContext: persistence.container.mainContext,
-            healthKitService: WorkoutSessionHealthKitStub(),
-            metricsSource: metricsSource,
-            liveActivityManager: MockLiveActivityManager()
-        )
+        let controller = makeController(persistence, metrics: metricsSource)
 
         await controller.startWorkout(type: .outdoorWalk, targetSteps: nil)
         controller.pauseWorkout()
@@ -380,14 +370,8 @@ struct WorkoutSessionControllerTests {
     @Test
     func expeditionModeUsesReducedMetricsCadenceAndClearsOnDiscard() async {
         let persistence = PersistenceController(inMemory: true)
-        let metricsSource = MockMetricsSource()
-        let liveActivity = MockLiveActivityManager()
-        let healthKit = WorkoutSessionHealthKitStub()
-        let controller = WorkoutSessionController(
-            modelContext: persistence.container.mainContext,
-            healthKitService: healthKit,
-            metricsSource: metricsSource,
-            liveActivityManager: liveActivity,
+        let controller = makeController(
+            persistence,
             isExpeditionModeEnabled: { true }
         )
 
@@ -408,12 +392,10 @@ struct WorkoutSessionControllerTests {
         let metricsSource = MockMetricsSource()
         metricsSource.snapshotToReturn = PedometerSnapshot(steps: 2500, distance: 2000, floorsAscended: 0)
         let liveActivity = MockLiveActivityManager()
-        let healthKit = WorkoutSessionHealthKitStub()
-        let controller = WorkoutSessionController(
-            modelContext: persistence.container.mainContext,
-            healthKitService: healthKit,
-            metricsSource: metricsSource,
-            liveActivityManager: liveActivity
+        let controller = makeController(
+            persistence,
+            metrics: metricsSource,
+            liveActivity: liveActivity
         )
 
         await controller.startWorkout(type: .outdoorWalk, targetSteps: 3000)
@@ -436,11 +418,10 @@ struct WorkoutSessionControllerTests {
         metricsSource.snapshotToReturn = PedometerSnapshot(steps: 100, distance: 80, floorsAscended: 0)
         let liveActivity = MockLiveActivityManager()
         var currentDate = Date(timeIntervalSince1970: 1_000)
-        let controller = WorkoutSessionController(
-            modelContext: persistence.container.mainContext,
-            healthKitService: WorkoutSessionHealthKitStub(),
-            metricsSource: metricsSource,
-            liveActivityManager: liveActivity,
+        let controller = makeController(
+            persistence,
+            metrics: metricsSource,
+            liveActivity: liveActivity,
             now: { currentDate }
         )
 
@@ -467,14 +448,10 @@ struct WorkoutSessionControllerTests {
     func pausedStepsAreNotIncludedAfterResume() async throws {
         let persistence = PersistenceController(inMemory: true)
         let metricsSource = MockMetricsSource()
-        let liveActivity = MockLiveActivityManager()
-        let healthKit = WorkoutSessionHealthKitStub()
         var now = Date(timeIntervalSince1970: 1000)
-        let controller = WorkoutSessionController(
-            modelContext: persistence.container.mainContext,
-            healthKitService: healthKit,
-            metricsSource: metricsSource,
-            liveActivityManager: liveActivity,
+        let controller = makeController(
+            persistence,
+            metrics: metricsSource,
             now: { now }
         )
 
@@ -500,11 +477,9 @@ struct WorkoutSessionControllerTests {
     func pauseCapturesLatestMotionSnapshot(expeditionMode: Bool) async {
         let persistence = PersistenceController(inMemory: true)
         let motion = MockMotionService()
-        let controller = WorkoutSessionController(
-            modelContext: persistence.container.mainContext,
-            healthKitService: WorkoutSessionHealthKitStub(),
-            metricsSource: MotionLiveMetricsSource(motionService: motion),
-            liveActivityManager: MockLiveActivityManager(),
+        let controller = makeController(
+            persistence,
+            metrics: MotionLiveMetricsSource(motionService: motion),
             isExpeditionModeEnabled: { expeditionMode }
         )
 
@@ -532,11 +507,10 @@ struct WorkoutSessionControllerTests {
         let persistence = PersistenceController(inMemory: true)
         let motion = MockMotionService()
         let liveActivity = MockLiveActivityManager()
-        let controller = WorkoutSessionController(
-            modelContext: persistence.container.mainContext,
-            healthKitService: WorkoutSessionHealthKitStub(),
-            metricsSource: MotionLiveMetricsSource(motionService: motion),
-            liveActivityManager: liveActivity,
+        let controller = makeController(
+            persistence,
+            metrics: MotionLiveMetricsSource(motionService: motion),
+            liveActivity: liveActivity,
             isExpeditionModeEnabled: { expeditionMode }
         )
 
@@ -560,14 +534,12 @@ struct WorkoutSessionControllerTests {
     @Test
     func finishWorkoutEndsSessionAndPersists() async throws {
         let persistence = PersistenceController(inMemory: true)
-        let metricsSource = MockMetricsSource()
         let liveActivity = MockLiveActivityManager()
         let healthKit = WorkoutSessionHealthKitStub()
-        let controller = WorkoutSessionController(
-            modelContext: persistence.container.mainContext,
-            healthKitService: healthKit,
-            metricsSource: metricsSource,
-            liveActivityManager: liveActivity
+        let controller = makeController(
+            persistence,
+            healthKit: healthKit,
+            liveActivity: liveActivity
         )
 
         await controller.startWorkout(type: .outdoorWalk, targetSteps: nil)
@@ -587,11 +559,11 @@ struct WorkoutSessionControllerTests {
         let healthKit = WorkoutSessionHealthKitStub()
         let liveActivity = MockLiveActivityManager()
         var failNextSave = false
-        let controller = WorkoutSessionController(
-            modelContext: persistence.container.mainContext,
-            healthKitService: healthKit,
-            metricsSource: MotionLiveMetricsSource(motionService: motion),
-            liveActivityManager: liveActivity,
+        let controller = makeController(
+            persistence,
+            healthKit: healthKit,
+            metrics: MotionLiveMetricsSource(motionService: motion),
+            liveActivity: liveActivity,
             saveModelContext: { context in
                 if failNextSave {
                     failNextSave = false
@@ -633,11 +605,11 @@ struct WorkoutSessionControllerTests {
         let liveActivity = BlockingLiveActivityManager()
         let healthKit = WorkoutSessionHealthKitStub()
         var saveCalls = 0
-        let controller = WorkoutSessionController(
-            modelContext: persistence.container.mainContext,
-            healthKitService: healthKit,
-            metricsSource: metricsSource,
-            liveActivityManager: liveActivity,
+        let controller = makeController(
+            persistence,
+            healthKit: healthKit,
+            metrics: metricsSource,
+            liveActivity: liveActivity,
             saveModelContext: { context in
                 saveCalls += 1
                 try context.save()
@@ -675,12 +647,7 @@ struct WorkoutSessionControllerTests {
         let metricsSource = MockMetricsSource()
         metricsSource.snapshotToReturn = PedometerSnapshot(steps: 100, distance: 80, floorsAscended: 0)
         let liveActivity = BlockingLiveActivityManager()
-        let controller = WorkoutSessionController(
-            modelContext: context,
-            healthKitService: WorkoutSessionHealthKitStub(),
-            metricsSource: metricsSource,
-            liveActivityManager: liveActivity
-        )
+        let controller = makeController(persistence, metrics: metricsSource, liveActivity: liveActivity)
 
         await controller.startWorkout(type: .outdoorWalk, targetSteps: nil)
         if initiallyPaused {
@@ -725,12 +692,12 @@ struct WorkoutSessionControllerTests {
         let persistence = PersistenceController(inMemory: true)
         let metricsSource = MockMetricsSource()
         let liveActivity = BlockingLiveActivityManager()
-        let healthKit = BlockingWorkoutSessionHealthKitStub()
-        let controller = WorkoutSessionController(
-            modelContext: persistence.container.mainContext,
-            healthKitService: healthKit,
-            metricsSource: metricsSource,
-            liveActivityManager: liveActivity
+        let healthKit = WorkoutSessionHealthKitStub(holdsAuthorization: true)
+        let controller = makeController(
+            persistence,
+            healthKit: healthKit,
+            metrics: metricsSource,
+            liveActivity: liveActivity
         )
 
         let start = Task { await controller.startWorkout(type: .outdoorWalk, targetSteps: nil) }
@@ -769,11 +736,11 @@ struct WorkoutSessionControllerTests {
         let liveActivity = BlockingLiveActivityManager()
         let healthKit = WorkoutSessionHealthKitStub()
         var saveCalls = 0
-        let controller = WorkoutSessionController(
-            modelContext: persistence.container.mainContext,
-            healthKitService: healthKit,
-            metricsSource: metricsSource,
-            liveActivityManager: liveActivity,
+        let controller = makeController(
+            persistence,
+            healthKit: healthKit,
+            metrics: metricsSource,
+            liveActivity: liveActivity,
             saveModelContext: { context in
                 saveCalls += 1
                 try context.save()
@@ -812,11 +779,11 @@ struct WorkoutSessionControllerTests {
         let liveActivity = MockLiveActivityManager()
         let healthKit = WorkoutSessionHealthKitStub()
         var saveCalls = 0
-        let controller = WorkoutSessionController(
-            modelContext: persistence.container.mainContext,
-            healthKitService: healthKit,
-            metricsSource: metricsSource,
-            liveActivityManager: liveActivity,
+        let controller = makeController(
+            persistence,
+            healthKit: healthKit,
+            metrics: metricsSource,
+            liveActivity: liveActivity,
             saveModelContext: { context in
                 saveCalls += 1
                 if saveCalls == 2 {
@@ -857,11 +824,11 @@ struct WorkoutSessionControllerTests {
         let liveActivity = MockLiveActivityManager()
         let healthKit = WorkoutSessionHealthKitStub()
         var saveCalls = 0
-        let controller = WorkoutSessionController(
-            modelContext: persistence.container.mainContext,
-            healthKitService: healthKit,
-            metricsSource: metricsSource,
-            liveActivityManager: liveActivity,
+        let controller = makeController(
+            persistence,
+            healthKit: healthKit,
+            metrics: metricsSource,
+            liveActivity: liveActivity,
             saveModelContext: { context in
                 saveCalls += 1
                 if saveCalls == 2 {
@@ -895,12 +862,12 @@ struct WorkoutSessionControllerTests {
         let persistence = PersistenceController(inMemory: true)
         let metricsSource = MockMetricsSource()
         let liveActivity = MockLiveActivityManager()
-        let healthKit = BlockingWorkoutSessionHealthKitStub()
-        let controller = WorkoutSessionController(
-            modelContext: persistence.container.mainContext,
-            healthKitService: healthKit,
-            metricsSource: metricsSource,
-            liveActivityManager: liveActivity
+        let healthKit = WorkoutSessionHealthKitStub(holdsAuthorization: true)
+        let controller = makeController(
+            persistence,
+            healthKit: healthKit,
+            metrics: metricsSource,
+            liveActivity: liveActivity
         )
 
         let startTask = Task {
@@ -928,12 +895,12 @@ struct WorkoutSessionControllerTests {
         let persistence = PersistenceController(inMemory: true)
         let metricsSource = MockMetricsSource()
         let liveActivity = MockLiveActivityManager()
-        let healthKit = BlockingWorkoutSessionHealthKitStub()
-        let controller = WorkoutSessionController(
-            modelContext: persistence.container.mainContext,
-            healthKitService: healthKit,
-            metricsSource: metricsSource,
-            liveActivityManager: liveActivity
+        let healthKit = WorkoutSessionHealthKitStub(holdsAuthorization: true)
+        let controller = makeController(
+            persistence,
+            healthKit: healthKit,
+            metrics: metricsSource,
+            liveActivity: liveActivity
         )
 
         let startTask = Task {
@@ -950,10 +917,9 @@ struct WorkoutSessionControllerTests {
         #expect(metricsSource.startCount == 0)
         #expect(liveActivity.startCount == 0)
         #expect(healthKit.saveCount == 1)
-        if case .completed = controller.state {
-            // expected
-        } else {
+        guard case .completed = controller.state else {
             Issue.record("Expected completed state after finishing while preparing")
+            return
         }
     }
 
@@ -973,13 +939,9 @@ struct WorkoutSessionControllerTests {
         let persistence = PersistenceController(inMemory: true)
         let metricsSource = MockMetricsSource()
         metricsSource.snapshotErrorToThrow = MotionError.noData
-        let liveActivity = MockLiveActivityManager()
-        let healthKit = WorkoutSessionHealthKitStub()
-        let controller = WorkoutSessionController(
-            modelContext: persistence.container.mainContext,
-            healthKitService: healthKit,
-            metricsSource: metricsSource,
-            liveActivityManager: liveActivity
+        let controller = makeController(
+            persistence,
+            metrics: metricsSource
         )
 
         await controller.startWorkout(type: .outdoorWalk, targetSteps: nil)
@@ -992,15 +954,11 @@ struct WorkoutSessionControllerTests {
     @Test
     func discardWorkoutWaitsForLiveActivityEnd() async {
         let persistence = PersistenceController(inMemory: true)
-        let metricsSource = MockMetricsSource()
         let liveActivity = MockLiveActivityManager()
         liveActivity.endDelayNanoseconds = 80_000_000
-        let healthKit = WorkoutSessionHealthKitStub()
-        let controller = WorkoutSessionController(
-            modelContext: persistence.container.mainContext,
-            healthKitService: healthKit,
-            metricsSource: metricsSource,
-            liveActivityManager: liveActivity
+        let controller = makeController(
+            persistence,
+            liveActivity: liveActivity
         )
 
         await controller.startWorkout(type: .outdoorWalk, targetSteps: nil)
@@ -1016,14 +974,12 @@ struct WorkoutSessionControllerTests {
         let persistence = PersistenceController(inMemory: true)
         let metricsSource = MockMetricsSource()
         metricsSource.snapshotErrorToThrow = MotionError.noData
-        let liveActivity = MockLiveActivityManager()
         let healthKit = WorkoutSessionHealthKitStub()
         var saveCalls = 0
-        let controller = WorkoutSessionController(
-            modelContext: persistence.container.mainContext,
-            healthKitService: healthKit,
-            metricsSource: metricsSource,
-            liveActivityManager: liveActivity,
+        let controller = makeController(
+            persistence,
+            healthKit: healthKit,
+            metrics: metricsSource,
             saveModelContext: { context in
                 saveCalls += 1
                 if saveCalls == 3 {
@@ -1200,8 +1156,32 @@ final class WorkoutSessionHealthKitStub: HealthKitServiceProtocol {
     var assignedWorkoutID: UUID? = UUID()
     var saveError: (any Error)?
 
+    private var holdsAuthorization: Bool
+    private var requestContinuation: CheckedContinuation<Void, Never>?
+    private var unblockContinuation: CheckedContinuation<Void, Never>?
+
+    init(holdsAuthorization: Bool = false) {
+        self.holdsAuthorization = holdsAuthorization
+    }
+
+    func waitUntilAuthorizationRequested() async {
+        if requestCount > 0 { return }
+        await withCheckedContinuation { requestContinuation = $0 }
+    }
+
+    func unblockAuthorization() {
+        holdsAuthorization = false
+        unblockContinuation?.resume()
+        unblockContinuation = nil
+    }
+
     func requestAuthorization() async throws {
         requestCount += 1
+        requestContinuation?.resume()
+        requestContinuation = nil
+        if holdsAuthorization {
+            await withCheckedContinuation { unblockContinuation = $0 }
+        }
     }
 
     func fetchTodaySteps() async throws -> Int { 0 }
@@ -1233,67 +1213,5 @@ final class WorkoutSessionHealthKitStub: HealthKitServiceProtocol {
         guard let assignedWorkoutID else { return .deferred }
         session.healthKitWorkoutID = assignedWorkoutID
         return .exported(assignedWorkoutID)
-    }
-}
-
-@MainActor
-final class BlockingWorkoutSessionHealthKitStub: HealthKitServiceProtocol {
-    var saveCount = 0
-    var requestCount = 0
-
-    private var requestContinuation: CheckedContinuation<Void, Never>?
-    private var unblockContinuation: CheckedContinuation<Void, Never>?
-    private var isUnblocked = false
-
-    func waitUntilAuthorizationRequested() async {
-        if requestCount > 0 { return }
-        await withCheckedContinuation { continuation in
-            requestContinuation = continuation
-        }
-    }
-
-    func unblockAuthorization() {
-        isUnblocked = true
-        unblockContinuation?.resume()
-        unblockContinuation = nil
-    }
-
-    func requestAuthorization() async throws {
-        requestCount += 1
-        requestContinuation?.resume()
-        requestContinuation = nil
-        if isUnblocked { return }
-        await withCheckedContinuation { continuation in
-            unblockContinuation = continuation
-        }
-    }
-
-    func fetchTodaySteps() async throws -> Int { 0 }
-    func fetchSteps(from _: Date, to _: Date) async throws -> Int { 0 }
-    func fetchWheelchairPushes(from _: Date, to _: Date) async throws -> Int { 0 }
-    func fetchDistance(from _: Date, to _: Date) async throws -> Double { 0 }
-    func fetchWheelchairDistance(from _: Date, to _: Date) async throws -> Double { 0 }
-    func fetchFloors(from _: Date, to _: Date) async throws -> Int { 0 }
-    func fetchLatestHeartRateSample(from _: Date, to _: Date) async throws -> HeartRateSample? { nil }
-    func fetchDailySummaries(
-        days _: Int,
-        activityMode _: ActivityTrackingMode,
-        distanceMode _: DistanceEstimationMode,
-        manualStepLength _: Double,
-        dailyGoal _: Int
-    ) async throws -> [DailyStepSummary] { [] }
-    func fetchDailySummaries(
-        from _: Date,
-        to _: Date,
-        activityMode _: ActivityTrackingMode,
-        distanceMode _: DistanceEstimationMode,
-        manualStepLength _: Double,
-        dailyGoal _: Int
-    ) async throws -> [DailyStepSummary] { [] }
-
-    func saveWorkout(_ session: WorkoutSession) async throws -> HealthKitWorkoutSaveOutcome {
-        _ = session
-        saveCount += 1
-        return .deferred
     }
 }

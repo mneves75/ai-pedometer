@@ -45,6 +45,15 @@ extension WorkoutSessionError: LocalizedError {
 @Observable
 @MainActor
 final class WorkoutSessionController {
+    /// What the live session carries across its pause segments.
+    private struct RunProgress {
+        var pauseStartedAt: Date?
+        var totalPausedDuration: TimeInterval = 0
+        var lastPersistedAt: Date?
+        var accumulatedSteps = 0
+        var accumulatedDistance: Double = 0
+    }
+
     private let modelContext: ModelContext
     private let healthKitService: any HealthKitServiceProtocol
     private let metricsSource: any WorkoutLiveMetricsSource
@@ -57,13 +66,8 @@ final class WorkoutSessionController {
 
     private var updateTask: Task<Void, Never>?
     private var activeSession: WorkoutSession?
-    private var pauseStartedAt: Date?
-    private var totalPausedDuration: TimeInterval = 0
-    private var lastPersistedAt: Date?
-    private var accumulatedSteps: Int = 0
-    private var accumulatedDistance: Double = 0
-    private var lastLiveActivityUpdateAt: Date?
-    private var lastLiveActivityUpdateSteps: Int?
+    private var run = RunProgress()
+    private var lastLiveActivityUpdate: (at: Date, steps: Int)?
     private var liveActivityThrottleGeneration: UInt64 = 0
     private var inFlightThrottleGeneration: UInt64 = 0
     private var isStartingSession = false
@@ -73,7 +77,6 @@ final class WorkoutSessionController {
     @ObservationIgnored var formalTraceObserver: (@MainActor @Sendable (FormalTraceObservation) -> Void)?
     private var recoveryLookupSucceeded = false
 
-    private(set) var state: WorkoutState = .idle
     private(set) var metrics: WorkoutMetrics?
     var lastError: WorkoutSessionError?
     private(set) var workoutType: WorkoutType?
@@ -113,11 +116,13 @@ final class WorkoutSessionController {
         // a new activity, so a late-running cleanup can never end the activity this process just started.
         orphanedActivityCleanup = Task { [weak self, liveActivityManager] in
             await liveActivityManager.endOrphanedActivities()
-            await MainActor.run {
-                self?.orphanCleanupCompleted = true
-                self?.emitFormalTrace(action: "FinishCleanup")
-            }
+            self?.orphanCleanupCompleted = true
+            self?.emitFormalTrace(action: "FinishCleanup")
         }
+    }
+
+    var state: WorkoutState {
+        stateMachine.state
     }
 
     var isActive: Bool {
@@ -131,8 +136,8 @@ final class WorkoutSessionController {
 
     var elapsedTime: TimeInterval {
         guard let metrics else { return 0 }
-        let end = pauseStartedAt ?? now()
-        let total = end.timeIntervalSince(metrics.startTime) - totalPausedDuration
+        let end = run.pauseStartedAt ?? now()
+        let total = end.timeIntervalSince(metrics.startTime) - run.totalPausedDuration
         return max(total, 0)
     }
 
@@ -145,115 +150,31 @@ final class WorkoutSessionController {
     }
 
     func startWorkout(type: WorkoutType, targetSteps: Int?) async {
-        guard !isStartingSession else {
+        guard !isStartingSession, activeSession == nil else {
             if activeSession != nil {
                 isPresenting = true
             }
             return
         }
-        guard activeSession == nil else {
-            isPresenting = true
-            return
-        }
-
-        let awaitedOrphanCleanup: Bool
-        if let orphanedActivityCleanup {
-            let needsWait = !orphanCleanupCompleted
-            awaitedOrphanCleanup = needsWait
-            if needsWait {
-                isStartingSession = true
-                emitFormalTrace(action: "StartWorkoutEnter")
-            }
-            await orphanedActivityCleanup.value
-            self.orphanedActivityCleanup = nil
-            isStartingSession = false
-        } else {
-            awaitedOrphanCleanup = false
-            orphanCleanupCompleted = true
-        }
-        if !recoveryLookupSucceeded {
-            loadRecoverableSession()
-        }
-        guard recoveryLookupSucceeded, recoverableSession == nil else { return }
-        guard activeSession == nil else {
-            isPresenting = true
-            return
-        }
-
-        resetState()
-        let startTime = now()
-        let session = WorkoutSession(type: type, startTime: startTime)
-        modelContext.insert(session)
-
-        do {
-            try saveModelContext(modelContext)
-        } catch {
-            modelContext.delete(session)
-            lastError = .saveFailed(error.localizedDescription)
-            transition(.error(.unableToSave))
-            return
-        }
-
-        activeSession = session
-        workoutType = type
-        metrics = WorkoutMetrics.initial(startTime: startTime, targetSteps: targetSteps)
-        isExpeditionModeActive = isExpeditionModeEnabled()
-        accumulatedSteps = 0
-        accumulatedDistance = 0
-        transition(.start)
-        emitFormalTrace(action: awaitedOrphanCleanup ? "StartWorkoutResume" : "StartWorkoutEnter")
+        let awaitedCleanup = await awaitOrphanedActivityCleanup()
+        guard let session = beginSession(type: type, targetSteps: targetSteps) else { return }
+        emitFormalTrace(action: awaitedCleanup ? "StartWorkoutResume" : "StartWorkoutEnter")
         isPresenting = true
-
-        do {
-            try await healthKitService.requestAuthorization()
-        } catch {
-            Loggers.health.warning("workout.authorization_failed", metadata: ["error": error.localizedDescription])
-        }
-
-        guard isCurrentPreparingSession(session) else {
-            return
-        }
-
-        do {
-            try metricsSource.start(from: startTime)
-        } catch {
-            lastError = .unableToStart(error.localizedDescription)
-            transition(.error(.unableToStart))
-            discardSessionAfterFailure()
-            return
-        }
-
-        guard isCurrentPreparingSession(session) else {
-            metricsSource.stop()
-            return
-        }
-
-        transition(.prepared)
-        guard case .active = state else {
-            metricsSource.stop()
-            return
-        }
-        emitFormalTrace(action: "PromotePreparingToActive")
-        liveActivityManager.start(type: type)
-        await refreshMetrics()
-        guard !isTerminatingSession, case .active = state, activeSession?.id == session.id else {
-            return
-        }
-        startMetricsLoop(delayFirstRefresh: true)
+        await prepare(session)
     }
 
     func pauseWorkout() {
         guard !isTerminatingSession else { return }
         guard case .active = state else { return }
         captureLatestMetrics()
-        pauseStartedAt = now()
+        run.pauseStartedAt = now()
         if let metrics {
-            accumulatedSteps = metrics.steps
-            accumulatedDistance = metrics.distance
+            run.accumulatedSteps = metrics.steps
+            run.accumulatedDistance = metrics.distance
         }
         metricsSource.stop()
         updateTask?.cancel()
-        transition(.pause)
+        stateMachine.send(.pause)
         resetLiveActivityThrottle()
         emitFormalTrace(action: "PauseWorkout")
     }
@@ -270,12 +191,12 @@ final class WorkoutSessionController {
             return
         }
 
-        if let pauseStartedAt {
-            totalPausedDuration += max(resumedAt.timeIntervalSince(pauseStartedAt), 0)
-            self.pauseStartedAt = nil
+        if let pauseStartedAt = run.pauseStartedAt {
+            run.totalPausedDuration += max(resumedAt.timeIntervalSince(pauseStartedAt), 0)
+            run.pauseStartedAt = nil
         }
         lastError = nil
-        transition(.resume)
+        stateMachine.send(.resume)
         resetLiveActivityThrottle()
         emitFormalTrace(action: "ResumeWorkout")
         startMetricsLoop()
@@ -285,54 +206,27 @@ final class WorkoutSessionController {
         guard !isTerminatingSession else { return }
         guard let session = activeSession else {
             lastError = .sessionUnavailable
-            transition(.error(.unableToSave))
             return
         }
         isTerminatingSession = true
         defer { isTerminatingSession = false }
 
         let endTime = max(now(), session.startTime)
-        let previousEndTime = session.endTime
-        let previousUpdatedAt = session.updatedAt
-        let previousSteps = session.steps
-        let previousDistance = session.distance
-        let previousActiveCalories = session.activeCalories
-        let previousExportStateRaw = session.healthKitExportStateRaw
-        let previousExportIdentifier = session.healthKitExportIdentifier
-        let previousFailureAt = session.healthKitExportLastFailureAt
-        let previousErrorCode = session.healthKitExportLastErrorCode
-        captureLatestMetrics()
-        session.endTime = endTime
-        session.updatedAt = endTime
-
-        if let metrics {
-            session.steps = metrics.steps
-            session.distance = metrics.distance
-            session.activeCalories = metrics.calories
+        let saved = save(session, or: WorkoutSessionError.saveFailed) {
+            captureLatestMetrics()
+            session.endTime = endTime
+            session.updatedAt = endTime
+            if let metrics {
+                session.steps = metrics.steps
+                session.distance = metrics.distance
+                session.activeCalories = metrics.calories
+            }
+            markPendingExport(session)
         }
-        session.healthKitExportState = .pending
-        _ = session.stableHealthKitExportIdentifier
-        session.healthKitExportLastFailureAt = nil
-        session.healthKitExportLastErrorCode = nil
-
-        do {
-            try saveModelContext(modelContext)
-        } catch {
-            session.endTime = previousEndTime
-            session.updatedAt = previousUpdatedAt
-            session.steps = previousSteps
-            session.distance = previousDistance
-            session.activeCalories = previousActiveCalories
-            session.healthKitExportStateRaw = previousExportStateRaw
-            session.healthKitExportIdentifier = previousExportIdentifier
-            session.healthKitExportLastFailureAt = previousFailureAt
-            session.healthKitExportLastErrorCode = previousErrorCode
-            lastError = .saveFailed(error.localizedDescription)
-            return
-        }
+        guard saved else { return }
 
         await endLiveMetrics(discarded: false)
-        pauseStartedAt = nil
+        run.pauseStartedAt = nil
         lastError = nil
         resetLiveActivityThrottle()
         emitFormalTrace(action: "FinishWorkoutBegin")
@@ -347,7 +241,7 @@ final class WorkoutSessionController {
             distance: session.distance,
             activeCalories: session.activeCalories
         )
-        transition(.finish(summary: summary))
+        stateMachine.send(.finish(summary: summary))
         resetSession()
         isTerminatingSession = false
         emitFormalTrace(action: "FinishWorkoutCommit")
@@ -362,35 +256,13 @@ final class WorkoutSessionController {
         isTerminatingSession = true
         defer { isTerminatingSession = false }
 
-        let checkpoint = max(session.updatedAt, session.startTime)
-        let previousEndTime = session.endTime
-        let previousUpdatedAt = session.updatedAt
-        let previousExportStateRaw = session.healthKitExportStateRaw
-        let previousExportIdentifier = session.healthKitExportIdentifier
-        let previousFailureCount = session.healthKitExportFailureCountValue
-        let previousFailureAt = session.healthKitExportLastFailureAt
-        let previousErrorCode = session.healthKitExportLastErrorCode
-
-        session.endTime = checkpoint
-        session.updatedAt = checkpoint
-        session.healthKitExportState = .pending
-        _ = session.stableHealthKitExportIdentifier
-        session.healthKitExportLastFailureAt = nil
-        session.healthKitExportLastErrorCode = nil
-
-        do {
-            try saveModelContext(modelContext)
-        } catch {
-            session.endTime = previousEndTime
-            session.updatedAt = previousUpdatedAt
-            session.healthKitExportStateRaw = previousExportStateRaw
-            session.healthKitExportIdentifier = previousExportIdentifier
-            session.healthKitExportFailureCountValue = previousFailureCount
-            session.healthKitExportLastFailureAt = previousFailureAt
-            session.healthKitExportLastErrorCode = previousErrorCode
-            lastError = .saveFailed(error.localizedDescription)
-            return
+        let lastCheckpoint = max(session.updatedAt, session.startTime)
+        let saved = save(session, or: WorkoutSessionError.saveFailed) {
+            session.endTime = lastCheckpoint
+            session.updatedAt = lastCheckpoint
+            markPendingExport(session)
         }
+        guard saved else { return }
 
         await liveActivityManager.end(discarded: false)
         lastError = nil
@@ -407,59 +279,27 @@ final class WorkoutSessionController {
         isTerminatingSession = true
         defer { isTerminatingSession = false }
 
-        let discardedAt = now()
-        let previousDeletedAt = session.deletedAt
-        let previousUpdatedAt = session.updatedAt
-        session.deletedAt = discardedAt
-        session.updatedAt = discardedAt
-
-        do {
-            try saveModelContext(modelContext)
-        } catch {
-            session.deletedAt = previousDeletedAt
-            session.updatedAt = previousUpdatedAt
-            lastError = .discardFailed(error.localizedDescription)
-            return
-        }
+        guard softDelete(session) else { return }
 
         await liveActivityManager.end(discarded: true)
         lastError = nil
         loadRecoverableSession()
     }
 
-    nonisolated private static func errorCode(for error: any Error) -> String {
-        let nsError = error as NSError
-        return "\(nsError.domain):\(nsError.code)"
-    }
-
     func discardWorkout() async {
         guard !isTerminatingSession else { return }
         guard let session = activeSession else {
             lastError = .sessionUnavailable
-            transition(.error(.unableToSave))
             return
         }
         isTerminatingSession = true
         defer { isTerminatingSession = false }
 
-        let discardedAt = now()
-        let previousDeletedAt = session.deletedAt
-        let previousUpdatedAt = session.updatedAt
-        session.deletedAt = discardedAt
-        session.updatedAt = discardedAt
-
-        do {
-            try saveModelContext(modelContext)
-        } catch {
-            session.deletedAt = previousDeletedAt
-            session.updatedAt = previousUpdatedAt
-            lastError = .discardFailed(error.localizedDescription)
-            return
-        }
+        guard softDelete(session) else { return }
 
         await endLiveMetrics(discarded: true)
         lastError = nil
-        transition(.discard)
+        stateMachine.send(.discard)
         resetSession()
     }
 
@@ -505,7 +345,7 @@ final class WorkoutSessionController {
                 "isTerminating": .bool(isTerminatingSession),
                 "inFlightThrottleGen": .int(Int(inFlightThrottleGeneration)),
                 "throttleGen": .int(Int(liveActivityThrottleGeneration % 3) + 1),
-                "throttleSet": .bool(lastLiveActivityUpdateAt != nil),
+                "throttleSet": .bool(lastLiveActivityUpdate != nil),
                 "settledCompleted": .bool(settledCompleted)
             ]
         ))
@@ -536,30 +376,118 @@ private extension WorkoutSessionController {
         }
     }
 
-    func reconcileHealthKitExport(for session: WorkoutSession) async {
+    /// Returns whether a new workout had to wait for the previous launch's Live Activities to end.
+    func awaitOrphanedActivityCleanup() async -> Bool {
+        guard !orphanCleanupCompleted else { return false }
+        isStartingSession = true
+        defer { isStartingSession = false }
+        emitFormalTrace(action: "StartWorkoutEnter")
+        await orphanedActivityCleanup?.value
+        orphanedActivityCleanup = nil
+        return true
+    }
+
+    /// Persists a new session in `.preparing`, unless one is live or an unfinished one awaits recovery.
+    func beginSession(type: WorkoutType, targetSteps: Int?) -> WorkoutSession? {
+        if !recoveryLookupSucceeded {
+            loadRecoverableSession()
+        }
+        guard recoveryLookupSucceeded, recoverableSession == nil else { return nil }
+        guard activeSession == nil else {
+            isPresenting = true
+            return nil
+        }
+
+        resetState()
+        let startTime = now()
+        let session = WorkoutSession(type: type, startTime: startTime)
+        modelContext.insert(session)
+
         do {
-            switch try await healthKitService.saveWorkout(session) {
-            case let .exported(workoutID):
-                session.healthKitWorkoutID = workoutID
-                session.healthKitExportState = .exported
-                session.healthKitExportFailureCount = 0
-                session.healthKitExportLastFailureAt = nil
-                session.healthKitExportLastErrorCode = nil
-            case .deferred:
-                session.healthKitExportState = .pending
-            case .notRequired:
-                session.healthKitExportState = .notRequired
-                session.healthKitExportFailureCount = 0
-                session.healthKitExportLastFailureAt = nil
-                session.healthKitExportLastErrorCode = nil
-            }
+            try saveModelContext(modelContext)
+        } catch {
+            modelContext.delete(session)
+            lastError = .saveFailed(error.localizedDescription)
+            return nil
+        }
+
+        activeSession = session
+        workoutType = type
+        metrics = WorkoutMetrics.initial(startTime: startTime, targetSteps: targetSteps)
+        isExpeditionModeActive = isExpeditionModeEnabled()
+        stateMachine.send(.start)
+        return session
+    }
+
+    /// `.preparing` to `.active`: authorization, then metrics, then the Live Activity. Each suspension is
+    /// followed by a check that this session is still the one being prepared or running.
+    func prepare(_ session: WorkoutSession) async {
+        do {
+            try await healthKitService.requestAuthorization()
+        } catch {
+            Loggers.health.warning("workout.authorization_failed", metadata: ["error": error.localizedDescription])
+        }
+        guard isCurrentPreparingSession(session) else { return }
+
+        do {
+            try metricsSource.start(from: session.startTime)
+        } catch {
+            lastError = .unableToStart(error.localizedDescription)
+            stateMachine.send(.error(.unableToStart))
+            discardSessionAfterFailure()
+            return
+        }
+
+        stateMachine.send(.prepared)
+        emitFormalTrace(action: "PromotePreparingToActive")
+        liveActivityManager.start(type: session.type)
+        await refreshMetrics()
+        guard !isTerminatingSession, case .active = state, activeSession?.id == session.id else { return }
+        startMetricsLoop(delayFirstRefresh: true)
+    }
+
+    /// Applies `changes` and saves them. A failed save restores the session and reports `failure`.
+    func save(
+        _ session: WorkoutSession,
+        or failure: (String) -> WorkoutSessionError,
+        changes: () -> Void
+    ) -> Bool {
+        let checkpoint = WorkoutSessionCheckpoint(session)
+        changes()
+        do {
+            try saveModelContext(modelContext)
+            return true
+        } catch {
+            checkpoint.restore(session)
+            lastError = failure(error.localizedDescription)
+            return false
+        }
+    }
+
+    func softDelete(_ session: WorkoutSession) -> Bool {
+        let discardedAt = now()
+        return save(session, or: WorkoutSessionError.discardFailed) {
+            session.deletedAt = discardedAt
+            session.updatedAt = discardedAt
+        }
+    }
+
+    func markPendingExport(_ session: WorkoutSession) {
+        session.healthKitExportState = .pending
+        _ = session.stableHealthKitExportIdentifier
+        session.healthKitExportLastFailureAt = nil
+        session.healthKitExportLastErrorCode = nil
+    }
+
+    func reconcileHealthKitExport(for session: WorkoutSession) async {
+        let result: Result<HealthKitWorkoutSaveOutcome, any Error>
+        do {
+            result = .success(try await healthKitService.saveWorkout(session))
         } catch {
             Loggers.health.warning("workout.healthkit_save_failed", metadata: ["error": error.localizedDescription])
-            session.healthKitExportState = .pending
-            session.healthKitExportFailureCount += 1
-            session.healthKitExportLastFailureAt = now()
-            session.healthKitExportLastErrorCode = Self.errorCode(for: error)
+            result = .failure(error)
         }
+        session.applyHealthKitExport(result, at: now())
 
         if session.healthKitExportState != .pending || session.healthKitExportFailureCount > 0 {
             do {
@@ -571,11 +499,6 @@ private extension WorkoutSessionController {
                 lastError = .saveFailed(error.localizedDescription)
             }
         }
-    }
-
-    func transition(_ event: WorkoutEvent) {
-        stateMachine.send(event)
-        state = stateMachine.state
     }
 
     func startMetricsLoop(delayFirstRefresh: Bool = false) {
@@ -611,7 +534,7 @@ private extension WorkoutSessionController {
         if shouldPersistMetrics() {
             do {
                 try saveModelContext(modelContext)
-                lastPersistedAt = updateDate
+                run.lastPersistedAt = updateDate
             } catch {
                 Loggers.workouts.error("workout.metrics_save_failed", metadata: ["error": error.localizedDescription])
             }
@@ -632,8 +555,7 @@ private extension WorkoutSessionController {
             if throttleGen == liveActivityThrottleGeneration,
                !isTerminatingSession,
                case .active = state {
-                lastLiveActivityUpdateAt = updateDate
-                lastLiveActivityUpdateSteps = metrics.steps
+                lastLiveActivityUpdate = (updateDate, metrics.steps)
             }
             emitFormalTrace(action: "CommitLiveActivityUpdate")
         }
@@ -648,8 +570,8 @@ private extension WorkoutSessionController {
     func applyMetrics(from snapshot: PedometerSnapshot) -> WorkoutMetrics? {
         guard let session = activeSession, var metrics else { return nil }
 
-        let totalSteps = accumulatedSteps + snapshot.steps
-        let totalDistance = accumulatedDistance + snapshot.distance
+        let totalSteps = run.accumulatedSteps + snapshot.steps
+        let totalDistance = run.accumulatedDistance + snapshot.distance
         let calories = Double(totalSteps) * AppConstants.Metrics.caloriesPerStep
         lastError = nil
         metrics.steps = totalSteps
@@ -667,19 +589,18 @@ private extension WorkoutSessionController {
     }
 
     func shouldPersistMetrics() -> Bool {
-        guard let lastPersistedAt else { return true }
+        guard let lastPersistedAt = run.lastPersistedAt else { return true }
         return now().timeIntervalSince(lastPersistedAt) >= 60
     }
 
     func shouldUpdateLiveActivity(steps: Int, at updateDate: Date) -> Bool {
-        guard let lastLiveActivityUpdateAt, let lastLiveActivityUpdateSteps else { return true }
-        return updateDate.timeIntervalSince(lastLiveActivityUpdateAt) >= Self.liveActivityUpdateInterval ||
-            abs(steps - lastLiveActivityUpdateSteps) >= Self.liveActivityStepDelta
+        guard let last = lastLiveActivityUpdate else { return true }
+        return updateDate.timeIntervalSince(last.at) >= Self.liveActivityUpdateInterval ||
+            abs(steps - last.steps) >= Self.liveActivityStepDelta
     }
 
     func resetLiveActivityThrottle() {
-        lastLiveActivityUpdateAt = nil
-        lastLiveActivityUpdateSteps = nil
+        lastLiveActivityUpdate = nil
         liveActivityThrottleGeneration &+= 1
     }
 
@@ -704,20 +625,11 @@ private extension WorkoutSessionController {
         default: false
         }
         lastError = nil
-        pauseStartedAt = nil
-        totalPausedDuration = 0
-        lastPersistedAt = nil
-        accumulatedSteps = 0
-        accumulatedDistance = 0
-        lastLiveActivityUpdateAt = nil
-        lastLiveActivityUpdateSteps = nil
+        run = RunProgress()
+        lastLiveActivityUpdate = nil
         inFlightThrottleGeneration = 0
         isExpeditionModeActive = false
-        transition(.reset)
-        if state != .idle {
-            stateMachine = WorkoutStateMachine()
-            state = .idle
-        }
+        stateMachine = WorkoutStateMachine()
         if wasResettableTerminalState {
             emitFormalTrace(action: "ResetCompleted")
         }
@@ -730,14 +642,10 @@ private extension WorkoutSessionController {
         activeSession = nil
         workoutType = nil
         metrics = nil
-        pauseStartedAt = nil
-        totalPausedDuration = 0
-        lastPersistedAt = nil
-        accumulatedSteps = 0
-        accumulatedDistance = 0
+        run = RunProgress()
+        // A finish retired the throttle token when it began; a second bump here would skip one.
         if case .completed = state {
-            lastLiveActivityUpdateAt = nil
-            lastLiveActivityUpdateSteps = nil
+            lastLiveActivityUpdate = nil
         } else {
             resetLiveActivityThrottle()
         }
