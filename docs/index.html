@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#07110f" media="(prefers-color-scheme: dark)" data-scheme="dark">
 <!-- Each sha256 must match its inline block byte for byte, or the browser drops the block.
      After editing the script or the style, run Scripts/check-site.mjs: it prints the new values. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'sha256-7tatkmzbKFvmknhIzcnRbKOAI59NtnLD9NkMqmml2W4='; script-src 'sha256-Wep7ePJa/teH4ADVuRxwaKe2aH+eKkbjhTS9dLfGo8U='; object-src 'none'; base-uri 'none'; form-action 'self'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'sha256-7tatkmzbKFvmknhIzcnRbKOAI59NtnLD9NkMqmml2W4='; script-src 'sha256-zJ2QOYIF/8QqF8+dmp7xSoqgIf5AAEM0hEJEPrsv4VU='; object-src 'none'; base-uri 'none'; form-action 'self'">
 <script>
 const KEY = "aip-theme";
 const scheme = document.querySelector("[name=color-scheme]");
@@ -24,10 +24,14 @@ function apply(saved) {
   }
 }
 
-let saved = null;
-try { saved = localStorage.getItem(KEY); } catch {}
-apply(saved);
-addEventListener("storage", event => { if (event.key === KEY) apply(event.newValue); });
+// Another tab's event can arrive after a newer choice in this one, so it is only a reason to read again.
+function applySaved() {
+  let saved = null;
+  try { saved = localStorage.getItem(KEY); } catch {}
+  apply(saved);
+}
+applySaved();
+addEventListener("storage", event => { if (event.key === KEY) applySaved(); });
 
 addEventListener("click", ({ target }) => {
   if (target.closest("#theme")) {

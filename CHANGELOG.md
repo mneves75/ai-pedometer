@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Two open tabs of the site could end up with different themes when one was clicked twice before it heard from the other.
+
 ## [1.2.0] - 2026-12-24
 
 Build 77. Build 76 stayed in internal TestFlight. The app now works out every number, trend, target and headline itself. The on-device model may only reword one sentence of advice, a plan or a reminder.

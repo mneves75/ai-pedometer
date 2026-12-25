@@ -5,16 +5,16 @@ open gaps only. Procedures live in [docs/agents/](docs/agents/), engineering fai
 modes in [FOR_YOU_KNOW.md](FOR_YOU_KNOW.md), and release history in
 [CHANGELOG.md](CHANGELOG.md). Delete entries here when the source contradicts them.
 
-## Current state (2026-12-24)
+## Current state (2026-12-25)
 
 - Source 1.2.0 (77). The app computes every number, trend, target and suggestion. The on-device model may only reword one sentence, plan words or a reminder, and only for step users. Only the AI Coach needs Apple Intelligence. Measurements and open gaps are in the [journal](memory/2026-12-24.md).
 - [Formal verification](formal/README.md) covers 12 finite models and 28 independent negative controls.
 - **1.2.0 (77) is `WAITING_FOR_REVIEW`** (submitted 2026-12-24 19:13 UTC): version `44bad3c8-860d-4255-9879-729793c74194`, build `02f32066-3e54-4bb2-9c86-625b42e023e5`, submission `72bffae7-2146-491d-bce8-90b3ac3c9af0`. Apple publishes it on approval with the 7-day phased release. Archived from `644c871`, tag `v1.2.0-beta2`. After Apple publishes it, tag `v1.2.0` on `644c871`. Until then 1.1.2 is the live version.
 - Build 76 (`v1.2.0-beta1`) stayed in internal TestFlight: on iPad a pushed screen stayed on top after another sidebar item was chosen.
-- Not done: the install on the owner's iPhone (unreachable all day), and every check that needs a physical device.
-- Production waivers for `644c871` until 2027-01-23, by the owner: `gate:audit`, `SEC-12`, `SEC-16`, `SEC-17`, `SEC-20`, `SEC-21`, `CMP-06`. `master` has no branch protection, because the `protect` ruleset targets no branch.
-- The hosted privacy policy lives in another repository and does not mention that an imported GPX route stays on the phone until the user removes it. Needs the owner.
-- The site's theme switch can leave two open tabs disagreeing (steps in the journal). Needs the owner's decision before any change.
+- The archived 1.2.0 (77) binary runs on the owner's iPhone, installed over 1.1.3 on 2026-12-25. Not done: the checks that need a person and a device ([journal](memory/2026-12-25.md)).
+- Production waivers for `644c871` until 2027-01-23, by the owner: `gate:audit`, `SEC-12`, `SEC-16`, `SEC-17`, `SEC-20`, `SEC-21`, `CMP-06`.
+- `master` takes changes only by pull request since 2026-12-25 (ruleset `protect`): no direct push, force-push or deletion. No approval or check is required, because there is one maintainer and GitHub may not start a run.
+- The hosted privacy policy lives in the conhecendotudo.com.br repository. The text about imported GPX routes and Apple's map is in a pull request there, and only the owner deploys that site.
 
 ## Previous state (2026-12-12)
 

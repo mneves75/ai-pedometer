@@ -222,6 +222,15 @@ async function checkIndex(tab, { width, scheme }) {
     assert.equal(await page.evaluate(() => localStorage.getItem("aip-theme")), expected === scheme ? null : expected);
     await expectStill(`theme switched to ${expected}`);
   }
+  // A message from another tab only says that the theme changed. It can arrive after a newer choice in this tab,
+  // so what is saved decides, not the value in the message.
+  for (const [saved, message, expected] of [[other, other, other], [null, null, scheme], [null, other, scheme]]) {
+    await page.evaluate(([value, newValue]) => {
+      value ? localStorage.setItem("aip-theme", value) : localStorage.removeItem("aip-theme");
+      dispatchEvent(new StorageEvent("storage", { key: "aip-theme", newValue }));
+    }, [saved, message]);
+    assert.equal(await bodyColor(), textColor[expected], `another tab said ${message} while ${saved} is saved`);
+  }
   if (hasMenu) {
     await menu.click();
     await nav.waitFor();
