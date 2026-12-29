@@ -7,9 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-29
+
+Build 78. Engineering overhaul across formal state verification, runtime latency hillclimbing, SwiftUI polish, CI sharding, and marketing site optimization.
+
 ### Fixed
 
 - Two open tabs of the site could end up with different themes when one was clicked twice before it heard from the other.
+- Concurrent `HealthKitSyncService` runs (`performColdStartSync`, `performIncrementalSync`, `performPullToRefresh`, `reconcilePendingWorkoutExports`) are now serialized in FIFO order via `syncChain` and retire pre-toggle reads via `syncGeneration` / `invalidatePendingSyncs()`. Cancelled queued callers wait for their predecessor before aborting with `CancellationError` so newer runs never overlap.
+- `TrainingPlanService` now clamps `daysPerWeek` to `1...7` and blocks invalid transitions from completed, abandoned, or deleted plans.
+- Completing onboarding now calls `reconcileReminders()` immediately alongside startup completion.
+- `ActiveWorkoutView` elapsed timer now ticks live every second via an isolated `TimelineView(.periodic(from: .now, by: 1))` only while active, and stays centered (`maxWidth: 560`) on wide iPad layouts.
+- `AboutView` and `ActiveWorkoutView` now queue sequential alerts via `ReplacingAlertQueue<Item>` instead of dropping replacement errors arriving while an alert is visible.
+- `WorkoutsView` relaxes line limits at Accessibility Dynamic Type sizes; `AboutView.LinkRow` enforces `44pt` minimum touch height.
+
+### Changed
+
+- Hot-path runtime hillclimb (median of 3 direct `HillclimbRuntimeBenchmarks` runs vs `80b3ece` baseline, 15 samples per workload):
+  - `formatters_ms`: `17.847 → 1.268 ms` (`-92.9%`, `14.07×`) via cached `LengthFormatters` and 5-digit-grouping-probed `Int64` `FastTemplate` with Foundation fallback near half-way ties and dynamic precision ranges (`es_ES` verified).
+  - `plan_decode_ms`: `8.610 → 2.282 ms` (`-73.5%`, `3.77×`) via single `weeklyTargetsJSON` decode in `TrainingPlanRecord.currentWeekTarget`.
+  - `markdown_plain_ms`: `7.206 → 2.461 ms` (`-65.8%`, `2.93×`) via linear UTF-8 `isPlainProse(_:)` fast path preserving paragraph `PresentationIntent` and rejecting `www.<digits>` / `www.<non-ASCII>` (`markdown_ptbr_ms`: `1.886 ms`, `markdown_emoji_ms`: `1.812 ms`, no `80b3ece` baseline).
+  - `summary_dates_ms`: `5.356 → 1.670 ms` (`-68.8%`, `3.21×`) via bounded 64-entry `OSAllocatedUnfairLock` cache in `DailyStepSummary` (floored reference seconds via `.rounded(.down)`).
+  - `healthkit_tool_ms`: `23.123 → 10.187 ms` (`-55.9%`, `2.27×`) by hoisting the localized day template outside `summaries.map`.
+  - `GPXRouteParser` computes distance and elevation gain/loss streaming with per-segment subtotal flushing inside `GPXParserDelegate` (`gpx_50k_ms`: `141.588 ms` median of 3×15 samples for 50,000 points; no `80b3ece` baseline).
+- Expanded [formal verification](formal/README.md) from 12 models / 28 negative controls to **15 finite EveryState TLA+ specs / 36 rejected mutants** (adding `AppStartupLifecycle`, `HealthKitSyncSerialization` matching post-read MainActor ordering + `syncGeneration`, and `TrainingPlanLifecycle` with `abandoned` and `AtMostOneCreate`).
+- Decomposed `CoachService.respond` (`cccc` cognitive `30 → 4`; `consumeStream` uses `inout String` so thrown stream errors retain partial responses), `MetricKitService.processDiagnosticPayload`, and `Scripts/validate-release-artifact.py` (`44 → 21`, Python 3.9 compatible via `from __future__ import annotations`).
+- Sharded `.github/workflows/ci.yml` `ios` job into 4 parallel jobs (`ios-unit`, `ios-ui-1`, `ios-ui-2`, `ipad-sidebar`) verified by `Scripts/tests/verify-ci-ui-shards.sh` (ignores YAML comments; commented-selector negative control), and added `COMPILER_INDEX_STORE_ENABLE=NO DEBUG_INFORMATION_FORMAT=dwarf` to simulator/watchOS builds.
+- Added differential and property tests (`FormattersTests`, `AIChatMarkdownTests`, `ReplacingAlertQueueTests`, `GPXAndRoutePropertyTests`, `TrainingPlanRecordTests`, `HealthKitSyncServiceTests`).
+- Refreshed `docs/` screenshots for `1.2.1 (build 78)` (`300×652` AVIFs `20,133 → 19,248 B`, `-4.4%`), compressed `og-image.png` (`163,375 → 71,843 B`, `-56.0%`), and applied `modern-web-guidance` updates (`aria-controls`, discrete popover transition, `loading="lazy" fetchpriority="low" decoding="async"`, `tabular-nums`). Verified 8/8 width×theme combos with 0 shifts/errors (phone rx `9,489 → 9,463 B`, desktop rx `18,620 → 17,502 B`, walkthrough rx `32,318 → 31,407 B`).
+- Bumped `pnpm` `12.30.1 → 12.31.0` (`0` audit vulnerabilities).
 
 ## [1.2.0] - 2026-12-24
 

@@ -603,6 +603,104 @@ struct StateMachineRaceReproducerTests {
 
         #expect(store.purchaseState == .success)
     }
+
+    @Test("Concurrent HealthKitSyncService pull-to-refresh calls serialize and never insert duplicate DailyStepRecord rows")
+    func concurrentHealthKitSyncCreatesNoDuplicateDailyRecords() async throws {
+        let persistence = PersistenceController(inMemory: true)
+        let context = persistence.container.mainContext
+        let goalService = GoalService(persistence: persistence)
+        let testDefaults = TestUserDefaults()
+        defer { testDefaults.reset() }
+        testDefaults.defaults.set(true, forKey: AppConstants.UserDefaultsKeys.healthKitSyncEnabled)
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(secondsFromGMT: 0))
+        let day = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 28)))
+        let entered = ReproLatch()
+        let secondQueued = ReproLatch()
+        let release = ReproLatch()
+        let healthKit = OverlappingSyncHealthKitService(
+            day: day,
+            onFetch: { callIndex in
+                if callIndex == 1 {
+                    entered.signal()
+                    await release.wait()
+                }
+            }
+        )
+        let service = HealthKitSyncService(
+            healthKitService: healthKit,
+            modelContext: context,
+            goalService: goalService,
+            userDefaults: testDefaults.defaults,
+            calendar: calendar,
+            now: { day }
+        )
+        var enterCount = 0
+        service.onEnterSerialized = {
+            enterCount += 1
+            if enterCount == 2 {
+                secondQueued.signal()
+            }
+        }
+
+        let first = Task { try await service.performPullToRefresh() }
+        let firstEntered = await entered.wait()
+        #expect(firstEntered)
+        let second = Task { try await service.performPullToRefresh() }
+        let didQueueSecond = await secondQueued.wait()
+        #expect(didQueueSecond)
+        release.signal()
+        try await first.value
+        try await second.value
+
+        let records = try context.fetch(FetchDescriptor<DailyStepRecord>())
+        #expect(enterCount == 2)
+        #expect(healthKit.maxConcurrentFetches == 1)
+        #expect(records.count == 1)
+    }
+}
+
+@MainActor
+private final class OverlappingSyncHealthKitService: HealthKitServiceProtocol {
+    private let day: Date
+    private let onFetch: @MainActor (Int) async -> Void
+    private var activeFetches = 0
+    private var fetchCount = 0
+    private(set) var maxConcurrentFetches = 0
+
+    init(day: Date, onFetch: @escaping @MainActor (Int) async -> Void) {
+        self.day = day
+        self.onFetch = onFetch
+    }
+
+    func requestAuthorization() async throws {}
+    func fetchTodaySteps() async throws -> Int { 0 }
+    func fetchSteps(from _: Date, to _: Date) async throws -> Int { 0 }
+    func fetchWheelchairPushes(from _: Date, to _: Date) async throws -> Int { 0 }
+    func fetchDistance(from _: Date, to _: Date) async throws -> Double { 0 }
+    func fetchWheelchairDistance(from _: Date, to _: Date) async throws -> Double { 0 }
+    func fetchFloors(from _: Date, to _: Date) async throws -> Int { 0 }
+    func fetchLatestHeartRateSample(from _: Date, to _: Date) async throws -> HeartRateSample? { nil }
+    func fetchDailySummaries(
+        days _: Int, activityMode _: ActivityTrackingMode, distanceMode _: DistanceEstimationMode,
+        manualStepLength _: Double, dailyGoal _: Int
+    ) async throws -> [DailyStepSummary] { [] }
+    func fetchDailySummaries(
+        from _: Date, to _: Date, activityMode _: ActivityTrackingMode,
+        distanceMode _: DistanceEstimationMode, manualStepLength _: Double, dailyGoal: Int
+    ) async throws -> [DailyStepSummary] {
+        fetchCount += 1
+        let index = fetchCount
+        activeFetches += 1
+        maxConcurrentFetches = max(maxConcurrentFetches, activeFetches)
+        defer { activeFetches -= 1 }
+        await onFetch(index)
+        return [DailyStepSummary(date: day, steps: 4_000 + index, distance: 3_000, floors: 2, calories: 160, goal: dailyGoal)]
+    }
+    func saveWorkout(_: WorkoutSession) async throws -> HealthKitWorkoutSaveOutcome {
+        .exported(UUID())
+    }
 }
 
 @MainActor

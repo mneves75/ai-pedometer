@@ -5,7 +5,12 @@ open gaps only. Procedures live in [docs/agents/](docs/agents/), engineering fai
 modes in [FOR_YOU_KNOW.md](FOR_YOU_KNOW.md), and release history in
 [CHANGELOG.md](CHANGELOG.md). Delete entries here when the source contradicts them.
 
-## Current state (2026-12-26)
+## Current state (2026-12-29)
+
+- Source **1.2.1 (78)**. Formal verification covers **15 finite models and 36 independent negative controls** (`AppStartupLifecycle`, `HealthKitSyncSerialization`, `TrainingPlanLifecycle` added in `1.2.1`). Full overhaul evidence, Round 1 review remediation, and benchmarks are in [memory/2026-12-28.md](memory/2026-12-28.md) and [ExecPlan](agent_planning/2026-12-28-overhaul-1-2-1.md).
+- **1.2.0 (77) remains `WAITING_FOR_REVIEW`** (submitted 2026-12-24 19:13 UTC): version `44bad3c8-860d-4255-9879-729793c74194`, build `02f32066-3e54-4bb2-9c86-625b42e023e5`, submission `72bffae7-2146-491d-bce8-90b3ac3c9af0`. Do NOT cancel it; `1.2.1 (78)` ships to Internal TestFlight only (`v1.2.1-beta1`).
+
+## Previous state (2026-12-26)
 
 - Source 1.2.0 (77). The app computes every number, trend, target and suggestion. The on-device model may only reword one sentence, plan words or a reminder, and only for step users. Only the AI Coach needs Apple Intelligence. Measurements and open gaps are in the [journal](memory/2026-12-24.md).
 - [Formal verification](formal/README.md) covers 12 finite models and 28 independent negative controls.

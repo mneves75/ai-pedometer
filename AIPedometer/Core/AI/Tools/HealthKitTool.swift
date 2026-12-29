@@ -74,10 +74,15 @@ struct HealthKitDataTool: Tool, Sendable {
         let activity = unitName.capitalized
         let met = L10n.localized("Goal Met", comment: "AI tool goal status when met")
         let missed = L10n.localized("Goal Not Met", comment: "AI tool goal status when not met")
+        let dayTemplate = L10n.localized(
+            "Date: %@\n%@: %@\nDistance: %@\nFloors: %lld\nCalories: %@\nGoal: %@ %@\nStatus: %@",
+            comment: "One day of activity for the on-device coach"
+        )
+        let locale = Locale.autoupdatingCurrent
         let lines = summaries.map { summary in
-            Localization.format(
-                "Date: %@\n%@: %@\nDistance: %@\nFloors: %lld\nCalories: %@\nGoal: %@ %@\nStatus: %@",
-                comment: "One day of activity for the on-device coach",
+            String(
+                format: dayTemplate,
+                locale: locale,
                 summary.dateString,
                 activity, Formatters.stepCountString(summary.steps),
                 Formatters.distanceString(meters: summary.distance),

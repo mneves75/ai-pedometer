@@ -154,21 +154,34 @@ struct HillclimbRuntimeBenchmarks {
             dateSamples.append(threadCPUTimeNanoseconds() - t0)
         }
 
-        // 5. Markdown renderer (non-HTML prose hot path)
+        // 5. Markdown renderer (non-HTML prose hot paths: ASCII, pt-BR, emoji)
         let renderer = AttributedStringRenderer()
         let plainDoc = try AIChatMarkdown.parseDocument(
             from: "Great steady pace today with 7,450 steps and a 4-day streak ahead of target."
         )
-        var mdSamples: [UInt64] = []
-        var mdSink = 0
-        for _ in 0..<runs {
-            let t0 = threadCPUTimeNanoseconds()
-            for _ in 0..<300 {
-                let out = renderer.render(plainDoc, style: AIChatMarkdown.style)
-                mdSink &+= out.characters.count
+        let ptbrDoc = try AIChatMarkdown.parseDocument(
+            from: "Parabéns, você atingiu 7.500 passos hoje."
+        )
+        let emojiDoc = try AIChatMarkdown.parseDocument(
+            from: "Nice walk 🏃‍♀️ well-paced and steady."
+        )
+        func measureMarkdown(_ doc: MarkdownDocument) -> (samples: [UInt64], sink: Int) {
+            var samples: [UInt64] = []
+            var sink = 0
+            for _ in 0..<runs {
+                let t0 = threadCPUTimeNanoseconds()
+                for _ in 0..<300 {
+                    let out = renderer.render(doc, style: AIChatMarkdown.style)
+                    sink &+= out.characters.count
+                }
+                samples.append(threadCPUTimeNanoseconds() - t0)
             }
-            mdSamples.append(threadCPUTimeNanoseconds() - t0)
+            return (samples, sink)
         }
+        let mdASCII = measureMarkdown(plainDoc)
+        let mdPtBR = measureMarkdown(ptbrDoc)
+        let mdEmoji = measureMarkdown(emojiDoc)
+        let mdSink = mdASCII.sink &+ mdPtBR.sink &+ mdEmoji.sink
 
         // 6. HealthKitDataTool call latency
         let toolHK = MockHealthKitService()
@@ -192,7 +205,24 @@ struct HillclimbRuntimeBenchmarks {
             toolSamples.append(threadCPUTimeNanoseconds() - t0)
         }
 
-        #expect(formatSink > 0 && planSink > 0 && dateSink > 0 && mdSink > 0 && toolSink > 0)
+        // 7. 50k-point GPX streaming parse latency (15 samples matching other workloads)
+        let gpxPoints = (0..<50_000).map { idx in
+            let lat = 37.7 + Double(idx % 500) * 0.0001
+            let lon = -122.4 + Double(idx / 500) * 0.0001
+            let ele = 10.0 + Double(idx % 100) * 0.5
+            return "<trkpt lat=\"\(lat)\" lon=\"\(lon)\"><ele>\(ele)</ele></trkpt>"
+        }.joined()
+        let gpx50kData = Data("<gpx version=\"1.1\"><trk><trkseg>\(gpxPoints)</trkseg></trk></gpx>".utf8)
+        var gpxSamples: [UInt64] = []
+        var gpxSink = 0
+        for _ in 0..<runs {
+            let t0 = threadCPUTimeNanoseconds()
+            let parsed = try GPXRouteParser.parse(data: gpx50kData, sourceFilename: "bench.gpx")
+            gpxSamples.append(threadCPUTimeNanoseconds() - t0)
+            gpxSink &+= parsed.pointCount
+        }
+
+        #expect(formatSink > 0 && planSink > 0 && dateSink > 0 && mdSink > 0 && toolSink > 0 && gpxSink == 50_000 * runs)
 
         let payload: [String: Any] = [
             "cold_fetch_steps": coldMetrics.fetchSteps,
@@ -209,8 +239,11 @@ struct HillclimbRuntimeBenchmarks {
             "formatters_ms": (medianMilliseconds(formatSamples) * 1000).rounded() / 1000,
             "plan_decode_ms": (medianMilliseconds(planSamples) * 1000).rounded() / 1000,
             "summary_dates_ms": (medianMilliseconds(dateSamples) * 1000).rounded() / 1000,
-            "markdown_plain_ms": (medianMilliseconds(mdSamples) * 1000).rounded() / 1000,
-            "healthkit_tool_ms": (medianMilliseconds(toolSamples) * 1000).rounded() / 1000
+            "markdown_plain_ms": (medianMilliseconds(mdASCII.samples) * 1000).rounded() / 1000,
+            "markdown_ptbr_ms": (medianMilliseconds(mdPtBR.samples) * 1000).rounded() / 1000,
+            "markdown_emoji_ms": (medianMilliseconds(mdEmoji.samples) * 1000).rounded() / 1000,
+            "healthkit_tool_ms": (medianMilliseconds(toolSamples) * 1000).rounded() / 1000,
+            "gpx_50k_ms": (medianMilliseconds(gpxSamples) * 1000).rounded() / 1000
         ]
         let jsonData = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
         let jsonString = String(decoding: jsonData, as: UTF8.self)

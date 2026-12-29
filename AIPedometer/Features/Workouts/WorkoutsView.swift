@@ -7,6 +7,7 @@ struct WorkoutsView: View {
     @AppStorage(AppConstants.UserDefaultsKeys.activityTrackingMode) private var activityModeRaw = ActivityTrackingMode.steps.rawValue
     @AppStorage(AppConstants.UserDefaultsKeys.expeditionModeEnabled) private var expeditionModeEnabled = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(StepTrackingService.self) private var trackingService
     @Environment(WorkoutSessionController.self) private var workoutController
 
@@ -416,7 +417,7 @@ struct WorkoutsView: View {
                         Text(activePlan.name)
                             .font(DesignTokens.Typography.footnote)
                             .foregroundStyle(DesignTokens.Colors.textSecondary)
-                            .lineLimit(1)
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                     }
                 }
 
@@ -642,12 +643,12 @@ private struct ImportedRouteSummary: View {
                     Text(route.name)
                         .font(DesignTokens.Typography.subheadline.weight(.semibold))
                         .foregroundStyle(DesignTokens.Colors.textPrimary)
-                        .lineLimit(1)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
 
                     Text(route.sourceFilename)
                         .font(DesignTokens.Typography.caption)
                         .foregroundStyle(DesignTokens.Colors.textTertiary)
-                        .lineLimit(1)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                 }
 
                 Spacer()

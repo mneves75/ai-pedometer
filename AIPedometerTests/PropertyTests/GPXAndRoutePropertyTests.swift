@@ -34,6 +34,16 @@ struct GPXAndRoutePropertyTests {
         }
     }
 
+    @Test("Per-segment floating-point accumulation preserves exact elevation gain parity across segment joins")
+    func multiPointSegmentElevationGainParity() throws {
+        let seg1 = "<trkseg><trkpt lat=\"0\" lon=\"0\"><ele>0</ele></trkpt><trkpt lat=\"0\" lon=\"0.01\"><ele>1</ele></trkpt></trkseg>"
+        let seg2 = "<trkseg><trkpt lat=\"0\" lon=\"0.02\"><ele>0</ele></trkpt><trkpt lat=\"0\" lon=\"0.03\"><ele>0.1</ele></trkpt><trkpt lat=\"0\" lon=\"0.04\"><ele>0.2</ele></trkpt></trkseg>"
+        let p1 = try GPXRouteParser.parse(data: Data("<gpx version=\"1.1\"><trk>\(seg1)</trk></gpx>".utf8), sourceFilename: "s1.gpx")
+        let p2 = try GPXRouteParser.parse(data: Data("<gpx version=\"1.1\"><trk>\(seg2)</trk></gpx>".utf8), sourceFilename: "s2.gpx")
+        let joined = try GPXRouteParser.parse(data: Data("<gpx version=\"1.1\"><trk>\(seg1)\(seg2)</trk></gpx>".utf8), sourceFilename: "joined.gpx")
+        #expect(joined.elevationGainMeters == p1.elevationGainMeters + p2.elevationGainMeters)
+    }
+
     @Test("Valid multi-segment GPX inputs produce finite non-negative route metrics and ignore extension tracks")
     func validGeneratedGPXProducesFiniteNonNegativeMetrics() throws {
         for seed: UInt64 in 1...80 {
@@ -101,6 +111,20 @@ struct GPXAndRoutePropertyTests {
             } catch {
                 Issue.record("Seed \(seed) threw unexpected error type: \(error)")
             }
+        }
+    }
+
+    @Test("boundedRouteName caps Unicode scalars including combining-mark floods")
+    func boundedRouteNameCapsUnicodeScalars() {
+        let combining = String(repeating: "\u{0301}", count: 1_000)
+        for seed: UInt64 in 1...30 {
+            var rng = SeededGenerator(seed: seed)
+            let prefixLen = rng.nextInt(in: 1...250)
+            let input = String(repeating: "a", count: prefixLen) + combining + "tail"
+            let bounded = GPXRouteParser.boundedRouteName(input)
+            #expect(bounded.unicodeScalars.count <= 200)
+            #expect(bounded.unicodeScalars.count == min(input.unicodeScalars.count, 200))
+            #expect(bounded.unicodeScalars.elementsEqual(input.unicodeScalars.prefix(200)))
         }
     }
 }

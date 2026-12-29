@@ -114,20 +114,7 @@ enum GPXRouteParser {
             throw GPXRouteParserError.noRoutePoints
         }
 
-        var distanceMeters = 0.0
-        var elevationGain = 0.0
-        var elevationLoss = 0.0
-        let segmentStarts = delegate.segmentStarts
-        for segmentIndex in segmentStarts.indices {
-            let start = segmentStarts[segmentIndex]
-            let end = segmentIndex + 1 < segmentStarts.count ? segmentStarts[segmentIndex + 1] : points.count
-            let segment = points[start..<end]
-            distanceMeters += routeDistance(segment)
-            let change = elevationChange(segment)
-            elevationGain += change.gain
-            elevationLoss += change.loss
-        }
-        let preview = previewPoints(from: points, segmentStarts: segmentStarts)
+        let preview = previewPoints(from: points, segmentStarts: delegate.segmentStarts)
         let fallbackName = boundedRouteName(
             sourceFilename.replacingOccurrences(of: ".gpx", with: "", options: .caseInsensitive)
         )
@@ -138,31 +125,16 @@ enum GPXRouteParser {
             importedAt: now,
             pointCount: points.count,
             waypointCount: delegate.waypointCount,
-            distanceMeters: distanceMeters,
-            elevationGainMeters: elevationGain,
-            elevationLossMeters: elevationLoss,
-            estimatedDuration: estimatedDuration(distanceMeters: distanceMeters, elevationGainMeters: elevationGain),
+            distanceMeters: delegate.distanceMeters,
+            elevationGainMeters: delegate.elevationGainMeters,
+            elevationLossMeters: delegate.elevationLossMeters,
+            estimatedDuration: estimatedDuration(
+                distanceMeters: delegate.distanceMeters,
+                elevationGainMeters: delegate.elevationGainMeters
+            ),
             previewPoints: preview.points,
             previewSegmentLengths: preview.segmentLengths
         )
-    }
-
-    private static func routeDistance(_ points: ArraySlice<RouteCoordinate>) -> Double {
-        zip(points, points.dropFirst()).reduce(0) { total, pair in
-            total + distanceMeters(from: pair.0, to: pair.1)
-        }
-    }
-
-    private static func elevationChange(_ points: ArraySlice<RouteCoordinate>) -> (gain: Double, loss: Double) {
-        zip(points, points.dropFirst()).reduce(into: (gain: 0.0, loss: 0.0)) { totals, pair in
-            guard let previous = pair.0.elevationMeters, let current = pair.1.elevationMeters else { return }
-            let delta = current - previous
-            if delta > 0 {
-                totals.gain += delta
-            } else {
-                totals.loss += abs(delta)
-            }
-        }
     }
 
     private static func estimatedDuration(distanceMeters: Double, elevationGainMeters: Double) -> TimeInterval {
@@ -202,7 +174,7 @@ enum GPXRouteParser {
         return (sampledPoints, lengths)
     }
 
-    private static func distanceMeters(from start: RouteCoordinate, to end: RouteCoordinate) -> Double {
+    fileprivate static func distanceMeters(from start: RouteCoordinate, to end: RouteCoordinate) -> Double {
         let earthRadiusMeters = 6_371_000.0
         let startLatitude = start.latitude * .pi / 180
         let endLatitude = end.latitude * .pi / 180
@@ -238,10 +210,17 @@ private final class GPXParserDelegate: NSObject, XMLParserDelegate {
     private var waypointDepth = 0
     private var extensionsDepth = 0
     private var startsNewSegment = true
+    private var previousPointInSegment: RouteCoordinate?
+    private var segmentDistance = 0.0
+    private var segmentElevationGain = 0.0
+    private var segmentElevationLoss = 0.0
 
     private(set) var routeName: String?
     private(set) var points: [RouteCoordinate] = []
     private(set) var segmentStarts: [Int] = []
+    private(set) var distanceMeters = 0.0
+    private(set) var elevationGainMeters = 0.0
+    private(set) var elevationLossMeters = 0.0
     private(set) var waypointCount = 0
     private(set) var aborted = false
     private(set) var abortedForDTD = false
@@ -285,7 +264,9 @@ private final class GPXParserDelegate: NSObject, XMLParserDelegate {
 
         switch elementName {
         case "trk", "trkseg", "rte":
+            flushSegmentMetrics()
             startsNewSegment = true
+            previousPointInSegment = nil
         case "trkpt", "rtept":
             guard let latitude = Self.parseCoordinate(attributeDict["lat"], range: -90...90),
                   let longitude = Self.parseCoordinate(attributeDict["lon"], range: -180...180) else {
@@ -353,27 +334,56 @@ private final class GPXParserDelegate: NSObject, XMLParserDelegate {
                     textBufferCount = 0
                     return
                 }
-                if startsNewSegment {
-                    segmentStarts.append(points.count)
-                    startsNewSegment = false
-                }
-                points.append(RouteCoordinate(
+                let point = RouteCoordinate(
                     latitude: currentPoint.latitude,
                     longitude: currentPoint.longitude,
                     elevationMeters: currentPoint.elevationMeters
-                ))
+                )
+                if startsNewSegment {
+                    segmentStarts.append(points.count)
+                    startsNewSegment = false
+                    previousPointInSegment = nil
+                } else if let previous = previousPointInSegment {
+                    segmentDistance += GPXRouteParser.distanceMeters(from: previous, to: point)
+                    if let previousElevation = previous.elevationMeters,
+                       let currentElevation = point.elevationMeters {
+                        let delta = currentElevation - previousElevation
+                        if delta > 0 {
+                            segmentElevationGain += delta
+                        } else {
+                            segmentElevationLoss += abs(delta)
+                        }
+                    }
+                }
+                previousPointInSegment = point
+                points.append(point)
             }
             currentPoint = nil
         case "wpt":
             waypointDepth = max(waypointDepth - 1, 0)
         case "trk", "trkseg", "rte":
+            flushSegmentMetrics()
             startsNewSegment = true
+            previousPointInSegment = nil
         default:
             break
         }
 
         textBuffer = ""
         textBufferCount = 0
+    }
+
+    func parserDidEndDocument(_ parser: XMLParser) {
+        flushSegmentMetrics()
+    }
+
+    private func flushSegmentMetrics() {
+        distanceMeters += segmentDistance
+        elevationGainMeters += segmentElevationGain
+        elevationLossMeters += segmentElevationLoss
+        segmentDistance = 0.0
+        segmentElevationGain = 0.0
+        segmentElevationLoss = 0.0
     }
 
     func parser(

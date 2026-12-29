@@ -5,11 +5,11 @@ struct ActiveWorkoutView: View {
     @Environment(WorkoutSessionController.self) private var workoutController
     @State private var showEndConfirmation = false
     @State private var showDiscardConfirmation = false
+    @State private var errorQueue = ReplacingAlertQueue<WorkoutSessionError>()
     @ScaledMetric(relativeTo: .largeTitle) private var heroElapsedSize: CGFloat = 56
     @ScaledMetric(relativeTo: .title) private var heroStepsSize: CGFloat = 36
 
     var body: some View {
-        @Bindable var workoutController = workoutController
         ScrollView {
             VStack(spacing: DesignTokens.Spacing.xl) {
                 heroCockpit
@@ -19,6 +19,8 @@ struct ActiveWorkoutView: View {
                     targetProgressSection(targetSteps: targetSteps)
                 }
             }
+            .frame(maxWidth: 560)
+            .frame(maxWidth: .infinity)
             .padding(.horizontal, DesignTokens.Spacing.mdPlus)
             .padding(.top, DesignTokens.Spacing.lg)
             .padding(.bottom, DesignTokens.Spacing.xl)
@@ -29,6 +31,8 @@ struct ActiveWorkoutView: View {
         }
         .safeAreaInset(edge: .bottom) {
             actionButtons
+                .frame(maxWidth: 560)
+                .frame(maxWidth: .infinity)
                 .padding(.horizontal, DesignTokens.Spacing.mdPlus)
                 .padding(.top, DesignTokens.Spacing.sm)
                 .padding(.bottom, DesignTokens.Spacing.md)
@@ -69,13 +73,30 @@ struct ActiveWorkoutView: View {
         } message: {
             Text(L10n.localized("This will remove the workout and discard progress.", comment: "Message explaining that discarding removes progress"))
         }
+        .onAppear {
+            if let error = workoutController.lastError {
+                errorQueue.enqueue(error)
+            }
+        }
+        .onChange(of: workoutController.lastError) { _, newValue in
+            if let newValue {
+                errorQueue.enqueue(newValue)
+            }
+        }
         .alert(
             L10n.localized("Workout Error", comment: "Workout error alert title"),
             isPresented: Binding(
-                get: { workoutController.lastError != nil },
-                set: { if !$0 { workoutController.lastError = nil } }
+                get: { errorQueue.current != nil },
+                set: { isPresented in
+                    guard !isPresented else { return }
+                    errorQueue.dismiss { dismissed in
+                        if workoutController.lastError == dismissed {
+                            workoutController.lastError = nil
+                        }
+                    }
+                }
             ),
-            presenting: workoutController.lastError
+            presenting: errorQueue.current
         ) { _ in
             Button(L10n.localized("OK", comment: "Dismiss alert button"), role: .cancel) {}
         } message: { error in
@@ -89,21 +110,9 @@ struct ActiveWorkoutView: View {
         VStack(spacing: DesignTokens.Spacing.lg) {
             statusBadge
 
-            VStack(spacing: DesignTokens.Spacing.xs) {
-                Text(elapsedText)
-                    .font(.system(size: min(heroElapsedSize, 74), weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(DesignTokens.Colors.textPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.55)
-
-                Text(L10n.localized("Elapsed", comment: "Workout metric title"))
-                    .font(DesignTokens.Typography.footnote.weight(.medium))
-                    .foregroundStyle(DesignTokens.Colors.textSecondary)
-            }
-            .accessibleStatistic(
-                title: L10n.localized("Elapsed", comment: "Workout metric title"),
-                value: elapsedText
+            ElapsedReadout(
+                workoutController: workoutController,
+                fontSize: min(heroElapsedSize, 74)
             )
 
             VStack(spacing: DesignTokens.Spacing.xxs) {
@@ -322,10 +331,11 @@ struct ActiveWorkoutView: View {
             "pause.fill"
         }
     }
+}
 
-    private var elapsedText: String {
-        Self.elapsedFormatter.string(from: workoutController.elapsedTime) ?? "00:00:00"
-    }
+private struct ElapsedReadout: View {
+    let workoutController: WorkoutSessionController
+    let fontSize: CGFloat
 
     private static let elapsedFormatter: DateComponentsFormatter = {
         let formatter = DateComponentsFormatter()
@@ -333,6 +343,35 @@ struct ActiveWorkoutView: View {
         formatter.zeroFormattingBehavior = [.pad]
         return formatter
     }()
+
+    var body: some View {
+        if workoutController.state == .active {
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                content(Self.elapsedFormatter.string(from: workoutController.elapsedTime) ?? "00:00:00")
+            }
+        } else {
+            content(Self.elapsedFormatter.string(from: workoutController.elapsedTime) ?? "00:00:00")
+        }
+    }
+
+    private func content(_ text: String) -> some View {
+        VStack(spacing: DesignTokens.Spacing.xs) {
+            Text(text)
+                .font(.system(size: fontSize, weight: .bold, design: .rounded))
+                .monospacedDigit()
+                .foregroundStyle(DesignTokens.Colors.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.55)
+
+            Text(L10n.localized("Elapsed", comment: "Workout metric title"))
+                .font(DesignTokens.Typography.footnote.weight(.medium))
+                .foregroundStyle(DesignTokens.Colors.textSecondary)
+        }
+        .accessibleStatistic(
+            title: L10n.localized("Elapsed", comment: "Workout metric title"),
+            value: text
+        )
+    }
 }
 
 #Preview("Active Workout") {

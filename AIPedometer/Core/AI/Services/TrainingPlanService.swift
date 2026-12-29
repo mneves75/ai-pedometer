@@ -55,6 +55,7 @@ final class TrainingPlanService {
         isCreating = true
         defer { isCreating = false }
 
+        let clampedDays = min(max(daysPerWeek, 1), 7)
         let recent = try? await RecentActivity.load(days: 14, from: health, goals: goals, userDefaults: userDefaults)
         let targets = goal.dailyTargets(level: level, recentAverage: recent?.average, dailyGoal: goals.currentGoal)
         let mode = ActivitySettings.current(userDefaults: userDefaults).activityMode
@@ -69,7 +70,7 @@ final class TrainingPlanService {
             WeeklyTarget(
                 weekNumber: index + 1,
                 dailyStepTarget: week.0,
-                activeDaysRequired: level == .beginner ? max(3, daysPerWeek - 1) : daysPerWeek,
+                activeDaysRequired: level == .beginner ? max(3, clampedDays - 1) : clampedDays,
                 focusTip: week.1
             )
         }
@@ -86,14 +87,17 @@ final class TrainingPlanService {
     }
 
     func pausePlan(_ plan: TrainingPlanRecord) {
+        guard plan.deletedAt == nil, plan.planStatus == .active else { return }
         change(plan) { $0.planStatus = .paused }
     }
 
     func resumePlan(_ plan: TrainingPlanRecord) {
+        guard plan.deletedAt == nil, plan.planStatus == .paused else { return }
         change(plan) { $0.planStatus = .active }
     }
 
     func completePlan(_ plan: TrainingPlanRecord) {
+        guard plan.deletedAt == nil, plan.planStatus == .active || plan.planStatus == .paused else { return }
         change(plan) {
             $0.planStatus = .completed
             $0.endDate = .now
@@ -101,6 +105,7 @@ final class TrainingPlanService {
     }
 
     func deletePlan(_ plan: TrainingPlanRecord) {
+        guard plan.deletedAt == nil else { return }
         change(plan) { $0.deletedAt = .now }
     }
 

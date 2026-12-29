@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Validate product metadata and executables; codesigning/entitlements require separate gates."""
 
+from __future__ import annotations
+
 import argparse
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
@@ -31,12 +33,7 @@ def resolved_string(info: dict, field: str) -> str:
     return value
 
 
-def validate_products(
-    entries: set[str],
-    read: Callable[[str], bytes],
-    size: Callable[[str], int],
-    bundle_id: str,
-) -> dict[str, dict]:
+def discover_bundles(entries: set[str], bundle_id: str) -> list[tuple[str, str, str]]:
     bundles = set()
     for name in entries:
         parts = PurePosixPath(name).parts
@@ -51,35 +48,64 @@ def validate_products(
     widget = [item for item in bundles if item.startswith(app + "/PlugIns/") and item.count("/") == 3 and item.endswith(".appex")]
     if len(watch) != 1 or len(widget) != 1 or bundles != {app, *watch, *widget}:
         raise ArtifactError("Artefato requer somente o app, um Watch app e uma extensao de widgets embarcados.")
-
-    products = {}
-    for role, location, expected_id in (
+    return [
         ("app", app, bundle_id),
         ("watch", watch[0], bundle_id + ".watch"),
         ("widget", widget[0], bundle_id + ".widgets"),
-    ):
-        info = read_plist(read, location + "/Info.plist")
-        fields = {
-            field: resolved_string(info, field)
-            for field in ("CFBundleIdentifier", "CFBundleShortVersionString", "CFBundleVersion", "CFBundleExecutable")
-        }
-        if fields["CFBundleIdentifier"] != expected_id:
-            raise ArtifactError("Bundle ID de produto inesperado.")
-        # App Store Connect rejects an upload whose app or watch app lacks APPL (ITMS-90183);
-        # the manual Info.plists only get the key through $(PRODUCT_BUNDLE_PACKAGE_TYPE).
-        if info.get("CFBundlePackageType") != ("XPC!" if role == "widget" else "APPL"):
-            raise ArtifactError("CFBundlePackageType deve ser APPL no app e no Watch app e XPC! na extensao.")
-        executable = fields["CFBundleExecutable"]
-        if executable in (".", "..") or "/" in executable or "\\" in executable or size(location + "/" + executable) <= 0:
-            raise ArtifactError("Cada produto requer um executavel nao vazio dentro do bundle.")
-        if role != "app" and any(fields[key] != products["app"][key] for key in ("CFBundleShortVersionString", "CFBundleVersion")):
-            raise ArtifactError("App, Watch e widgets devem ter a mesma versao e build.")
-        if role == "watch" and info.get("WKCompanionAppBundleIdentifier") != bundle_id:
-            raise ArtifactError("Watch app deve apontar para o app principal.")
-        if role == "widget" and info.get("NSExtension", {}).get("NSExtensionPointIdentifier") != "com.apple.widgetkit-extension":
-            raise ArtifactError("Extensao embarcada deve ser WidgetKit.")
-        fields["bundlePath"] = location
-        products[role] = fields
+    ]
+
+
+def validate_bundle_metadata(
+    role: str,
+    location: str,
+    expected_id: str,
+    bundle_id: str,
+    read: Callable[[str], bytes],
+    size: Callable[[str], int],
+    app_fields: dict | None,
+) -> dict:
+    info = read_plist(read, location + "/Info.plist")
+    fields = {
+        field: resolved_string(info, field)
+        for field in ("CFBundleIdentifier", "CFBundleShortVersionString", "CFBundleVersion", "CFBundleExecutable")
+    }
+    if fields["CFBundleIdentifier"] != expected_id:
+        raise ArtifactError("Bundle ID de produto inesperado.")
+    # App Store Connect rejects an upload whose app or watch app lacks APPL (ITMS-90183);
+    # the manual Info.plists only get the key through $(PRODUCT_BUNDLE_PACKAGE_TYPE).
+    expected_pkg = "XPC!" if role == "widget" else "APPL"
+    if info.get("CFBundlePackageType") != expected_pkg:
+        raise ArtifactError("CFBundlePackageType deve ser APPL no app e no Watch app e XPC! na extensao.")
+    executable = fields["CFBundleExecutable"]
+    if executable in (".", "..") or "/" in executable or "\\" in executable or size(location + "/" + executable) <= 0:
+        raise ArtifactError("Cada produto requer um executavel nao vazio dentro do bundle.")
+    if app_fields is not None and any(fields[key] != app_fields[key] for key in ("CFBundleShortVersionString", "CFBundleVersion")):
+        raise ArtifactError("App, Watch e widgets devem ter a mesma versao e build.")
+    if role == "watch" and info.get("WKCompanionAppBundleIdentifier") != bundle_id:
+        raise ArtifactError("Watch app deve apontar para o app principal.")
+    if role == "widget" and info.get("NSExtension", {}).get("NSExtensionPointIdentifier") != "com.apple.widgetkit-extension":
+        raise ArtifactError("Extensao embarcada deve ser WidgetKit.")
+    fields["bundlePath"] = location
+    return fields
+
+
+def validate_products(
+    entries: set[str],
+    read: Callable[[str], bytes],
+    size: Callable[[str], int],
+    bundle_id: str,
+) -> dict[str, dict]:
+    products: dict[str, dict] = {}
+    for role, location, expected_id in discover_bundles(entries, bundle_id):
+        products[role] = validate_bundle_metadata(
+            role=role,
+            location=location,
+            expected_id=expected_id,
+            bundle_id=bundle_id,
+            read=read,
+            size=size,
+            app_fields=products.get("app"),
+        )
     return products
 
 

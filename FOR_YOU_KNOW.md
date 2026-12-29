@@ -356,13 +356,7 @@ until 1.0.6 even though the formatter's comment warned about it.
   hardening, not findings: excluding the SwiftData store from backups (users would lose history on
   restore), pinning `resolvedActiveEntitlement` to one id (the alias fallback is the tested dashboard
   naming contract), and digest-binding the IPA to the archive (only the maintainer's host promotes).
-- Keep `alert(item:)` with the legacy `Alert` type in `AboutView` and `ActiveWorkoutView`. It replaces a
-  visible alert when the item changes. `alert(_:isPresented:presenting:)` ignores data changes after
-  presentation, so a Tip Jar purchase settling while its "pending" alert is open (or a second workout
-  error) would be dropped on dismissal. The Xcode 27 SDK's `alert(_:item:)` is no way out: its inlined body
-  forwards to `alert(_:isPresented:presenting:)`, with the same loss. A migration needs its own design that
-  re-presents on a new item, plus a test proving the newer item survives (2026-10-31 cross-model review and
-  verification).
+- *(Superseded in `1.2.1` by `ReplacingAlertQueue<Item>`)* `AboutView` and `ActiveWorkoutView` previously kept legacy `alert(item:)` because `alert(_:isPresented:presenting:)` drops replacement items arriving while an alert is visible. Both views now enqueue items in `ReplacingAlertQueue` and advance on dismissal after `Task.yield()` so newer items present sequentially without dropping or looping same-ID items (`ReplacingAlertQueueTests`).
 - Declined in the 2026-10-31 SDK review, with reasons: the `HKWorkoutBuilder`/`HKSampleQuery`
   callback-to-async rewrite (the real export path runs only on a device; tests use injected executors),
   UIKit haptic generators → `sensoryFeedback` (27 imperative call sites tied to async outcomes), fixed SF

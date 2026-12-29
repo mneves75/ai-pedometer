@@ -631,12 +631,279 @@ struct HealthKitSyncServiceTests {
         #expect(ended.deletedAt == nil)
         #expect(inProgress.deletedAt == nil)
     }
+
+    @Test("Off-then-on toggle during suspended read retires the pre-toggle sync without writing")
+    func offThenOnToggleRetiresPreToggleSync() async throws {
+        let persistence = PersistenceController(inMemory: true)
+        let context = persistence.container.mainContext
+        let suiteName = "HealthKitSyncServiceTests-gen-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(true, forKey: AppConstants.UserDefaultsKeys.healthKitSyncEnabled)
+        let priorSyncDate = Date(timeIntervalSince1970: 1_000)
+        defaults.set(priorSyncDate.timeIntervalSince1970, forKey: SyncStateKey.lastSyncDate.rawValue)
+        defaults.set(priorSyncDate.timeIntervalSince1970, forKey: SyncStateKey.lastColdStartDate.rawValue)
+        defaults.set(2, forKey: SyncStateKey.syncVersion.rawValue)
+
+        let today = Calendar.autoupdatingCurrent.startOfDay(for: .now)
+        let history = DailyStepRecord(
+            date: today, steps: 123, distance: 10, floorsAscended: 0,
+            floorsDescended: 0, activeCalories: 5, goalSteps: 10_000, source: .combined
+        )
+        let workout = WorkoutSession(
+            type: .outdoorWalk, startTime: .now.addingTimeInterval(-600),
+            endTime: .now, healthKitExportState: .pending
+        )
+        context.insert(history)
+        context.insert(workout)
+        try context.save()
+
+        let gate = HealthKitReadGate()
+        let healthKit = SuspendedSummaryHealthKitService(gate: gate, date: today)
+        let service = HealthKitSyncService(
+            healthKitService: healthKit,
+            modelContext: context,
+            goalService: GoalService(persistence: persistence),
+            userDefaults: defaults
+        )
+
+        let sync = Task { try await service.performPullToRefresh() }
+        await gate.waitUntilSuspended()
+
+        // Simulate SettingsView turning HealthKit Sync off and back on before the stale read returns.
+        defaults.set(false, forKey: AppConstants.UserDefaultsKeys.healthKitSyncEnabled)
+        service.invalidatePendingSyncs()
+        defaults.set(true, forKey: AppConstants.UserDefaultsKeys.healthKitSyncEnabled)
+        service.invalidatePendingSyncs()
+
+        gate.release()
+        try await sync.value
+
+        #expect(history.steps == 123)
+        #expect(workout.healthKitExportState == .pending)
+        #expect(workout.healthKitWorkoutID == nil)
+        #expect(healthKit.saveWorkoutCallCount == 0)
+        #expect(defaults.double(forKey: SyncStateKey.lastSyncDate.rawValue) == priorSyncDate.timeIntervalSince1970)
+        #expect(defaults.double(forKey: SyncStateKey.lastColdStartDate.rawValue) == priorSyncDate.timeIntervalSince1970)
+    }
+
+    @Test("Queued caller cancelled while predecessor is suspended never executes its operation")
+    func queuedCancellationSkipsOperationAfterPredecessorCompletes() async throws {
+        let persistence = PersistenceController(inMemory: true)
+        let context = persistence.container.mainContext
+        let suiteName = "HealthKitSyncServiceTests-cancel-" + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(true, forKey: AppConstants.UserDefaultsKeys.healthKitSyncEnabled)
+
+        let today = Calendar.autoupdatingCurrent.startOfDay(for: .now)
+        let gate = HealthKitReadGate()
+        let healthKit = SuspendedSummaryHealthKitService(gate: gate, date: today)
+        let service = HealthKitSyncService(
+            healthKitService: healthKit,
+            modelContext: context,
+            goalService: GoalService(persistence: persistence),
+            userDefaults: defaults
+        )
+        let secondQueued = SyncTestSignal()
+        var entered = 0
+        service.onEnterSerialized = {
+            entered += 1
+            if entered == 2 {
+                secondQueued.signal()
+            }
+        }
+
+        let first = Task { try await service.performPullToRefresh() }
+        await gate.waitUntilSuspended()
+        let second = Task { try await service.performPullToRefresh() }
+        await secondQueued.wait()
+        second.cancel()
+        gate.release()
+
+        try await first.value
+        await #expect(throws: CancellationError.self) {
+            try await second.value
+        }
+        #expect(healthKit.fetchCallCount == 1)
+    }
+
+    @Test("Concurrent serialized syncs with toggles and pending exports never overlap or duplicate rows")
+    func randomizedConcurrentSyncsStaySerialized() async throws {
+        for seed: UInt64 in 1...8 {
+            var rng = SeededGenerator(seed: seed)
+            let persistence = PersistenceController(inMemory: true)
+            let context = persistence.container.mainContext
+            let suiteName = "HealthKitSyncServiceTests-prop-\(seed)-\(UUID().uuidString)"
+            let defaults = try #require(UserDefaults(suiteName: suiteName))
+            defer { defaults.removePersistentDomain(forName: suiteName) }
+            defaults.set(true, forKey: AppConstants.UserDefaultsKeys.healthKitSyncEnabled)
+
+            let today = Calendar.autoupdatingCurrent.startOfDay(for: .now)
+            let deletedDay = Calendar.autoupdatingCurrent.date(byAdding: .day, value: -1, to: today) ?? today
+            context.insert(DailyStepRecord(
+                date: deletedDay, steps: 222, distance: 10, floorsAscended: 0,
+                floorsDescended: 0, activeCalories: 5, goalSteps: 10_000, source: .combined,
+                deletedAt: .now
+            ))
+            let workout = WorkoutSession(
+                type: .outdoorWalk, startTime: .now.addingTimeInterval(-600),
+                endTime: .now, healthKitExportState: .pending
+            )
+            context.insert(workout)
+            try context.save()
+
+            let probe = SerializedProbeHealthKitService(dates: [today, deletedDay])
+            let service = HealthKitSyncService(
+                healthKitService: probe,
+                modelContext: context,
+                goalService: GoalService(persistence: persistence),
+                userDefaults: defaults
+            )
+            let allQueued = SyncTestSignal()
+            let opCount = 5
+            var queuedCount = 0
+            service.onEnterSerialized = {
+                queuedCount += 1
+                if queuedCount == opCount {
+                    allQueued.signal()
+                }
+            }
+
+            // Hold the first daily sync inside fetchDailySummaries before queuing overlapping calls or toggling off.
+            let firstTask = Task { @MainActor in
+                try await service.performColdStartSync()
+            }
+            await probe.waitUntilFirstFetchEntered()
+
+            let remainingOps = (0..<(opCount - 1)).map { _ in rng.nextInt(in: 0...3) }
+            let toggleOff = rng.nextBool(probability: 0.4)
+            let remainingTasks = remainingOps.map { op in
+                Task { @MainActor in
+                    if toggleOff && op == 2 {
+                        defaults.set(false, forKey: AppConstants.UserDefaultsKeys.healthKitSyncEnabled)
+                        service.invalidatePendingSyncs()
+                    }
+                    switch op {
+                    case 0: try await service.performColdStartSync()
+                    case 1: try await service.performIncrementalSync()
+                    case 2: try await service.performPullToRefresh()
+                    default: try await service.reconcilePendingWorkoutExports()
+                    }
+                }
+            }
+            await allQueued.wait()
+            probe.releaseFirstFetch()
+            try await firstTask.value
+            for task in remainingTasks {
+                try await task.value
+            }
+
+            #expect(queuedCount == opCount)
+            #expect(probe.fetchCallCount > 0)
+            #expect(probe.maxConcurrent == 1)
+            #expect(probe.maxConcurrentExports <= 1)
+            let rows = try context.fetch(FetchDescriptor<DailyStepRecord>())
+            let days = rows.map { Calendar.autoupdatingCurrent.startOfDay(for: $0.date) }
+            #expect(Set(days).count == days.count)
+            let preservedDelete = rows.first { Calendar.autoupdatingCurrent.isDate($0.date, inSameDayAs: deletedDay) }
+            #expect(preservedDelete?.deletedAt != nil)
+            #expect(preservedDelete?.steps == 222)
+        }
+    }
+}
+
+@MainActor
+private final class SyncTestSignal {
+    private var signaled = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func signal() {
+        guard !signaled else { return }
+        signaled = true
+        let pending = waiters
+        waiters.removeAll()
+        for waiter in pending {
+            waiter.resume()
+        }
+    }
+
+    func wait() async {
+        if signaled { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+}
+
+@MainActor
+private final class SerializedProbeHealthKitService: HealthKitServiceProtocol {
+    private let dates: [Date]
+    private var inFlight = 0
+    private var exportsInFlight = 0
+    private var heldFirst = false
+    private var firstFetchContinuation: CheckedContinuation<Void, Never>?
+    private let firstFetchEntered = SyncTestSignal()
+    private var released = false
+    private(set) var fetchCallCount = 0
+    private(set) var maxConcurrent = 0
+    private(set) var maxConcurrentExports = 0
+
+    init(dates: [Date]) {
+        self.dates = dates
+    }
+
+    func waitUntilFirstFetchEntered() async {
+        await firstFetchEntered.wait()
+    }
+
+    func releaseFirstFetch() {
+        released = true
+        firstFetchContinuation?.resume()
+        firstFetchContinuation = nil
+    }
+
+    func requestAuthorization() async throws {}
+    func fetchTodaySteps() async throws -> Int { 0 }
+    func fetchSteps(from startDate: Date, to endDate: Date) async throws -> Int { 0 }
+    func fetchWheelchairPushes(from startDate: Date, to endDate: Date) async throws -> Int { 0 }
+    func fetchDistance(from startDate: Date, to endDate: Date) async throws -> Double { 0 }
+    func fetchWheelchairDistance(from startDate: Date, to endDate: Date) async throws -> Double { 0 }
+    func fetchFloors(from startDate: Date, to endDate: Date) async throws -> Int { 0 }
+    func fetchLatestHeartRateSample(from startDate: Date, to endDate: Date) async throws -> HeartRateSample? { nil }
+    func fetchDailySummaries(
+        days: Int, activityMode: ActivityTrackingMode, distanceMode: DistanceEstimationMode,
+        manualStepLength: Double, dailyGoal: Int
+    ) async throws -> [DailyStepSummary] { [] }
+    func fetchDailySummaries(
+        from startDate: Date, to endDate: Date, activityMode: ActivityTrackingMode,
+        distanceMode: DistanceEstimationMode, manualStepLength: Double, dailyGoal: Int
+    ) async throws -> [DailyStepSummary] {
+        fetchCallCount += 1
+        inFlight += 1
+        maxConcurrent = max(maxConcurrent, inFlight)
+        defer { inFlight -= 1 }
+        if !heldFirst && !released {
+            heldFirst = true
+            firstFetchEntered.signal()
+            await withCheckedContinuation { continuation in
+                firstFetchContinuation = continuation
+            }
+        }
+        return dates.map { DailyStepSummary(date: $0, steps: 4_000, distance: 2_500, floors: 2, calories: 160, goal: dailyGoal) }
+    }
+    func saveWorkout(_ session: WorkoutSession) async throws -> HealthKitWorkoutSaveOutcome {
+        exportsInFlight += 1
+        maxConcurrentExports = max(maxConcurrentExports, exportsInFlight)
+        defer { exportsInFlight -= 1 }
+        await Task.yield()
+        return .exported(UUID())
+    }
 }
 
 @MainActor
 private final class SuspendedSummaryHealthKitService: HealthKitServiceProtocol {
     private let gate: HealthKitReadGate
     private let date: Date
+    private(set) var fetchCallCount = 0
     private(set) var saveWorkoutCallCount = 0
 
     init(gate: HealthKitReadGate, date: Date) {
@@ -660,6 +927,7 @@ private final class SuspendedSummaryHealthKitService: HealthKitServiceProtocol {
         from startDate: Date, to endDate: Date, activityMode: ActivityTrackingMode,
         distanceMode: DistanceEstimationMode, manualStepLength: Double, dailyGoal: Int
     ) async throws -> [DailyStepSummary] {
+        fetchCallCount += 1
         await gate.suspend()
         return [DailyStepSummary(date: date, steps: 9_999, distance: 100, floors: 1, calories: 20, goal: dailyGoal)]
     }
