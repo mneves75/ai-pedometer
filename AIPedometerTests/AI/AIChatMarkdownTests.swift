@@ -71,4 +71,51 @@ struct AIChatMarkdownTests {
         #expect(rendered.contains("tail"))
         #expect(!rendered.contains("<div>"))
     }
+
+    @Test(
+        "Plain-prose fast path matches full Markdown rendering for prose and falls back on syntax",
+        arguments: [
+            "",
+            "Great steady pace today with 7,450 steps and a 4-day streak ahead of target.",
+            "Parabéns, você atingiu 7.500 passos hoje.",
+            "Parabéns, você atingiu 7.500 passos hoje!",
+            "Nice walk 🏃‍♀️ well-paced and steady.",
+            "1. First step",
+            "  1. indented",
+            "    indented code",
+            " padded prose ",
+            "- bullet item",
+            "double--dash stays safe",
+            "Visit www.example.com or a.co today",
+            "Visit www.123 today",
+            "Visit www.例子.测试 today",
+            "Email test@example.com or https://example.com",
+            "Bold **steps** and _distance_ and `code`",
+            "Compare 5 < 10 and 2 > 1",
+            "Line one\nLine two",
+            "\"Quoted\" and 'single'",
+        ]
+    )
+    func plainProseFastPathMatchesFoundationMarkdown(sample: String) throws {
+        let doc = try AIChatMarkdown.parseDocument(from: sample)
+        let actual = AIChatMarkdown.renderAttributedString(from: doc)
+        let fallback = (try? AttributedString(
+            markdown: sample,
+            options: AttributedString.MarkdownParsingOptions(
+                interpretedSyntax: .full,
+                failurePolicy: .returnPartiallyParsedIfPossible
+            )
+        )) ?? AttributedString(sample)
+
+        #expect(String(actual.characters) == String(fallback.characters))
+        #expect(actual.runs.allSatisfy { $0.link == nil } == fallback.runs.allSatisfy { $0.link == nil })
+        #expect(
+            actual.runs.compactMap(\.inlinePresentationIntent) ==
+                fallback.runs.compactMap(\.inlinePresentationIntent)
+        )
+        #expect(
+            actual.runs.compactMap(\.presentationIntent) ==
+                fallback.runs.compactMap(\.presentationIntent)
+        )
+    }
 }

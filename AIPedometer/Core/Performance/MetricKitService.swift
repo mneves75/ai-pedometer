@@ -114,43 +114,37 @@ extension MetricKitService: MXMetricManagerSubscriber {
             - Period: \(payload.timeStampBegin.ISO8601Format()) to \(payload.timeStampEnd.ISO8601Format())
             """)
 
-        // Crash diagnostics
-        if let crashDiagnostics = payload.crashDiagnostics {
-            logger.error("Crash diagnostics count: \(crashDiagnostics.count)")
+        logCrashDiagnostics(payload.crashDiagnostics)
+        logHangDiagnostics(payload.hangDiagnostics)
 
-            for (index, crash) in crashDiagnostics.prefix(3).enumerated() {
-                var crashInfo = "Crash \(index + 1):"
-                if let exceptionType = crash.exceptionType {
-                    crashInfo += " type=\(exceptionType)"
-                }
-                if let signal = crash.signal {
-                    crashInfo += " signal=\(signal)"
-                }
-                if let terminationReason = crash.terminationReason {
-                    crashInfo += " reason=\(terminationReason)"
-                }
-                logger.error("\(crashInfo)")
-            }
-        }
-
-        // Hang diagnostics
-        if let hangDiagnostics = payload.hangDiagnostics {
-            logger.warning("Hang diagnostics count: \(hangDiagnostics.count)")
-
-            for (index, hang) in hangDiagnostics.prefix(3).enumerated() {
-                let durationSec = hang.hangDuration.converted(to: .seconds).value
-                logger.warning("Hang \(index + 1): duration=\(Self.oneDecimal(durationSec))s")
-            }
-        }
-
-        // CPU exception diagnostics
         if let cpuExceptions = payload.cpuExceptionDiagnostics {
             logger.warning("CPU exception diagnostics count: \(cpuExceptions.count)")
         }
-
-        // Disk write exceptions
         if let diskExceptions = payload.diskWriteExceptionDiagnostics {
             logger.warning("Disk write exception diagnostics count: \(diskExceptions.count)")
+        }
+    }
+
+    nonisolated private func logCrashDiagnostics(_ diagnostics: [MXCrashDiagnostic]?) {
+        guard let diagnostics else { return }
+        logger.error("Crash diagnostics count: \(diagnostics.count)")
+
+        for (index, crash) in diagnostics.prefix(3).enumerated() {
+            var crashInfo = "Crash \(index + 1):"
+            if let exceptionType = crash.exceptionType { crashInfo += " type=\(exceptionType)" }
+            if let signal = crash.signal { crashInfo += " signal=\(signal)" }
+            if let terminationReason = crash.terminationReason { crashInfo += " reason=\(terminationReason)" }
+            logger.error("\(crashInfo)")
+        }
+    }
+
+    nonisolated private func logHangDiagnostics(_ diagnostics: [MXHangDiagnostic]?) {
+        guard let diagnostics else { return }
+        logger.warning("Hang diagnostics count: \(diagnostics.count)")
+
+        for (index, hang) in diagnostics.prefix(3).enumerated() {
+            let durationSec = hang.hangDuration.converted(to: .seconds).value
+            logger.warning("Hang \(index + 1): duration=\(Self.oneDecimal(durationSec))s")
         }
     }
 }

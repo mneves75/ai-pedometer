@@ -122,4 +122,67 @@ struct FormattersTests {
         #expect(value.contains(Formatters.stepCountString(12_345)), "\(value)")
         #expect(value.contains(Formatters.stepCountString(10_000)), "\(value)")
     }
+
+    @Test("Fast template matches fresh MeasurementFormatter byte-for-byte across values and locales")
+    func lengthFormattingMatchesFreshMeasurementFormatter() {
+        let localeIDs = [
+            "en_US", "en_GB", "de_DE", "pt_BR", "fr_FR", "es_ES",
+            "en_CA", "ja_JP", "ar_SA", "en_US@measure=metric",
+        ]
+        var values: [Double] = [
+            0.0, -0.0, 0.25, 0.5, 0.75, 0.76, 1.0, 1.25, 1.5, 2.0, 2.5,
+            3.5, 9.994, 9.995, 10.0, 12.34, 30.0, 42.195, 99.5, 100.5,
+            500.0, 999.4, 999.49, 999.5, 999.6, 1_000.0, 1_234.0, 1_234.56,
+            5_000.0, 9_999.9, 10_000.0, 12_345.0, 42_195.0, 100_000.0,
+            1_234_567.89,
+        ]
+        for idx in 0..<70 {
+            values.append(Double(idx) * 13.7 + 0.5)
+        }
+
+        func freshString(meters: Double, unit: UnitLength, digits: Int, locale: Locale) -> String {
+            let formatter = MeasurementFormatter()
+            formatter.locale = locale
+            formatter.unitStyle = .medium
+            formatter.unitOptions = .providedUnit
+            formatter.numberFormatter.maximumFractionDigits = digits
+            let measurement = Measurement(value: meters, unit: UnitLength.meters)
+            return formatter.string(from: unit == .meters ? measurement : measurement.converted(to: unit))
+        }
+
+        for id in localeIDs {
+            let locale = Locale(identifier: id)
+            let roadUnit = UnitLength(forLocale: locale, usage: .road)
+            let elevationUnit = UnitLength(forLocale: locale, usage: .general)
+            let stepUnit = UnitLength(forLocale: locale, usage: .person)
+            let stepDigits = stepUnit == .centimeters ? 0 : 1
+
+            for meters in values {
+                let expectedDistance = (roadUnit == .kilometers && meters < 999.5)
+                    ? freshString(meters: meters, unit: .meters, digits: 0, locale: locale)
+                    : freshString(meters: meters, unit: roadUnit, digits: 2, locale: locale)
+                let actualDistance = Formatters.distanceString(meters: meters, locale: locale)
+                #expect(actualDistance == expectedDistance, "\(id) distance(\(meters)): \(actualDistance) != \(expectedDistance)")
+
+                let expectedElevation = freshString(meters: meters, unit: elevationUnit, digits: 0, locale: locale)
+                let actualElevation = Formatters.elevationString(meters: meters, locale: locale)
+                #expect(actualElevation == expectedElevation, "\(id) elevation(\(meters)): \(actualElevation) != \(expectedElevation)")
+
+                let expectedStep = freshString(meters: meters, unit: stepUnit, digits: stepDigits, locale: locale)
+                let actualStep = Formatters.stepLengthString(meters: meters, locale: locale)
+                #expect(actualStep == expectedStep, "\(id) step(\(meters)): \(actualStep) != \(expectedStep)")
+            }
+        }
+    }
+
+    @Test("DailyStepSummary label cache floors negative reference seconds so pre-epoch UTC dates do not alias")
+    func preEpochDailyStepSummaryLabelsStayDistinct() throws {
+        let utc = try #require(TimeZone(secondsFromGMT: 0))
+        let beforeEpoch = Date(timeIntervalSinceReferenceDate: -0.5)
+        let atEpoch = Date(timeIntervalSinceReferenceDate: 0)
+        let labelsBefore = DailyStepSummary.formattedLabels(for: beforeEpoch, timeZone: utc)
+        let labelsAt = DailyStepSummary.formattedLabels(for: atEpoch, timeZone: utc)
+        #expect(labelsBefore.dateString != labelsAt.dateString)
+        #expect(labelsBefore.dayName != labelsAt.dayName)
+    }
 }

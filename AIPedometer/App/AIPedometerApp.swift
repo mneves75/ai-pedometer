@@ -259,6 +259,7 @@ struct AIPedometerApp: App {
                     Task { @MainActor in
                         await startupCoordinator.startIfNeeded(onboardingCompleted: onboardingCompleted)
                         await lifecycleCoordinator.handleStartupCompletion(scenePhase: scenePhase)
+                        await reconcileReminders()
                     }
                 }
                 .onChange(of: scenePhase) { _, newPhase in

@@ -59,7 +59,8 @@ for attempt in 1 2 3; do
   log="${out}/tests-${attempt}.log"
   results="${out}/tests-${attempt}.xcresult"
   xcodebuild test -scheme AIPedometer -destination "platform=iOS Simulator,id=${ios}" -parallel-testing-enabled NO \
-    -derivedDataPath "${derived_data}" -resultBundlePath "${results}" "$@" >"${log}" 2>&1 && break
+    -derivedDataPath "${derived_data}" -resultBundlePath "${results}" \
+    COMPILER_INDEX_STORE_ENABLE=NO DEBUG_INFORMATION_FORMAT=dwarf "$@" >"${log}" 2>&1 && break
 
   # The terminal gets the errors, or the end of the log if it names none.
   { grep -E 'error: |✘ ' "${log}" || tail -n 60 "${log}"; } >&2

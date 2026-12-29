@@ -261,108 +261,139 @@ final class CoachService {
             }
         }
 
-        var fullResponse = ""
-        var exceededLiveMarkdownLimit = false
+        let requestTime = now()
+        guard let prepared = await preparePrompt(for: userMessage.content, requestTime: requestTime) else { return }
+        let (snapshots, snapshotInput) = AsyncStream.makeStream(of: String.self, bufferingPolicy: .bufferingNewest(1))
+        turn?.liveRender = liveRender(snapshots)
 
+        var fullResponse = ""
+        do {
+            try await consumeStream(
+                from: session,
+                prompt: prepared.prompt,
+                snapshotInput: snapshotInput,
+                fullResponse: &fullResponse
+            )
+            guard !Task.isCancelled else { return }
+            await finalizeResponse(
+                userMessage: userMessage,
+                fullResponse: fullResponse,
+                groundsTurn: prepared.groundsTurn,
+                requestTime: requestTime
+            )
+        } catch {
+            await handleFailure(error, fullResponse: fullResponse)
+        }
+    }
+
+    private func preparePrompt(for message: String, requestTime: Date) async -> (prompt: String, groundsTurn: Bool)? {
         // The on-device model decides on its own whether to call a tool, and in practice it often asks
         // the user for the data instead. Sending the data with the turn grounds the answer regardless.
-        let message = userMessage.content
-        let requestTime = now()
         let groundsTurn = Self.needsGrounding(lastGroundedAt: groundedAt, now: requestTime)
             || Self.asksAboutHealthData(message)
         var prompt = message
         if groundsTurn {
             let context = await activityContext()
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return nil }
             prompt = Self.groundedPrompt(message: message, activityContext: context, now: requestTime)
         }
         lastSentReplayBytes = pendingReplay?.utf8.count
         if let pendingReplay {
             prompt = "\(pendingReplay)\n\n\(prompt)"
         }
+        return (prompt, groundsTurn)
+    }
 
-        let (snapshots, snapshotInput) = AsyncStream.makeStream(of: String.self, bufferingPolicy: .bufferingNewest(1))
-        turn?.liveRender = liveRender(snapshots)
-
-        do {
-            for try await newContent in session.streamResponse(to: prompt) {
-                guard !Task.isCancelled else { return }
-                guard newContent != fullResponse else { continue }
-                fullResponse = newContent
-                currentStreamedContent = newContent
-
-                if exceededLiveMarkdownLimit {
-                    continue
-                }
-                if AIChatMarkdown.fitsLiveMarkdownLimit(newContent, limit: Self.maxLiveMarkdownChars) {
-                    snapshotInput.yield(newContent)
-                } else {
-                    // Stop burning CPU during stream; show plain text.
-                    // We'll render once at the end to keep final output correct.
-                    exceededLiveMarkdownLimit = true
-                    turn?.liveRender?.cancel()
-                    currentStreamedRenderedContent = AttributedString()
-                }
-            }
-
-            // A cancelled task ends the stream without throwing.
+    private func consumeStream(
+        from session: any CoachSessionProtocol,
+        prompt: String,
+        snapshotInput: AsyncStream<String>.Continuation,
+        fullResponse: inout String
+    ) async throws {
+        var exceededLiveMarkdownLimit = false
+        for try await newContent in session.streamResponse(to: prompt) {
             guard !Task.isCancelled else { return }
-            guard !fullResponse.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                let mappedError = AIServiceError.invalidResponse
-                lastError = mappedError
-                appendReply(mappedError.localizedDescription)
-                Loggers.ai.error("ai.coach_response_empty", metadata: [
-                    "error": mappedError.logDescription
-                ])
-                return
-            }
+            guard newContent != fullResponse else { continue }
+            fullResponse = newContent
+            currentStreamedContent = newContent
 
+            if exceededLiveMarkdownLimit {
+                continue
+            }
+            if AIChatMarkdown.fitsLiveMarkdownLimit(newContent, limit: Self.maxLiveMarkdownChars) {
+                snapshotInput.yield(newContent)
+            } else {
+                // Stop burning CPU during stream; show plain text and render once at the end.
+                exceededLiveMarkdownLimit = true
+                turn?.liveRender?.cancel()
+                currentStreamedRenderedContent = AttributedString()
+            }
+        }
+    }
+
+    private func finalizeResponse(
+        userMessage: ChatMessage,
+        fullResponse: String,
+        groundsTurn: Bool,
+        requestTime: Date
+    ) async {
+        guard !fullResponse.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            let mappedError = AIServiceError.invalidResponse
+            lastError = mappedError
+            appendReply(mappedError.localizedDescription)
+            Loggers.ai.error("ai.coach_response_empty", metadata: [
+                "error": mappedError.logDescription
+            ])
+            return
+        }
+
+        let finalAttributed = await renderFinal(fullResponse)
+        guard !Task.isCancelled else { return }
+
+        let assistantMessage = ChatMessage(
+            role: .assistant,
+            content: fullResponse,
+            renderedContent: finalAttributed
+        )
+        messages.append(assistantMessage)
+        completedMessageIDs.insert(userMessage.id)
+        completedMessageIDs.insert(assistantMessage.id)
+        // Only a completed turn stays in the transcript; a failed one is rolled back with its data.
+        pendingReplay = nil
+        if groundsTurn {
+            groundedAt = requestTime
+        }
+
+        Loggers.ai.info("ai.coach_response_completed", metadata: [
+            "message_length": "\(fullResponse.count)"
+        ])
+    }
+
+    private func handleFailure(_ error: any Error, fullResponse: String) async {
+        if error is CancellationError || Task.isCancelled {
+            return
+        }
+
+        let mappedError = Self.mapError(error)
+        lastError = mappedError
+
+        let hasPartialResponse = !fullResponse.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if hasPartialResponse && shouldPreservePartialResponse(for: mappedError) {
             let finalAttributed = await renderFinal(fullResponse)
             guard !Task.isCancelled else { return }
 
-            let assistantMessage = ChatMessage(
-                role: .assistant,
-                content: fullResponse,
-                renderedContent: finalAttributed
-            )
-            messages.append(assistantMessage)
-            completedMessageIDs.insert(userMessage.id)
-            completedMessageIDs.insert(assistantMessage.id)
-            // Only a completed turn stays in the transcript; a failed one is rolled back with its data.
-            pendingReplay = nil
-            if groundsTurn {
-                groundedAt = requestTime
-            }
-
-            Loggers.ai.info("ai.coach_response_completed", metadata: [
+            appendReply(fullResponse, renderedContent: finalAttributed, terminalError: mappedError)
+            Loggers.ai.error("ai.coach_response_partial", metadata: [
+                "error": mappedError.logDescription,
                 "message_length": "\(fullResponse.count)"
             ])
-        } catch {
-            if error is CancellationError || Task.isCancelled {
-                return
-            }
-
-            let mappedError = Self.mapError(error)
-            lastError = mappedError
-
-            let hasPartialResponse = !fullResponse.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            if hasPartialResponse && shouldPreservePartialResponse(for: mappedError) {
-                let finalAttributed = await renderFinal(fullResponse)
-                guard !Task.isCancelled else { return }
-
-                appendReply(fullResponse, renderedContent: finalAttributed, terminalError: mappedError)
-                Loggers.ai.error("ai.coach_response_partial", metadata: [
-                    "error": mappedError.logDescription,
-                    "message_length": "\(fullResponse.count)"
-                ])
-                return
-            }
-
-            appendReply(mappedError.localizedDescription)
-            Loggers.ai.error("ai.coach_response_failed", metadata: [
-                "error": mappedError.logDescription
-            ])
+            return
         }
+
+        appendReply(mappedError.localizedDescription)
+        Loggers.ai.error("ai.coach_response_failed", metadata: [
+            "error": mappedError.logDescription
+        ])
     }
 
     private func appendReply(

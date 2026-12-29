@@ -58,6 +58,8 @@ jobs:
             ONLY_ACTIVE_ARCH=YES \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            DEBUG_INFORMATION_FORMAT=dwarf \
             SYMROOT="${RUNNER_TEMP}/watch/Build" \
             OBJROOT="${RUNNER_TEMP}/watch/Intermediates" \
             SHARED_PRECOMPS_DIR="${RUNNER_TEMP}/watch/PrecompiledHeaders" \
@@ -69,10 +71,33 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: iOS simulator
+          - name: iOS unit tests
+            artifact: ios-unit
             device: iPhone
+            tests: -only-testing:AIPedometerTests
+          - name: iOS UI (onboarding, navigation, settings)
+            artifact: ios-ui-1
+            device: iPhone
+            tests: >-
+              -only-testing:AIPedometerUITests/AIPedometerUITests/testOnboardingSetsTheGoalAndPassesTheAccessibilityAudit
+              -only-testing:AIPedometerUITests/AIPedometerUITests/testOnboardingStaysOpenWhenTheGoalCannotBeSaved
+              -only-testing:AIPedometerUITests/AIPedometerUITests/testTabs
+              -only-testing:AIPedometerUITests/AIPedometerUITests/testAnotherTabReplacesPushedScreens
+              -only-testing:AIPedometerUITests/AIPedometerUITests/testSettingsAboutAndBadges
+              -only-testing:AIPedometerUITests/AIPedometerUITests/testGoalEditorUpdatesTheDashboardAndSurvivesARelaunch
+          - name: iOS UI (preferences, workouts, AI)
+            artifact: ios-ui-2
+            device: iPhone
+            tests: >-
+              -only-testing:AIPedometerUITests/AIPedometerUITests/testNumbersFollowTheMeasurementAndNumberFormatPreferences
+              -only-testing:AIPedometerUITests/AIPedometerUITests/testSavedPreferencesSurviveMissingAccess
+              -only-testing:AIPedometerUITests/AIPedometerUITests/testWorkoutCanBeDiscardedOrFinished
+              -only-testing:AIPedometerUITests/AIPedometerUITests/testRecoveredWorkoutCanBeFinishedAndPassesTheAccessibilityAudit
+              -only-testing:AIPedometerUITests/AIPedometerUITests/testRecoveredWorkoutCanBeDiscarded
+              -only-testing:AIPedometerUITests/AIPedometerUITests/testWithoutAppleIntelligenceAndThenAFreshOnboardingSkip
           # Only an iPad shows the sidebar. The 13-inch one keeps it open in portrait.
           - name: iPad sidebar
+            artifact: ipad-sidebar
             device: iPad Pro 13-inch
             tests: -only-testing:AIPedometerUITests/AIPedometerUITests/testAnotherTabReplacesPushedScreens
     runs-on: macos-15
@@ -94,12 +119,14 @@ jobs:
         env:
           E2E_DEVICE: ${{ matrix.device }}
           TESTS: ${{ matrix.tests }}
-        run: bash Scripts/e2e-simulator.sh ${TESTS:+"${TESTS}"}
+        run: |
+          read -ra args <<<"${TESTS}"
+          bash Scripts/e2e-simulator.sh "${args[@]}"
 
       - name: Keep the evidence of a failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-${{ matrix.device }}
+          name: e2e-${{ matrix.artifact }}
           path: output
           retention-days: 14

@@ -5,7 +5,7 @@ struct AboutView: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(TipJarStore.self) private var tipJarStore
     private let appVersion: AppVersion
-    @State private var tipJarAlert: TipJarAlert?
+    @State private var alertQueue = ReplacingAlertQueue<TipJarAlert>()
     @ScaledMetric(relativeTo: .largeTitle) private var heroIconSize: CGFloat = 36
     
     init(bundle: Bundle = .main) {
@@ -36,22 +36,25 @@ struct AboutView: View {
         .onChange(of: tipJarStore.purchaseState) { _, newValue in
             switch newValue {
             case .success:
-                tipJarAlert = .success
+                alertQueue.enqueue(.success)
             case .pending:
-                tipJarAlert = .pending
+                alertQueue.enqueue(.pending)
             case .failed(let message):
-                tipJarAlert = .failed(message)
+                alertQueue.enqueue(.failed(message))
             default:
                 break
             }
         }
         .alert(
-            tipJarAlert?.title ?? "",
+            alertQueue.current?.title ?? "",
             isPresented: Binding(
-                get: { tipJarAlert != nil },
-                set: { if !$0 { tipJarAlert = nil } }
+                get: { alertQueue.current != nil },
+                set: { isPresented in
+                    guard !isPresented else { return }
+                    alertQueue.dismiss()
+                }
             ),
-            presenting: tipJarAlert
+            presenting: alertQueue.current
         ) { _ in
             Button(L10n.localized("OK", comment: "Dismiss alert button"), role: .cancel) {}
         } message: { alert in
@@ -312,7 +315,7 @@ struct AboutView: View {
     }
 }
 
-private enum TipJarAlert: Identifiable {
+private enum TipJarAlert: Identifiable, Equatable {
     case success
     case pending
     case failed(String)
@@ -410,6 +413,7 @@ private struct LinkRow: View {
                     .accessibilityHidden(true)
             }
             .padding(.vertical, DesignTokens.Spacing.sm)
+            .frame(minHeight: DesignTokens.TouchTarget.minimum)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

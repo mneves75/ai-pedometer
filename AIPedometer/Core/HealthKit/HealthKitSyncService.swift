@@ -71,6 +71,17 @@ final class HealthKitSyncService {
     /// Current sync version - increment when sync logic changes materially
     private static let currentSyncVersion = 2
     private static let workoutExportBatchLimit = 20
+    @ObservationIgnored private var syncChain: Task<Void, Never>?
+    @ObservationIgnored private var syncGeneration: UInt64 = 0
+    #if DEBUG
+    @ObservationIgnored var onEnterSerialized: (@MainActor () -> Void)?
+    #endif
+
+    /// Retires any suspended sync or export reads so an `off -> on` toggle cannot let a
+    /// pre-toggle HealthKit result commit after sync is re-enabled.
+    func invalidatePendingSyncs() {
+        syncGeneration &+= 1
+    }
     
     init(
         healthKitService: any HealthKitServiceProtocol,
@@ -118,13 +129,49 @@ final class HealthKitSyncService {
         try await performSync(.pullToRefresh)
     }
 
+    /// Serializes sync operations in FIFO order. Cancelled callers still wait for their
+    /// predecessor to finish so a newer run never overlaps an in-flight predecessor, then abort
+    /// with `CancellationError` before starting their own body.
+    private func serialized<T: Sendable>(
+        _ operation: @escaping @MainActor () async throws -> T
+    ) async throws -> T {
+        let previous = syncChain
+        let workTask = Task { @MainActor () -> Result<T, any Error> in
+            await previous?.value
+            do {
+                try Task.checkCancellation()
+                return .success(try await operation())
+            } catch {
+                return .failure(error)
+            }
+        }
+        syncChain = Task { @MainActor in
+            _ = await workTask.value
+        }
+        #if DEBUG
+        onEnterSerialized?()
+        #endif
+        return try await withTaskCancellationHandler {
+            try await workTask.value.get()
+        } onCancel: {
+            workTask.cancel()
+        }
+    }
+
     private func performSync(_ kind: SyncKind) async throws {
-        guard isSyncEnabled else {
+        try await serialized { [self] in
+            try await self.performSyncBody(kind)
+        }
+    }
+
+    private func performSyncBody(_ kind: SyncKind) async throws {
+        let generation = syncGeneration
+        guard isCurrent(generation) else {
             Loggers.sync.info(kind.skippedEvent, metadata: ["reason": "sync_disabled"])
             return
         }
         try await ensureAuthorization()
-        guard isSyncEnabled else { return }
+        guard isCurrent(generation) else { return }
 
         let now = now()
         let startDate = windowStart(for: kind, endingAt: now)
@@ -133,10 +180,10 @@ final class HealthKitSyncService {
             "to": now.ISO8601Format()
         ])
 
-        try await syncDailyRecords(from: startDate, to: now)
-        guard isSyncEnabled else { return }
-        try await exportPendingWorkouts()
-        guard isSyncEnabled else { return }
+        try await syncDailyRecords(from: startDate, to: now, generation: generation)
+        guard isCurrent(generation) else { return }
+        try await exportPendingWorkouts(generation: generation)
+        guard isCurrent(generation) else { return }
 
         if kind == .coldStart {
             userDefaults.set(now.timeIntervalSince1970, forKey: SyncStateKey.lastColdStartDate.rawValue)
@@ -160,17 +207,20 @@ final class HealthKitSyncService {
 
     /// Retries only durable workout exports, suitable for a short background refresh.
     func reconcilePendingWorkoutExports() async throws {
-        guard isSyncEnabled else {
-            Loggers.sync.info("sync.workout_reconciliation_skipped", metadata: ["reason": "sync_disabled"])
-            return
+        try await serialized { [self] in
+            let generation = self.syncGeneration
+            guard self.isCurrent(generation) else {
+                Loggers.sync.info("sync.workout_reconciliation_skipped", metadata: ["reason": "sync_disabled"])
+                return
+            }
+            guard try self.hasPendingWorkoutExports() else {
+                Loggers.sync.info("sync.workout_reconciliation_skipped", metadata: ["reason": "no_pending_exports"])
+                return
+            }
+            try await self.ensureAuthorization()
+            guard self.isCurrent(generation) else { return }
+            try await self.exportPendingWorkouts(generation: generation)
         }
-        guard try hasPendingWorkoutExports() else {
-            Loggers.sync.info("sync.workout_reconciliation_skipped", metadata: ["reason": "no_pending_exports"])
-            return
-        }
-        try await ensureAuthorization()
-        guard isSyncEnabled else { return }
-        try await exportPendingWorkouts()
     }
 
     private func hasPendingWorkoutExports() throws -> Bool {
@@ -244,6 +294,10 @@ final class HealthKitSyncService {
         HealthKitSyncSettings.isEnabled(userDefaults: userDefaults)
     }
 
+    private func isCurrent(_ generation: UInt64) -> Bool {
+        isSyncEnabled && generation == syncGeneration
+    }
+
     private func ensureAuthorization() async throws {
         do {
             try await healthKitService.requestAuthorization()
@@ -255,8 +309,8 @@ final class HealthKitSyncService {
         }
     }
     
-    private func syncDailyRecords(from startDate: Date, to endDate: Date) async throws {
-        guard isSyncEnabled else { return }
+    private func syncDailyRecords(from startDate: Date, to endDate: Date, generation: UInt64) async throws {
+        guard isCurrent(generation) else { return }
         let currentGoal = goalService.currentGoal
         let settings = ActivitySettings.current(userDefaults: userDefaults)
 
@@ -268,7 +322,7 @@ final class HealthKitSyncService {
             manualStepLength: settings.manualStepLength,
             dailyGoal: currentGoal
         )
-        guard isSyncEnabled else { return }
+        guard isCurrent(generation) else { return }
 
         let normalizedStart = calendar.startOfDay(for: startDate)
         let normalizedEnd = calendar.startOfDay(for: endDate)
@@ -334,8 +388,8 @@ final class HealthKitSyncService {
         }
     }
     
-    private func exportPendingWorkouts() async throws {
-        guard isSyncEnabled else { return }
+    private func exportPendingWorkouts(generation: UInt64) async throws {
+        guard isCurrent(generation) else { return }
         let pending: [WorkoutSession] = try modelContext.fetch(Self.pendingWorkoutExportBatchDescriptor())
         var exportedCount = 0
         var deferredCount = 0
@@ -344,7 +398,7 @@ final class HealthKitSyncService {
 
         for session in pending {
             try Task.checkCancellation()
-            guard isSyncEnabled else { return }
+            guard isCurrent(generation) else { return }
             if session.healthKitWorkoutID != nil {
                 continue
             }

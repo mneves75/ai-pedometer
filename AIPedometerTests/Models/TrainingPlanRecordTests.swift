@@ -1,4 +1,5 @@
 import Foundation
+import SwiftData
 import Testing
 
 @testable import AIPedometer
@@ -71,5 +72,114 @@ struct TrainingPlanRecordTests {
             record.weeklyTargets = []
         }
         return record
+    }
+
+    @Test("TrainingPlanService rejects invalid transitions from terminal or deleted plans and clamps daysPerWeek")
+    func serviceGuardsTerminalTransitionsAndClampsDays() async throws {
+        let persistence = PersistenceController(inMemory: true)
+        let context = persistence.container.mainContext
+        let ai = MockFoundationModelsService()
+        ai.availability = .unavailable(reason: .modelNotReady)
+        let service = TrainingPlanService(
+            ai: ai,
+            health: MockHealthKitService(),
+            goals: GoalService(persistence: persistence),
+            modelContext: context
+        )
+
+        let created = await service.createPlan(goal: .reach10k, level: .intermediate, daysPerWeek: 99)
+        #expect(created)
+        let plan = try #require(context.fetch(FetchDescriptor<TrainingPlanRecord>()).first)
+        #expect(plan.weeklyTargets.allSatisfy { (1...7).contains($0.activeDaysRequired) })
+
+        service.completePlan(plan)
+        #expect(plan.planStatus == .completed)
+        let completedEnd = plan.endDate
+        service.resumePlan(plan)
+        #expect(plan.planStatus == .completed)
+        service.pausePlan(plan)
+        #expect(plan.planStatus == .completed)
+        service.completePlan(plan)
+        #expect(plan.endDate == completedEnd)
+
+        service.deletePlan(plan)
+        let deletedAt = plan.deletedAt
+        #expect(deletedAt != nil)
+        service.deletePlan(plan)
+        #expect(plan.deletedAt == deletedAt)
+        service.resumePlan(plan)
+        #expect(plan.planStatus == .completed)
+
+        let abandonedCreated = await service.createPlan(goal: .reach10k, level: .intermediate, daysPerWeek: 4)
+        #expect(abandonedCreated)
+        let plans = try context.fetch(FetchDescriptor<TrainingPlanRecord>())
+        let abandoned = try #require(plans.first { $0.id != plan.id })
+        abandoned.status = TrainingPlanRecord.PlanStatus.abandoned.rawValue
+        let abandonedEnd = abandoned.endDate
+        service.resumePlan(abandoned)
+        service.pausePlan(abandoned)
+        service.completePlan(abandoned)
+        #expect(abandoned.planStatus == .abandoned)
+        #expect(abandoned.endDate == abandonedEnd)
+    }
+
+    @Test("Randomized TrainingPlanService transitions enforce terminal immutability and clamped daysPerWeek")
+    func randomizedTransitionsEnforceInvariants() async throws {
+        for seed: UInt64 in 1...40 {
+            var rng = SeededGenerator(seed: seed)
+            let persistence = PersistenceController(inMemory: true)
+            let context = persistence.container.mainContext
+            let ai = MockFoundationModelsService()
+            ai.availability = .unavailable(reason: .modelNotReady)
+            let service = TrainingPlanService(
+                ai: ai,
+                health: MockHealthKitService(),
+                goals: GoalService(persistence: persistence),
+                modelContext: context
+            )
+            let levels: [FitnessLevel] = [.beginner, .intermediate, .advanced]
+            let level = rng.nextElement(from: levels)
+            let requestedDays = rng.nextInt(in: -5...20)
+            let created = await service.createPlan(goal: .reach10k, level: level, daysPerWeek: requestedDays)
+            #expect(created)
+            let plan = try #require(context.fetch(FetchDescriptor<TrainingPlanRecord>()).first)
+            let clamped = min(max(requestedDays, 1), 7)
+            let expectedDays = level == .beginner ? max(3, clamped - 1) : clamped
+            #expect(plan.weeklyTargets.allSatisfy { (1...7).contains($0.activeDaysRequired) })
+            #expect(plan.weeklyTargets.allSatisfy { $0.activeDaysRequired == expectedDays })
+
+            var lockedStatus: TrainingPlanRecord.PlanStatus?
+            var lockedEndDate: Date?
+            var lockedDeletedAt: Date?
+
+            for _ in 0..<12 {
+                switch rng.nextInt(in: 0...4) {
+                case 0: service.pausePlan(plan)
+                case 1: service.resumePlan(plan)
+                case 2: service.completePlan(plan)
+                case 3: service.deletePlan(plan)
+                default:
+                    if plan.deletedAt == nil && plan.planStatus != .completed && plan.planStatus != .abandoned {
+                        plan.status = TrainingPlanRecord.PlanStatus.abandoned.rawValue
+                    }
+                }
+
+                if let lockedDeletedAt {
+                    #expect(plan.deletedAt == lockedDeletedAt)
+                    #expect(plan.planStatus == lockedStatus)
+                } else if plan.deletedAt != nil {
+                    lockedDeletedAt = plan.deletedAt
+                    lockedStatus = plan.planStatus
+                }
+
+                if let lockedStatus, lockedStatus == .completed || lockedStatus == .abandoned {
+                    #expect(plan.planStatus == lockedStatus)
+                    #expect(plan.endDate == lockedEndDate)
+                } else if plan.planStatus == .completed || plan.planStatus == .abandoned {
+                    lockedStatus = plan.planStatus
+                    lockedEndDate = plan.endDate
+                }
+            }
+        }
     }
 }

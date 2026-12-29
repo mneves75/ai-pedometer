@@ -12,6 +12,17 @@ struct MarkdownDocument: Equatable, Sendable {
 
 struct AttributedStringRenderer {
     func render(_ document: MarkdownDocument, style: MarkdownStyle) -> AttributedString {
+        if isPlainProse(document.source) {
+            var plain = AttributedString(document.source)
+            if !plain.characters.isEmpty {
+                let range = plain.startIndex..<plain.endIndex
+                plain[range].font = style.baseFont
+                plain[range].foregroundColor = style.textColor
+                plain[range].presentationIntent = PresentationIntent(.paragraph, identity: 1)
+            }
+            return plain
+        }
+
         let sanitized = sanitize(document.source)
 
         let parsed = (try? AttributedString(
@@ -29,6 +40,70 @@ struct AttributedStringRenderer {
             result[range].foregroundColor = style.textColor
         }
         return result
+    }
+
+    /// Linear UTF-8 check for single-line plain prose that cannot contain Markdown, HTML, entities,
+    /// autolinks, smart-punctuation triggers, or list markers. Allows a single internal `-` between
+    /// ASCII alphanumerics so hyphenated words like `4-day` bypass `cmark-gfm`.
+    private func isPlainProse(_ text: String) -> Bool {
+        let utf8 = text.utf8
+        guard !utf8.isEmpty else { return true }
+        guard utf8.first != 0x20, utf8.last != 0x20 else { return false }
+        var previous: UInt8?
+        var prev2: UInt8?
+        var prev3: UInt8?
+        var leadingDigits = true
+        var index = utf8.startIndex
+        while index < utf8.endIndex {
+            let byte = utf8[index]
+            let nextIndex = utf8.index(after: index)
+            let next: UInt8? = nextIndex < utf8.endIndex ? utf8[nextIndex] : nil
+
+            if byte < 0x20 || byte == 0x7F {
+                return false
+            }
+            if byte < 0x80 {
+                switch byte {
+                case UInt8(ascii: "<"), UInt8(ascii: ">"), UInt8(ascii: "*"), UInt8(ascii: "_"),
+                     UInt8(ascii: "`"), UInt8(ascii: "["), UInt8(ascii: "]"), UInt8(ascii: "("),
+                     UInt8(ascii: ")"), UInt8(ascii: "~"), UInt8(ascii: "\\"), UInt8(ascii: "#"),
+                     UInt8(ascii: "|"), UInt8(ascii: "&"), UInt8(ascii: ":"), UInt8(ascii: "@"),
+                     UInt8(ascii: "!"), UInt8(ascii: "="), UInt8(ascii: "+"), UInt8(ascii: "{"),
+                     UInt8(ascii: "}"), UInt8(ascii: "^"), UInt8(ascii: "\""), UInt8(ascii: "'"),
+                     UInt8(ascii: "/"):
+                    return false
+                case UInt8(ascii: "-"):
+                    // Permit only a single internal hyphen between alphanumerics (e.g., "4-day").
+                    guard let previous, let next,
+                          isASCIIAlphanumeric(previous), isASCIIAlphanumeric(next) else {
+                        return false
+                    }
+                case UInt8(ascii: "."):
+                    // Reject ordered-list prefixes ("1. "), ellipses (".."), and domains ("a.co", "www.123", "www.例子.测试").
+                    if leadingDigits && previous != nil { return false }
+                    if next == UInt8(ascii: ".") { return false }
+                    if let next, isASCIIAlpha(next) || next >= 0x80 { return false }
+                    if let p3 = prev3, let p2 = prev2, let p1 = previous,
+                       (p3 | 0x20) == UInt8(ascii: "w"),
+                       (p2 | 0x20) == UInt8(ascii: "w"),
+                       (p1 | 0x20) == UInt8(ascii: "w") {
+                        return false
+                    }
+                default:
+                    if leadingDigits && !isASCIIDigit(byte) {
+                        leadingDigits = false
+                    }
+                }
+            } else {
+                leadingDigits = false
+            }
+
+            prev3 = prev2
+            prev2 = previous
+            previous = byte
+            index = nextIndex
+        }
+        return true
     }
 
     /// Linear-time stripper matching `<!--...-->` comments and `</?[A-Za-z][A-Za-z0-9-]*(?:\s[^>]*)?/?>` tags
@@ -137,8 +212,16 @@ struct AttributedStringRenderer {
         (byte >= 0x41 && byte <= 0x5A) || (byte >= 0x61 && byte <= 0x7A)
     }
 
+    private func isASCIIDigit(_ byte: UInt8) -> Bool {
+        byte >= 0x30 && byte <= 0x39
+    }
+
+    private func isASCIIAlphanumeric(_ byte: UInt8) -> Bool {
+        isASCIIAlpha(byte) || isASCIIDigit(byte)
+    }
+
     private func isTagNameByte(_ byte: UInt8) -> Bool {
-        isASCIIAlpha(byte) || (byte >= 0x30 && byte <= 0x39) || byte == UInt8(ascii: "-")
+        isASCIIAlphanumeric(byte) || byte == UInt8(ascii: "-")
     }
 
     private func isASCIIWhitespace(_ byte: UInt8) -> Bool {

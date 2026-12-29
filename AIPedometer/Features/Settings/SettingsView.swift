@@ -244,6 +244,7 @@ struct SettingsView: View {
                     guard healthKitEnabled != enabled else { return }
                     healthKitEnabled = enabled
                     trackingService.invalidatePendingRefreshes()
+                    healthKitSyncService.invalidatePendingSyncs()
                 }
             )) {
                 Label(L10n.localized("HealthKit Sync", comment: "Settings toggle for HealthKit synchronization"), systemImage: "heart.fill")

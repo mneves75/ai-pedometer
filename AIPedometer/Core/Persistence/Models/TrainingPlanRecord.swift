@@ -72,8 +72,7 @@ final class TrainingPlanRecord {
     }
     
     var progressPercentage: Double {
-        guard let startDate = Optional(startDate),
-              let endDate = endDate ?? Calendar.current.date(byAdding: .weekOfYear, value: weeklyTargets.count, to: startDate) else {
+        guard let endDate = endDate ?? Calendar.current.date(byAdding: .weekOfYear, value: weeklyTargets.count, to: startDate) else {
             return 0
         }
         
@@ -89,18 +88,24 @@ final class TrainingPlanRecord {
     }
 
     func currentWeek(on date: Date, calendar: Calendar = .current) -> Int {
+        currentWeek(on: date, calendar: calendar, weekCount: weeklyTargets.count)
+    }
+
+    private func currentWeek(on date: Date, calendar: Calendar, weekCount: Int) -> Int {
+        guard weekCount > 0 else { return 0 }
         let startDay = calendar.startOfDay(for: startDate)
         let currentDay = calendar.startOfDay(for: date)
         let daysElapsed = max(calendar.dateComponents([.day], from: startDay, to: currentDay).day ?? 0, 0)
         let weekIndex = daysElapsed / 7
         let week = weekIndex + 1
-        return min(max(week, 1), weeklyTargets.count)
+        return min(max(week, 1), weekCount)
     }
     
     var currentWeekTarget: WeeklyTarget? {
-        let index = currentWeek - 1
-        guard index >= 0, index < weeklyTargets.count else { return nil }
-        return weeklyTargets[index]
+        let targets = weeklyTargets
+        let index = currentWeek(on: .now, calendar: .current, weekCount: targets.count) - 1
+        guard index >= 0, index < targets.count else { return nil }
+        return targets[index]
     }
 
     var hasValidPlanData: Bool {
@@ -110,13 +115,14 @@ final class TrainingPlanRecord {
     }
 
     private func decodedWeeklyTargets() -> [WeeklyTarget]? {
-        guard !weeklyTargetsJSON.isEmpty else { return [] }
-        if cachedWeeklyTargetsData == weeklyTargetsJSON, let cachedWeeklyTargetsValue {
+        let data = weeklyTargetsJSON
+        guard !data.isEmpty else { return [] }
+        if cachedWeeklyTargetsData == data, let cachedWeeklyTargetsValue {
             return cachedWeeklyTargetsValue
         }
         do {
-            let decoded = try Self.weeklyTargetsDecoder.decode([WeeklyTarget].self, from: weeklyTargetsJSON)
-            cachedWeeklyTargetsData = weeklyTargetsJSON
+            let decoded = try Self.weeklyTargetsDecoder.decode([WeeklyTarget].self, from: data)
+            cachedWeeklyTargetsData = data
             cachedWeeklyTargetsValue = decoded
             return decoded
         } catch {
