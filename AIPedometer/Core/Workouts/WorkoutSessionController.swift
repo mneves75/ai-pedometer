@@ -71,7 +71,7 @@ final class WorkoutSessionController {
     private var liveActivityThrottleGeneration: UInt64 = 0
     private var inFlightThrottleGeneration: UInt64 = 0
     private var isStartingSession = false
-    private var isTerminatingSession = false
+    private(set) var isTerminatingSession = false
     private var orphanCleanupCompleted = false
     @ObservationIgnored private var orphanedActivityCleanup: Task<Void, Never>?
     @ObservationIgnored var formalTraceObserver: (@MainActor @Sendable (FormalTraceObservation) -> Void)?

@@ -529,6 +529,7 @@ struct GoalEditorSheet: View {
         NavigationStack {
             ScrollView {
                 GoalPicker(goal: $goal, unitName: unitName)
+                    .disabled(isSaving)
                     .padding(DesignTokens.Spacing.mdPlus)
             }
             .background(AmbientZenithBackground())
@@ -540,35 +541,43 @@ struct GoalEditorSheet: View {
                         dismiss()
                     }
                     .accessibilityIdentifier("goal_editor_cancel_button")
+                    .disabled(isSaving)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(L10n.localized("Save", comment: "Button to save changes")) {
-                        Task { @MainActor in
-                            isSaving = true
-                            let didSave = await onSave(Int(goal))
-                            isSaving = false
-                            if didSave {
-                                HapticService.shared.confirm()
-                                dismiss()
-                            } else {
-                                HapticService.shared.error()
-                                showSaveError = true
-                            }
-                        }
+                    Button(action: save) {
+                        Text(L10n.localized("Save", comment: "Button to save changes"))
+                            .actionProgress(isSaving, status: L10n.localized("Loading...", comment: "Goal save progress"))
                     }
                     .fontWeight(.semibold)
                     .disabled(isSaving)
                     .accessibilityIdentifier(A11yID.GoalPicker.saveButton)
                 }
             }
-            .alert(
-                L10n.localized(
-                    "Unable to save goal. Please try again.",
-                    comment: "Goal editor save failure alert title"
-                ),
-                isPresented: $showSaveError
-            ) {
-                Button(L10n.localized("OK", comment: "Dismiss alert button"), role: .cancel) {}
+            .interactiveDismissDisabled(isSaving)
+            .safeAreaInset(edge: .top) {
+                if showSaveError {
+                    SaveFailureNotice(
+                        message: L10n.localized("Unable to save goal. Please try again.", comment: "Save error"),
+                        retry: save
+                    )
+                }
+            }
+        }
+    }
+
+    private func save() {
+        guard !isSaving else { return }
+        isSaving = true
+        let requestedGoal = Int(goal)
+        showSaveError = false
+        Task {
+            if await onSave(requestedGoal) {
+                HapticService.shared.confirm()
+                dismiss()
+            } else {
+                isSaving = false
+                HapticService.shared.error()
+                showSaveError = true
             }
         }
     }

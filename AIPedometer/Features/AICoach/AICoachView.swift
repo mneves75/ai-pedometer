@@ -60,20 +60,23 @@ struct AICoachView: View {
                             showClearConfirmation = true
                         }
                         .font(DesignTokens.Typography.subheadline)
+                        .confirmationDialog(
+                            L10n.localized("Clear conversation?", comment: "AI Coach clear conversation confirmation title"),
+                            isPresented: $showClearConfirmation,
+                            titleVisibility: .visible
+                        ) {
+                            Button(L10n.localized("Clear", comment: "Clear conversation button"), role: .destructive) {
+                                coachService.clearConversation()
+                            }
+                            Button(L10n.localized("Cancel", comment: "Cancel button"), role: .cancel) {}
+                        } message: {
+                            Text(L10n.localized("This removes the current AI Coach conversation from this device.", comment: "AI Coach clear conversation confirmation message"))
+                        }
                     }
                 }
             }
-            .confirmationDialog(
-                L10n.localized("Clear conversation?", comment: "AI Coach clear conversation confirmation title"),
-                isPresented: $showClearConfirmation,
-                titleVisibility: .visible
-            ) {
-                Button(L10n.localized("Clear", comment: "Clear conversation button"), role: .destructive) {
-                    coachService.clearConversation()
-                }
-                Button(L10n.localized("Cancel", comment: "Cancel button"), role: .cancel) {}
-            } message: {
-                Text(L10n.localized("This removes the current AI Coach conversation from this device.", comment: "AI Coach clear conversation confirmation message"))
+            .onChange(of: coachService.messages.isEmpty) { _, empty in
+                if empty { showClearConfirmation = false }
             }
             .alert(
                 L10n.localized("Open external link?", comment: "AI Coach external link confirmation title"),
@@ -243,7 +246,7 @@ struct AICoachView: View {
                         .frame(minHeight: DesignTokens.TouchTarget.minimum)
                         .glassCapsuleSurface()
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TactileButtonStyle())
             }
         }
         .glassContainer(spacing: DesignTokens.Spacing.sm)
@@ -371,7 +374,7 @@ private struct AICoachComposerFooter: View {
                         .foregroundStyle(canSend ? DesignTokens.Colors.accent : DesignTokens.Colors.textTertiary)
                         .frame(width: DesignTokens.IconSize.touchTarget, height: DesignTokens.IconSize.touchTarget)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TactileButtonStyle())
                 .disabled(!canSend)
                 .accessibilityLabel(L10n.localized("Send Message", comment: "AI Coach send button accessibility label"))
                 .accessibilityIdentifier(A11yID.AICoach.sendButton)

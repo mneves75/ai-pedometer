@@ -242,14 +242,8 @@ struct AboutView: View {
             .foregroundStyle(DesignTokens.Colors.onAccent.opacity(0.9))
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
-            .opacity(tipJarStore.isPurchasing ? 0 : 1)
-            .overlay {
-                if tipJarStore.isPurchasing {
-                    ProgressView()
-                        .tint(DesignTokens.Colors.onAccent)
-                        .controlSize(.small)
-                }
-            }
+            .actionProgress(tipJarStore.isPurchasing, status: L10n.localized("Loading...", comment: "Purchase progress"))
+            .tint(DesignTokens.Colors.onAccent)
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: DesignTokens.Spacing.sm) {
                 title
@@ -416,7 +410,7 @@ private struct LinkRow: View {
             .frame(minHeight: DesignTokens.TouchTarget.minimum)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TactileButtonStyle())
         .accessibilityLabel(title)
         .accessibilityAddTraits(.isLink)
     }
