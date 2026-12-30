@@ -35,7 +35,7 @@ final class AIPedometerUITests: XCTestCase {
             try audit(app)
 
             let preset = driver.expect(app.buttons[A11yID.GoalPicker.preset(12_500)])
-            preset.tap()
+            preset.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.08)).press(forDuration: 0.2)
             XCTAssertTrue(preset.isSelected)
             XCTAssertEqual(slider.value as? String, "12,500 steps")
             driver.tap(A11yID.Onboarding.nextButton)
@@ -207,6 +207,23 @@ final class AIPedometerUITests: XCTestCase {
 
     // MARK: - Preferences
 
+    func testGoalEditorCanRetryAfterRepeatedSaveFailure() {
+        driver.launch(arguments: ["-force-goal-save-failure"])
+        driver.openSettings()
+        driver.tap(A11yID.Settings.dailyGoalRow)
+        driver.expect(app.sliders[A11yID.GoalPicker.slider]).adjust(toNormalizedSliderPosition: 0)
+        driver.tap(A11yID.GoalPicker.saveButton)
+        let failure = app.staticTexts["Unable to save goal. Please try again."]
+        driver.expect(failure)
+        driver.expect(app.buttons["Try Again"]).tap()
+        driver.expect(failure)
+        XCTAssertTrue(driver.expect(A11yID.GoalPicker.saveButton).isEnabled)
+        driver.tap("goal_editor_cancel_button")
+        driver.expectGone(failure)
+        driver.openTab(.dashboard)
+        driver.expect(A11yID.Dashboard.goal(10_000))
+    }
+
     func testGoalEditorUpdatesTheDashboardAndSurvivesARelaunch() throws {
         driver.launch()
         driver.expect(A11yID.Dashboard.goal(10_000))
@@ -296,13 +313,24 @@ final class AIPedometerUITests: XCTestCase {
             driver.expect(end)
             driver.captureScreen(named: "Active Workout")
             driver.expect(app.navigationBars.buttons["Discard Workout"]).tap()
-            driver.expect(app.sheets.buttons["Discard Workout"].firstMatch).tap()
+            driver.tap(A11yID.ActiveWorkout.confirmDiscardButton)
             driver.expectGone(end)
             driver.expect(A11yID.Workouts.recentWorkoutsEmptyState)
         }
         step("Finish adds the workout to the recent list") {
             driver.tap(A11yID.Workouts.startWorkoutButton)
             driver.expect(end).tap()
+            let confirm = app.buttons[A11yID.ActiveWorkout.confirmEndButton]
+            driver.expect(confirm)
+            if app.buttons["Cancel"].firstMatch.exists {
+                app.buttons["Cancel"].firstMatch.tap()
+            } else {
+                // A popover dismisses when the user taps outside it.
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+            }
+            driver.expectGone(confirm)
+            XCTAssertTrue(end.isHittable)
+            end.tap()
             driver.tap(A11yID.ActiveWorkout.confirmEndButton)
             driver.expectGone(end)
             driver.expect(A11yID.Workouts.recentWorkoutsCarousel)

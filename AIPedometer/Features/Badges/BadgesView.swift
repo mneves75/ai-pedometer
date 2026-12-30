@@ -269,7 +269,7 @@ struct BadgeCard: View {
                 }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TactileButtonStyle())
         .accessibleCard(
             label: badge.name,
             hint: badge.isEarned

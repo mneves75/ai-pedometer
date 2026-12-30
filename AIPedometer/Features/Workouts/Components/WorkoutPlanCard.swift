@@ -5,6 +5,7 @@ struct WorkoutPlanCard: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let suggestion: WorkoutSuggestion
     let mode: ActivityTrackingMode
+    var isStarting = false
     let onStart: () -> Void
 
     var body: some View {
@@ -37,6 +38,7 @@ struct WorkoutPlanCard: View {
                 Label(L10n.localized("Start This Workout", comment: "Start workout button"), systemImage: "figure.walk")
                     .font(DesignTokens.Typography.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity)
+                    .actionProgress(isStarting, status: L10n.localized("Starting", comment: "Workout start status"))
             }
             .glassSecondaryButton()
             .controlSize(.large)

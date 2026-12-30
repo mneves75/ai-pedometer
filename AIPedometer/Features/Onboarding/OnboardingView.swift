@@ -8,6 +8,7 @@ struct OnboardingView: View {
     @Environment(MotionAuthorization.self) private var motionAuthorization
     @State private var currentPage = 0
     @State private var dailyGoal: Double = Double(AppConstants.defaultDailyGoal)
+    @State private var isCompleting = false
     @State private var isRequestingPermissions = false
     @State private var showGoalSaveError = false
 
@@ -29,11 +30,12 @@ struct OnboardingView: View {
                     .tag(2)
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
+            .disabled(isCompleting)
             .accessibilityIdentifier("onboarding_pages")
             .overlay(alignment: .topTrailing) {
                 // The Apple Health page is a pre-permission screen: its only action opens the system
                 // alert (HIG, Privacy > Pre-alert screens), so it offers no way around it.
-                if !isLastPage {
+                if !isLastPage && !isCompleting {
                     skipButton
                 }
             }
@@ -176,12 +178,14 @@ struct OnboardingView: View {
                 Text(primaryButtonTitle)
                     .font(DesignTokens.Typography.headline)
                     .frame(maxWidth: .infinity)
+                    .actionProgress(isCompleting, status: completionStatus)
+                    .tint(DesignTokens.Colors.onAccent)
             }
             .glassButton()
             .accessibilityIdentifier(primaryButtonIdentifier)
-            .disabled(isLastPage && isRequestingPermissions)
+            .disabled(isCompleting)
             .accessibleButton(
-                label: primaryButtonTitle,
+                label: isCompleting ? completionStatus : primaryButtonTitle,
                 hint: isLastPage
                     ? L10n.localized(
                         "Asks iOS for Health and motion access, then opens the app",
@@ -213,13 +217,15 @@ struct OnboardingView: View {
     /// The last page's single button opens the system permission alerts, so it reads "Continue",
     /// not "Allow" (HIG, Privacy > Pre-alert screens).
     private var primaryButtonTitle: String {
-        if isLastPage && isRequestingPermissions {
-            return L10n.localized("Requesting Access...", comment: "Onboarding permissions button while requesting access")
-        }
-
         return isLastPage
             ? L10n.localized("Continue", comment: "Last onboarding button; opens the system permission alerts")
             : L10n.localized("Next", comment: "Onboarding navigation button")
+    }
+
+    private var completionStatus: String {
+        isRequestingPermissions
+            ? L10n.localized("Requesting Access...", comment: "Onboarding permissions button while requesting access")
+            : L10n.localized("Loading...", comment: "Onboarding progress")
     }
 
     private var primaryButtonIdentifier: String {
@@ -259,13 +265,18 @@ struct OnboardingView: View {
     // MARK: - Actions
 
     private func handleNext() {
+        guard !isCompleting else { return }
         HapticService.shared.tap()
         if !isLastPage {
             withAnimation(reduceMotion ? nil : DesignTokens.Animation.snappy) {
                 currentPage += 1
             }
         } else {
-            Task { await completeOnboarding() }
+            isCompleting = true
+            Task {
+                defer { isCompleting = false }
+                await completeOnboarding()
+            }
         }
     }
 
@@ -312,7 +323,6 @@ struct OnboardingView: View {
 
     private func requestPermissionsIfNeeded() async {
         guard !LaunchConfiguration.isTesting else { return }
-        guard !isRequestingPermissions else { return }
         isRequestingPermissions = true
         defer { isRequestingPermissions = false }
 

@@ -4,5 +4,5 @@
   "marketingUrl": "https://mneves75.github.io/ai-pedometer/",
   "promotionalText": "Track steps, goals and workouts with on-device AI coaching. One-time purchase, no subscription. The app never sends your health data to us or to third parties.",
   "supportUrl": "https://www.conhecendotudo.com.br/en/apps/support/aipedometer/",
-  "whatsNew": "• Active workouts now update the elapsed clock smoothly every second.\n• Sequential workout and Tip Jar alerts no longer drop newer messages.\n• Faster distance formatting, daily summaries, and AI Coach responses.\n• Background HealthKit syncs and training plan state changes are more reliable.\n• Improved text wrapping for large Accessibility text sizes and wider iPad workout layout."
+  "whatsNew": "• Retry saving a daily goal or a training plan without leaving the editor.\n• Active workouts now update the elapsed clock smoothly every second.\n• Sequential workout and Tip Jar alerts no longer drop newer messages.\n• Faster distance formatting, daily summaries, and AI Coach responses.\n• Background HealthKit syncs and training plan state changes are more reliable.\n• Improved text wrapping for large Accessibility text sizes and wider iPad workout layout."
 }

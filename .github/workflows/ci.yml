@@ -85,6 +85,7 @@ jobs:
               -only-testing:AIPedometerUITests/AIPedometerUITests/testAnotherTabReplacesPushedScreens
               -only-testing:AIPedometerUITests/AIPedometerUITests/testSettingsAboutAndBadges
               -only-testing:AIPedometerUITests/AIPedometerUITests/testGoalEditorUpdatesTheDashboardAndSurvivesARelaunch
+              -only-testing:AIPedometerUITests/AIPedometerUITests/testGoalEditorCanRetryAfterRepeatedSaveFailure
           - name: iOS UI (preferences, workouts, AI)
             artifact: ios-ui-2
             device: iPhone

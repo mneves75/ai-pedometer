@@ -62,6 +62,7 @@ enum A11yID {
         static let view = "active_workout_view"
         static let endButton = "active_workout_end_button"
         static let confirmEndButton = "active_workout_confirm_end_button"
+        static let confirmDiscardButton = "active_workout_confirm_discard_button"
     }
 
     enum More {

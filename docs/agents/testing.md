@@ -5,7 +5,7 @@
 
 ## Locations
 - Unit tests: `AIPedometerTests/`.
-- UI tests: `AIPedometerUITests/`.
+- UI tests: `AIPedometerUITests/`. Add each new iPhone test to one shard in `.github/workflows/ci.yml` and run `bash Scripts/tests/verify-ci-ui-shards.sh` before queueing builds. A local full run exercises methods that an explicit CI selector can miss.
 
 ## Conventions
 - Prefer table-driven tests with `arguments:` where useful.

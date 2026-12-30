@@ -31,6 +31,7 @@ struct ActiveWorkoutView: View {
         }
         .safeAreaInset(edge: .bottom) {
             actionButtons
+                .actionProgress(workoutController.isTerminatingSession, status: L10n.localized("Updating workout...", comment: "Workout progress"), showsStatus: true)
                 .frame(maxWidth: 560)
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, DesignTokens.Spacing.mdPlus)
@@ -47,31 +48,20 @@ struct ActiveWorkoutView: View {
                     Image(systemName: "trash")
                 }
                 .accessibilityLabel(L10n.localized("Discard Workout", comment: "Discard workout toolbar action"))
+                .disabled(workoutController.isTerminatingSession)
+                .confirmationDialog(
+                    L10n.localized("Discard Workout", comment: "Confirmation dialog title for discarding workout"),
+                    isPresented: $showDiscardConfirmation,
+                    titleVisibility: .visible
+                ) {
+                    Button(L10n.localized("Discard Workout", comment: "Confirm discarding workout"), role: .destructive) {
+                        Task { await workoutController.discardWorkout() }
+                    }
+                    .accessibilityIdentifier(A11yID.ActiveWorkout.confirmDiscardButton)
+                } message: {
+                    Text(L10n.localized("This will remove the workout and discard progress.", comment: "Message explaining that discarding removes progress"))
+                }
             }
-        }
-        .confirmationDialog(
-            L10n.localized("End Workout", comment: "Confirmation dialog title for ending workout"),
-            isPresented: $showEndConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button(L10n.localized("End Workout", comment: "Confirm ending workout"), role: .destructive) {
-                HapticService.shared.confirm()
-                Task { await workoutController.finishWorkout() }
-            }
-            .accessibilityIdentifier(A11yID.ActiveWorkout.confirmEndButton)
-        } message: {
-            Text(L10n.localized("Ending will save the workout to your history.", comment: "Message explaining that ending saves the workout"))
-        }
-        .confirmationDialog(
-            L10n.localized("Discard Workout", comment: "Confirmation dialog title for discarding workout"),
-            isPresented: $showDiscardConfirmation,
-            titleVisibility: .visible
-        ) {
-            Button(L10n.localized("Discard Workout", comment: "Confirm discarding workout"), role: .destructive) {
-                Task { await workoutController.discardWorkout() }
-            }
-        } message: {
-            Text(L10n.localized("This will remove the workout and discard progress.", comment: "Message explaining that discarding removes progress"))
         }
         .onAppear {
             if let error = workoutController.lastError {
@@ -240,7 +230,22 @@ struct ActiveWorkoutView: View {
             }
             .glassButton()
             .accessibilityIdentifier(A11yID.ActiveWorkout.endButton)
+            .confirmationDialog(
+                L10n.localized("End Workout", comment: "Confirmation dialog title for ending workout"),
+                isPresented: $showEndConfirmation,
+                titleVisibility: .visible
+            ) {
+                Button(L10n.localized("End Workout", comment: "Confirm ending workout"), role: .destructive) {
+                    HapticService.shared.confirm()
+                    Task { await workoutController.finishWorkout() }
+                }
+                .accessibilityIdentifier(A11yID.ActiveWorkout.confirmEndButton)
+                Button(L10n.localized("Cancel", comment: "Cancel action"), role: .cancel) {}
+            } message: {
+                Text(L10n.localized("Ending will save the workout to your history.", comment: "Message explaining that ending saves the workout"))
+            }
         }
+        .disabled(workoutController.isTerminatingSession)
         .lineLimit(1)
         .minimumScaleFactor(0.75)
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)

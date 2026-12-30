@@ -349,6 +349,7 @@ struct CreatePlanSheet: View {
     @State private var selectedLevel: FitnessLevel = .beginner
     @State private var daysPerWeek: Int = 5
     @State private var saveFailed = false
+    @State private var submitting = false
 
     var body: some View {
         NavigationStack {
@@ -400,39 +401,47 @@ struct CreatePlanSheet: View {
                 }
 
             }
-            .disabled(planService.isCreating)
+            .disabled(submitting)
             .navigationTitle(L10n.localized("Create Plan", comment: "Create plan navigation title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(L10n.localized("Cancel", comment: "Cancel button")) { dismiss() }
-                        .disabled(planService.isCreating)
+                        .disabled(submitting)
                 }
 
                 ToolbarItem(placement: .confirmationAction) {
-                    if planService.isCreating {
-                        ProgressView()
-                            .accessibilityLabel(L10n.localized("Creating your personalized plan...", comment: "Training plan creation loading text"))
-                    } else {
-                        Button(L10n.localized("Create", comment: "Create button")) {
-                            Task { await createPlan() }
-                        }
+                    Button(action: submit) {
+                        Text(L10n.localized("Create", comment: "Create button"))
+                            .actionProgress(submitting, status: L10n.localized("Creating your personalized plan...", comment: "Training plan creation loading text"))
                     }
+                    .disabled(submitting)
                 }
             }
-            .interactiveDismissDisabled(planService.isCreating)
-            .alert(
-                L10n.localized("Could not save your plan. Please try again.", comment: "Training plan save error"),
-                isPresented: $saveFailed
-            ) {}
+            .interactiveDismissDisabled(submitting)
+            .safeAreaInset(edge: .top) {
+                if saveFailed {
+                    SaveFailureNotice(
+                        message: L10n.localized("Could not save your plan. Please try again.", comment: "Save error"),
+                        retry: submit
+                    )
+                }
+            }
         }
     }
 
-    private func createPlan() async {
-        if await planService.createPlan(goal: selectedGoal, level: selectedLevel, daysPerWeek: daysPerWeek) {
-            dismiss()
-        } else {
-            saveFailed = true
+    private func submit() {
+        guard !submitting else { return }
+        submitting = true
+        saveFailed = false
+        Task {
+            if await planService.createPlan(goal: selectedGoal, level: selectedLevel, daysPerWeek: daysPerWeek) {
+                HapticService.shared.confirm()
+                dismiss()
+            } else {
+                submitting = false
+                saveFailed = true
+            }
         }
     }
 }

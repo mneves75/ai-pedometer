@@ -34,7 +34,8 @@ struct WorkoutsView: View {
     @State private var routeImportError: RouteImportError?
     @State private var isHandlingRecovery = false
     @State private var isConfirmingRecoveryDiscard = false
-    @State private var isStartingWorkout = false
+    private enum StartSource { case hero, plan }
+    @State private var starting: StartSource?
 
     private var activityMode: ActivityTrackingMode {
         ActivityTrackingMode(rawValue: activityModeRaw) ?? .steps
@@ -93,6 +94,7 @@ struct WorkoutsView: View {
                     recoveryWorkoutSection
                 } else {
                     startWorkoutHero
+                        .disabled(starting != nil)
                     planSection
                 }
 
@@ -139,25 +141,6 @@ struct WorkoutsView: View {
             }
         } message: { error in
             Text(error.message)
-        }
-        .confirmationDialog(
-            L10n.localized("Discard Workout", comment: "Confirmation dialog title for discarding workout"),
-            isPresented: $isConfirmingRecoveryDiscard,
-            titleVisibility: .visible
-        ) {
-            Button(
-                L10n.localized("Discard Workout", comment: "Discard recovered workout action"),
-                role: .destructive
-            ) {
-                handleRecovery(discard: true)
-            }
-            .accessibilityIdentifier(A11yID.Workouts.confirmDiscardRecoveredWorkoutButton)
-            Button(L10n.localized("Cancel", comment: "Cancel action"), role: .cancel) {}
-        } message: {
-            Text(L10n.localized(
-                "This will remove the workout and discard progress.",
-                comment: "Message explaining that discarding removes progress"
-            ))
         }
         // Read before the first frame: a task would add the route summary a frame late and push
         // the cards below it.
@@ -213,7 +196,7 @@ struct WorkoutsView: View {
                                 .frame(minHeight: DesignTokens.TouchTarget.minimum)
                                 .selectableGlassCapsule(isSelected: isSelected)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(TactileButtonStyle())
                             .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
                     }
@@ -225,7 +208,6 @@ struct WorkoutsView: View {
             }
 
             Button {
-                HapticService.shared.confirm()
                 startWorkout(type: selectedWorkoutType, targetSteps: nil)
             } label: {
                 HStack(spacing: DesignTokens.Spacing.sm) {
@@ -237,6 +219,8 @@ struct WorkoutsView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, DesignTokens.Spacing.xs)
+                .actionProgress(starting == .hero, status: L10n.localized("Starting", comment: "Workout start status"))
+                .tint(DesignTokens.Colors.onAccent)
             }
             .glassButton()
             .controlSize(.large)
@@ -283,7 +267,7 @@ struct WorkoutsView: View {
             .padding(DesignTokens.Spacing.md)
             .glassCard(interactive: true)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TactileButtonStyle())
         .accessibilityIdentifier(A11yID.Workouts.activeWorkoutBanner)
         .padding(.horizontal, DesignTokens.Spacing.mdPlus)
         .accessibleCard(
@@ -342,22 +326,29 @@ struct WorkoutsView: View {
                 .buttonStyle(.bordered)
                 .tint(DesignTokens.Colors.textPrimary)
                 .accessibilityIdentifier(A11yID.Workouts.discardRecoveredWorkoutButton)
+                .confirmationDialog(
+                    L10n.localized("Discard Workout", comment: "Confirmation dialog title for discarding workout"),
+                    isPresented: $isConfirmingRecoveryDiscard,
+                    titleVisibility: .visible
+                ) {
+                    Button(
+                        L10n.localized("Discard Workout", comment: "Discard recovered workout action"),
+                        role: .destructive
+                    ) {
+                        handleRecovery(discard: true)
+                    }
+                    .accessibilityIdentifier(A11yID.Workouts.confirmDiscardRecoveredWorkoutButton)
+                    Button(L10n.localized("Cancel", comment: "Cancel action"), role: .cancel) {}
+                } message: {
+                    Text(L10n.localized(
+                        "This will remove the workout and discard progress.",
+                        comment: "Message explaining that discarding removes progress"
+                    ))
+                }
             }
             .controlSize(.large)
             .disabled(isHandlingRecovery)
-            // Drawn over the dimmed buttons: a row added under them would push the page down
-            // right after the tap.
-            .opacity(isHandlingRecovery ? 0.3 : 1)
-            .overlay {
-                if isHandlingRecovery {
-                    ProgressView(
-                        L10n.localized(
-                            "Updating workout...",
-                            comment: "Progress status while resolving an unfinished workout"
-                        )
-                    )
-                }
-            }
+            .actionProgress(isHandlingRecovery, status: L10n.localized("Updating workout...", comment: "Workout progress"), showsStatus: true)
         }
         .padding(DesignTokens.Spacing.mdPlus)
         .calmCard()
@@ -381,12 +372,11 @@ struct WorkoutsView: View {
             isWeekend: Calendar.current.isDateInWeekend(.now)
         )
         let isLoading = planned == nil && !hasLoadedWeek && trackingService.weeklySummaries.isEmpty
-        return WorkoutPlanCard(suggestion: suggestion, mode: activityMode) {
-            HapticService.shared.confirm()
+        return WorkoutPlanCard(suggestion: suggestion, mode: activityMode, isStarting: starting == .plan) {
             startWorkout(type: selectedWorkoutType, targetSteps: suggestion.target)
         }
         .redacted(reason: isLoading ? .placeholder : [])
-        .disabled(isLoading)
+        .disabled(isLoading || starting != nil)
         .padding(.horizontal, DesignTokens.Spacing.mdPlus)
     }
 
@@ -431,7 +421,7 @@ struct WorkoutsView: View {
             .padding(DesignTokens.Spacing.md)
             .calmCard()
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TactileButtonStyle())
         .accessibilityIdentifier(A11yID.Workouts.trainingPlansCard)
         .accessibleCard(
             label: L10n.localized("Training Plans", comment: "Training plans navigation title"),
@@ -570,15 +560,16 @@ struct WorkoutsView: View {
     }
 
     private func startWorkout(type: WorkoutType = .outdoorWalk, targetSteps: Int? = nil) {
+        guard starting == nil else { return }
+        HapticService.shared.confirm()
         if workoutController.isActive {
             workoutController.isPresenting = true
             return
         }
-        guard !isStartingWorkout else { return }
-        isStartingWorkout = true
+        starting = targetSteps == nil ? .hero : .plan
 
         Task {
-            defer { isStartingWorkout = false }
+            defer { starting = nil }
             await workoutController.startWorkout(type: type, targetSteps: targetSteps)
         }
     }
@@ -636,7 +627,7 @@ private struct ImportedRouteSummary: View {
         VStack(alignment: .leading, spacing: DesignTokens.Spacing.smPlus) {
             RoutePreview(segments: route.previewSegments)
                 .frame(height: DesignTokens.Sizing.routePreviewHeight)
-                .clipShape(RoundedRectangle(cornerRadius: DesignTokens.CornerRadius.md, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: max(0, DesignTokens.CornerRadius.xl - DesignTokens.Spacing.md), style: .continuous))
 
             HStack(alignment: .center, spacing: DesignTokens.Spacing.md) {
                 VStack(alignment: .leading, spacing: DesignTokens.Spacing.xxs) {

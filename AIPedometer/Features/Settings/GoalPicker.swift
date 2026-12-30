@@ -66,7 +66,7 @@ struct GoalPicker: View {
                     .padding(.horizontal, DesignTokens.Spacing.xs)
                     .selectableGlassCapsule(isSelected: isSelected)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(TactileButtonStyle())
             .accessibilityIdentifier(A11yID.GoalPicker.preset(preset))
             .accessibilityLabel(spoken(preset))
             .accessibilityAddTraits(isSelected ? .isSelected : [])

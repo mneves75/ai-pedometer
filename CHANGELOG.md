@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-29
+
+Build 79. Goal and training plan editors offer inline retry after a failed save. Workout confirmations open from their controls, and button feedback respects Reduce Motion.
+
 ## [1.2.1] - 2026-12-29
 
 Build 78. Engineering overhaul across formal state verification, runtime latency hillclimbing, SwiftUI polish, CI sharding, and marketing site optimization.
