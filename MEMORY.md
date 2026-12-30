@@ -7,7 +7,7 @@ modes in [FOR_YOU_KNOW.md](FOR_YOU_KNOW.md), and release history in
 
 ## Current state (2026-12-29)
 
-- Source **1.2.2 (79)**. See [the delivery journal](memory/2026-12-29.md) for the verification scope. The owner authorized replacing the 1.2.0 submission only after validating build 79. Check App Store Connect for current review status.
+- Source **1.2.2 (79)**. See [the delivery journal](memory/2026-12-29.md) for the verification scope. Build 79 is valid in App Store Connect and assigned to Internal Testers. App Store review is separate. Recheck the active submission ID and associated build before changing it.
 
 ## Previous state (2026-12-29, build 78)
 
