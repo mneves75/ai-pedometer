@@ -37,7 +37,8 @@
      Xcode's `/usr/bin/rsync` spawns the first `rsync` on `PATH`; Homebrew's rsync 3.x rejects
      `--extended-attributes` and the export ends in the generic `Copy failed` (the real line is in
      `IDEDistributionPipeline.log` under `/var/folders/**/T/AIPedometer_*.xcdistributionlogs`).
-  4. Rerun the validator with `--ipa`, then `asc builds upload --app 6778799265 --ipa <ipa> --wait`.
+  4. Inspect the signed products in the archive and the extracted IPA. Use `codesign -d --entitlements - --xml <product>` for machine-readable entitlements. The Watch has no App Group. Only the phone app owns HealthKit.
+  5. Rerun the validator with `--ipa`, then `asc builds upload --app 6778799265 --ipa <ipa> --wait`.
      `--wait` surfaces Apple's processing verdict; ITMS-90183 (missing `CFBundlePackageType`)
      rejected build 61 this way. A rejected build number is not reused.
   `Scripts/test-payments-device.sh` automates the same path but also creates a TestFlight group

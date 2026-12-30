@@ -189,7 +189,7 @@ We welcome contributions! See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
 
 ## Version
 
-**1.2.2 (79)** computes its own advice, workout ideas and training plans, so only the AI Coach needs Apple Intelligence. Elsewhere Apple Intelligence may reword a sentence.
+**1.2.2 (79)** adds inline retry for goal and plan saves and keeps controls in place while an action is running. The app computes its own advice, workout ideas and training plans, so only the AI Coach needs Apple Intelligence. Elsewhere Apple Intelligence may reword a sentence.
 
 See the [release history](CHANGELOG.md), [measurement and testing guide](docs/agents/testing.md), [state models](formal/README.md) and [regression coverage](docs/agents/regression-properties.md). A version in source does not establish App Store availability.
 

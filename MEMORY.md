@@ -7,8 +7,12 @@ modes in [FOR_YOU_KNOW.md](FOR_YOU_KNOW.md), and release history in
 
 ## Current state (2026-12-29)
 
+- Source **1.2.2 (79)**. See [the delivery journal](memory/2026-12-29.md) for the verification scope. The owner authorized replacing the 1.2.0 submission only after validating build 79. Check App Store Connect for current review status.
+
+## Previous state (2026-12-29, build 78)
+
 - Source **1.2.1 (78)**. Formal verification covers **15 finite models and 36 independent negative controls** (`AppStartupLifecycle`, `HealthKitSyncSerialization`, `TrainingPlanLifecycle` added in `1.2.1`). Full overhaul evidence, Round 1 review remediation, and benchmarks are in [memory/2026-12-28.md](memory/2026-12-28.md) and [ExecPlan](agent_planning/2026-12-28-overhaul-1-2-1.md).
-- **1.2.0 (77) remains `WAITING_FOR_REVIEW`** (submitted 2026-12-24 19:13 UTC): version `44bad3c8-860d-4255-9879-729793c74194`, build `02f32066-3e54-4bb2-9c86-625b42e023e5`, submission `72bffae7-2146-491d-bce8-90b3ac3c9af0`. Do NOT cancel it; `1.2.1 (78)` ships to Internal TestFlight only (`v1.2.1-beta1`).
+- **1.2.0 (77) remains `WAITING_FOR_REVIEW`** (submitted 2026-12-24 19:13 UTC): version `44bad3c8-860d-4255-9879-729793c74194`, build `02f32066-3e54-4bb2-9c86-625b42e023e5`, submission `72bffae7-2146-491d-bce8-90b3ac3c9af0`. The previous instruction kept this submission in place while `1.2.1 (78)` shipped to Internal TestFlight only (`v1.2.1-beta1`).
 
 ## Previous state (2026-12-26)
 

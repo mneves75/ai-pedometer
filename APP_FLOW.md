@@ -47,7 +47,7 @@ Choosing another item closes the screens opened under the previous one.
 - Workout suggestion computed from recent activity
 - Expedition Mode toggle for reduced live metrics cadence during long workouts
 - Routes & GPX card for importing a route file and reviewing distance, estimated time, elevation gain, waypoints, and a MapKit route preview
-- Start workout action
+- Both start actions share one in-flight guard. Finish and discard confirmations open from their respective controls. Cancelling returns to the active workout.
 - Training Plans card -> TrainingPlansView
 - Recent workouts carousel
 
@@ -61,7 +61,7 @@ Choosing another item closes the screens opened under the previous one.
 ## Training Plans
 - Empty state -> Create plan (the app computes the weekly targets; Apple Intelligence may write the name and description)
 - List of plans -> Plan detail
-- CreatePlanSheet for new plan
+- CreatePlanSheet keeps the chosen settings after a failed save and offers an inline retry. Success closes the sheet.
 
 ## Badges
 - Earned and Locked sections
@@ -76,7 +76,7 @@ Choosing another item closes the screens opened under the previous one.
   streak (refreshed after 30 minutes, a new day, or a message about Apple Health); tools fetch longer periods
 
 ## Settings
-- Daily goal sheet (the same picker as onboarding)
+- Daily goal sheet (the same picker as onboarding). Save locks the picker until persistence finishes. Failure keeps the requested value in the editor and offers Try Again. Cancel leaves the saved goal unchanged.
 - Activity tracking mode
 - Distance estimation mode
 - Notifications + Smart reminders (a notice with Allow Notifications / Open Settings when a saved
