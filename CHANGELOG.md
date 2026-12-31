@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Test policy: a dedicated test is not added for code with `cccc` cognitive complexity ≤ 5 unless it contains regular expressions ([testing docs](docs/agents/testing.md)). A prune audit of all 519 unit and 13 UI tests on 2026-12-31 found none guarding no behavior, so no test was removed.
+
 ## [1.2.2] - 2026-12-29
 
 Build 79. Goal and training plan editors offer inline retry after a failed save. Workout confirmations open from their controls, and button feedback respects Reduce Motion.

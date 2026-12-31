@@ -9,6 +9,7 @@
 
 ## Conventions
 - Prefer table-driven tests with `arguments:` where useful.
+- Do not add a dedicated test for code whose `cccc` cognitive complexity is ≤ 5, unless it contains regular expressions. Measure with `cccc --table <file>` ([moznion/cccc](https://github.com/moznion/cccc)) before writing the test. A documented regression, a matrix row required by [regression coverage](regression-properties.md), or a standing invariant guard justifies a test regardless of complexity.
 
 ## Full Local Gate
 
