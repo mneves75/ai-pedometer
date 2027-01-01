@@ -21,27 +21,6 @@ struct GoalServiceTests {
         #expect(service.currentGoal == 12000)
     }
 
-    @Test("setGoal closes previous active goal")
-    func setGoalClosesPreviousActiveGoal() throws {
-        let persistence = PersistenceController(inMemory: true)
-        let service = GoalService(persistence: persistence)
-
-        service.setGoal(9000)
-        service.setGoal(11000)
-
-        let context = persistence.container.mainContext
-        let descriptor = FetchDescriptor<StepGoal>(
-            predicate: #Predicate { $0.deletedAt == nil },
-            sortBy: [SortDescriptor(\.startDate, order: .reverse)]
-        )
-        let goals = try context.fetch(descriptor)
-        let activeGoals = goals.filter { $0.endDate == nil }
-
-        #expect(goals.count == 2)
-        #expect(activeGoals.count == 1)
-        #expect(activeGoals.first?.dailySteps == 11000)
-    }
-
     @Test("setGoal leaves no gap between the closed goal and the new active goal")
     func setGoalLeavesNoGapBetweenGoals() throws {
         let persistence = PersistenceController(inMemory: true)

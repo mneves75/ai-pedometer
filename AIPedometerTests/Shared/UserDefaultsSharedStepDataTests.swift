@@ -230,51 +230,6 @@ struct SharedStepDataRenderNormalizationTests {
         return calendar
     }
 
-    @Test("A previous-day payload that met its goal retains the streak while resetting progress")
-    func previousDayPayloadIsResetForToday() {
-        // Regression: widgets re-read the app-group payload on their own 30-minute timeline. With no
-        // overnight write — background refresh is not guaranteed — yesterday's 12,340 steps and completed
-        // goal ring were rendered as today's, congratulating the user for steps they had not taken.
-        let calendar = utcCalendar
-        let lastNight = Self.dayStart.addingTimeInterval(22 * 3600)
-        let nextMorning = Self.dayStart.addingTimeInterval(32 * 3600)
-        #expect(!calendar.isDate(lastNight, inSameDayAs: nextMorning))
-
-        let normalized = makeData(lastUpdated: lastNight)
-            .normalizedForRendering(at: nextMorning, calendar: calendar)
-
-        #expect(normalized.todaySteps == 0)
-        #expect(normalized.goalProgress == 0)
-        #expect(normalized.goalSteps == 10_000)
-        #expect(normalized.currentStreak == 7)
-    }
-
-    @Test("A previous-day payload that missed its goal resets the streak")
-    func previousDayMissedGoalResetsStreak() {
-        let lastNight = Self.dayStart.addingTimeInterval(22 * 3600)
-        let nextMorning = Self.dayStart.addingTimeInterval(32 * 3600)
-
-        let normalized = makeData(lastUpdated: lastNight, todaySteps: 8_000)
-            .normalizedForRendering(at: nextMorning, calendar: utcCalendar)
-
-        #expect(normalized.todaySteps == 0)
-        #expect(normalized.goalProgress == 0)
-        #expect(normalized.currentStreak == 0)
-    }
-
-    @Test("A payload older than yesterday cannot preserve a streak")
-    func payloadOlderThanYesterdayResetsStreak() {
-        let twoDaysAgo = Self.dayStart.addingTimeInterval(-2 * 3600)
-        let renderDate = Self.dayStart.addingTimeInterval(32 * 3600)
-
-        let normalized = makeData(lastUpdated: twoDaysAgo)
-            .normalizedForRendering(at: renderDate, calendar: utcCalendar)
-
-        #expect(normalized.todaySteps == 0)
-        #expect(normalized.goalProgress == 0)
-        #expect(normalized.currentStreak == 0)
-    }
-
     @Test("Activity mode survives a shared data round trip")
     func activityModeSurvivesRoundTrip() throws {
         // Widgets labelled wheelchair pushes as steps because the app-group payload dropped the mode.

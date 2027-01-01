@@ -599,31 +599,6 @@ struct StepTrackingServiceTests {
         #expect(service.todayFloors == 3)
     }
 
-    @Test("Refresh today keeps zero-step day stale when HealthKit is zero and Motion probe fails")
-    @MainActor
-    func refreshTodayMarksZeroStepMotionProbeFailureStale() async {
-        let mockHealthKit = MockHealthKitService()
-        let mockMotion = MockMotionService()
-        mockHealthKit.stepsToReturn = 0
-        mockMotion.errorToThrow = MotionError.queryFailed
-        let testDefaults = TestUserDefaults()
-        defer { testDefaults.reset() }
-
-        let (service, _) = makeService(
-            healthKit: mockHealthKit,
-            motion: mockMotion,
-            userDefaults: testDefaults.defaults
-        )
-
-        await service.refreshTodayData()
-
-        #expect(mockHealthKit.fetchStepsCallCount == 1)
-        #expect(mockMotion.queryCallCount == 1)
-        #expect(service.isUsingMotionFallback == true)
-        #expect(service.todaySteps == 0)
-        #expect(testDefaults.defaults.sharedStepData?.isStale == true)
-    }
-
     @Test("Refresh today unlocks step badges")
     @MainActor
     func refreshTodayUnlocksStepBadges() async {
@@ -674,26 +649,6 @@ struct StepTrackingServiceTests {
         #expect(earned.contains(.streak7))
         #expect(earned.contains(.streak14))
         #expect(!earned.contains(.streak30))
-    }
-
-    @Test("Service handles HealthKit error gracefully")
-    @MainActor
-    func serviceHandlesHealthKitErrorGracefully() async {
-        let mockHealthKit = MockHealthKitService()
-        mockHealthKit.errorToThrow = HealthKitError.queryFailed
-        let testDefaults = TestUserDefaults()
-        defer { testDefaults.reset() }
-
-        let (service, _) = makeService(
-            healthKit: mockHealthKit,
-            userDefaults: testDefaults.defaults
-        )
-
-        // Should not throw - errors are logged but not propagated
-        await service.refreshTodayData()
-
-        // Steps should remain at default (0)
-        #expect(service.todaySteps == 0)
     }
 
     @Test("Refresh today falls back to motion when HealthKit errors")
@@ -1227,27 +1182,6 @@ struct StepTrackingServiceTests {
         )
         #expect(goalsByDate[dayMinus2] == 8_000)
         #expect(goalsByDate[dayMinus1] == 10_000)
-    }
-
-    @Test("Goal update clamps to positive value")
-    @MainActor
-    func goalUpdateClampsToPositiveValue() async {
-        let testDefaults = TestUserDefaults()
-        defer { testDefaults.reset() }
-
-        let (service, _) = makeService(
-            userDefaults: testDefaults.defaults
-        )
-
-        service.updateGoal(15000)
-        #expect(service.currentGoal == 15000)
-
-        // Zero or negative should be ignored
-        service.updateGoal(0)
-        #expect(service.currentGoal == 15000)
-
-        service.updateGoal(-100)
-        #expect(service.currentGoal == 15000)
     }
 
     @Test("Goal update persists and updates shared data")
@@ -1968,31 +1902,6 @@ struct HeartRatePreservationTests {
         #expect(service.todayHeartRateSample?.endDate == staleDate)
         // Convenience accessor still reports the BPM for callers that don't care about timing.
         #expect(service.todayHeartRateSample?.bpm == 64)
-    }
-
-    @Test("Wheelchair distance is fetched via the wheelchair-distance HealthKit type")
-    @MainActor
-    func wheelchairDistanceFlowsThroughDedicatedType() async {
-        // Repro for finding-wheelchair-distance: previously the wheelchair path hardcoded zero.
-        // Now it must query `fetchWheelchairDistance` and surface the result.
-        let mockHealthKit = MockHealthKitService()
-        mockHealthKit.wheelchairPushesToReturn = 3_500
-        mockHealthKit.wheelchairDistanceToReturn = 1_900
-        mockHealthKit.distanceToReturn = 9_999 // walking distance — must be ignored
-        let testDefaults = TestUserDefaults()
-        defer { testDefaults.reset() }
-        testDefaults.defaults.set(ActivityTrackingMode.wheelchairPushes.rawValue, forKey: AppConstants.UserDefaultsKeys.activityTrackingMode)
-        testDefaults.defaults.set(DistanceEstimationMode.automatic.rawValue, forKey: AppConstants.UserDefaultsKeys.distanceEstimationMode)
-
-        let (service, _) = makeService(
-            healthKit: mockHealthKit,
-            userDefaults: testDefaults.defaults
-        )
-
-        await service.refreshTodayData()
-
-        #expect(service.todayDistance == 1_900)
-        #expect(mockHealthKit.fetchWheelchairDistanceCallCount >= 1)
     }
 
     @Test("HealthKit unavailable path still clears stale heart-rate display")

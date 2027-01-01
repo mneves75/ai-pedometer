@@ -9,7 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Test policy: a dedicated test is not added for code with `cccc` cognitive complexity ≤ 5 unless it contains regular expressions ([testing docs](docs/agents/testing.md)). A prune audit of all 519 unit and 13 UI tests on 2026-12-31 found none guarding no behavior, so no test was removed.
+- Test policy: a dedicated test is not added for code with `cccc` cognitive complexity ≤ 5 unless it contains regular expressions ([testing docs](docs/agents/testing.md)).
+- Removed 27 unit tests that duplicated another test, repeated a source string or exercised only Foundation or SwiftData, and rewrote one (519 → 492 unit tests; the 13 UI tests are unchanged). For each duplicate, the test that stays was seen failing on the same planted regression ([journal](memory/2026-12-31.md)). `PersistenceController.storeURL(createDirectory:)` went with them: only its test used the directory-creating path. No user-visible behavior changed.
 
 ## [1.2.2] - 2026-12-29
 

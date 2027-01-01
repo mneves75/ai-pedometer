@@ -68,19 +68,6 @@ struct BadgeServiceTests {
         #expect(earned.first?.badgeType == .steps5K)
     }
 
-    @Test("earnedBadgesCache updates after unlock")
-    func earnedBadgesCacheUpdatesAfterUnlock() {
-        let persistence = PersistenceController(inMemory: true)
-        let service = BadgeService(persistence: persistence)
-
-        #expect(service.earnedBadgesCache.isEmpty)
-
-        let unlocked = service.unlock(.steps5K)
-
-        #expect(unlocked == true)
-        #expect(service.earnedBadgesCache.contains { $0.badgeType == .steps5K })
-    }
-
     @Test("refreshEarnedBadges deduplicates duplicate badge types")
     func refreshEarnedBadgesDeduplicatesDuplicateBadgeTypes() throws {
         let persistence = PersistenceController(inMemory: true)
