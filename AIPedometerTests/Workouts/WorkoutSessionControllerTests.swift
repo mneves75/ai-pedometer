@@ -531,27 +531,6 @@ struct WorkoutSessionControllerTests {
         #expect(liveActivity.lastUpdate?.distance == 0.088)
     }
 
-    @Test
-    func finishWorkoutEndsSessionAndPersists() async throws {
-        let persistence = PersistenceController(inMemory: true)
-        let liveActivity = MockLiveActivityManager()
-        let healthKit = WorkoutSessionHealthKitStub()
-        let controller = makeController(
-            persistence,
-            healthKit: healthKit,
-            liveActivity: liveActivity
-        )
-
-        await controller.startWorkout(type: .outdoorWalk, targetSteps: nil)
-        await controller.finishWorkout()
-
-        let sessions = try persistence.container.mainContext.fetch(FetchDescriptor<WorkoutSession>())
-        #expect(sessions.first?.endTime != nil)
-        #expect(healthKit.saveCount == 1)
-        #expect(liveActivity.endCount == 1)
-        #expect(!controller.isPresenting)
-    }
-
     @Test("A failed finish retains the latest reading and retry does not count it twice")
     func failedFinishRetriesLatestMotionSnapshotOnce() async throws {
         let persistence = PersistenceController(inMemory: true)

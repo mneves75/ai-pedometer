@@ -216,6 +216,12 @@ until 1.0.6 even though the formatter's comment warned about it.
 
 ## Verification and release lessons
 
+- A test that looks redundant can be the only guard of its behavior, and a title does not show which.
+  The 2026-12-31 prune first judged tests by title and found nothing to remove. Read by body, 27 could
+  go, and `shouldUseFakeDataReturnsFalseByDefault`, which looked just as trivial, was the only test to
+  fail with demo data on by default. Before removing a duplicate, plant the regression and see the
+  other test fail. Plants read from an environment variable (`TEST_RUNNER_<NAME>`) need only one build
+  ([journal](memory/2026-12-31.md)).
 - XcodeGen snapshots version/build fields. Change `project.yml` before generation,
   then inspect compiled and archived values. Entitlements are restored by the
   postGen hook; manual generated-file edits disappear.

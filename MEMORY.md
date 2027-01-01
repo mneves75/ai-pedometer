@@ -9,7 +9,7 @@ modes in [FOR_YOU_KNOW.md](FOR_YOU_KNOW.md), and release history in
 
 - Source **1.2.2 (79)**. See [the delivery journal](memory/2026-12-29.md) for the verification scope. Build 79 is valid in App Store Connect, assigned to Internal Testers, installed on iMarcus and launched.
 - **1.2.2 (79) is `WAITING_FOR_REVIEW`** (submitted 2026-12-30 after the owner authorized replacing the queued 1.2.1): submission `17caefcb-e663-4cd6-b86b-fab6b59ce326`, build `addfeb9e-cf5f-468e-bb53-dd5be0bb98da`, automatic release after approval. Until Apple approves, the live version is 1.1.2.
-- Tag `v1.2.2` and `v1.2.2-beta1` point at the merged master commit `5d12e4f` (PR #48). A 2026-12-31 prune audit found no test guarding no behavior, so the suite stays at 519 unit + 13 UI tests; the cccc ≤ 5 no-new-test policy is in [testing docs](docs/agents/testing.md).
+- Tag `v1.2.2` and `v1.2.2-beta1` point at the merged master commit `5d12e4f` (PR #48). The suite is **492 unit + 13 UI tests** after the 2026-12-31 prune, which ships no new build ([journal](memory/2026-12-31.md)). The cccc ≤ 5 no-new-test policy is in [testing docs](docs/agents/testing.md).
 
 ## Previous state (2026-12-29, build 78)
 

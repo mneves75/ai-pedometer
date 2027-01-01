@@ -83,11 +83,7 @@ final class PersistenceController {
     ) throws -> URL {
         if let containerURL = fileManager.containerURL(forSecurityApplicationGroupIdentifier: appGroupID) {
             let privateURL = try Self.privateStoreURL(fileManager: fileManager)
-            let legacyURL = try storeURL(
-                baseDirectory: containerURL,
-                fileManager: fileManager,
-                createDirectory: false
-            )
+            let legacyURL = legacyStoreURL(in: containerURL)
             return try selectStoreURL(
                 privateStoreURL: privateURL,
                 legacyStoreURL: legacyURL,
@@ -127,16 +123,10 @@ final class PersistenceController {
         return privateStoreURL
     }
 
-    static func storeURL(
-        baseDirectory: URL,
-        fileManager: FileManager = .default,
-        createDirectory: Bool = true
-    ) throws -> URL {
-        let directory = baseDirectory.appendingPathComponent("Library/Application Support", isDirectory: true)
-        if createDirectory {
-            try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-        }
-        return directory.appendingPathComponent("default.store")
+    private static func legacyStoreURL(in containerURL: URL) -> URL {
+        containerURL
+            .appendingPathComponent("Library/Application Support", isDirectory: true)
+            .appendingPathComponent("default.store")
     }
 
     static func resetStore(

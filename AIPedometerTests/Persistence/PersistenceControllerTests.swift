@@ -59,18 +59,6 @@ struct PersistenceControllerTests {
         #expect(fetched?.healthKitExportIdentifier == nil)
     }
 
-    @Test
-    func storeURLCreatesApplicationSupportDirectory() throws {
-        let fileManager = FileManager.default
-        let baseDirectory = fileManager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        defer { try? fileManager.removeItem(at: baseDirectory) }
-
-        let storeURL = try PersistenceController.storeURL(baseDirectory: baseDirectory, fileManager: fileManager)
-
-        #expect(storeURL.lastPathComponent == "default.store")
-        #expect(fileManager.fileExists(atPath: storeURL.deletingLastPathComponent().path))
-    }
-
     @Test("Fresh installs select private Application Support without creating a legacy store")
     func freshInstallSelectsPrivateStore() throws {
         let fileManager = FileManager.default

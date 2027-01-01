@@ -90,13 +90,6 @@ struct FormattersTests {
     }
 
     @Test
-    func durationFormatterProducesDigits() {
-        let result = Formatters.durationString(seconds: 3660)
-        #expect(!result.isEmpty)
-        #expect(result.rangeOfCharacter(from: .decimalDigits) != nil)
-    }
-
-    @Test
     func durationFormatterHandlesZero() {
         let result = Formatters.durationString(seconds: 0)
         #expect(!result.isEmpty)

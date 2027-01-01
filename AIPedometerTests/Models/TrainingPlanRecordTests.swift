@@ -74,55 +74,6 @@ struct TrainingPlanRecordTests {
         return record
     }
 
-    @Test("TrainingPlanService rejects invalid transitions from terminal or deleted plans and clamps daysPerWeek")
-    func serviceGuardsTerminalTransitionsAndClampsDays() async throws {
-        let persistence = PersistenceController(inMemory: true)
-        let context = persistence.container.mainContext
-        let ai = MockFoundationModelsService()
-        ai.availability = .unavailable(reason: .modelNotReady)
-        let service = TrainingPlanService(
-            ai: ai,
-            health: MockHealthKitService(),
-            goals: GoalService(persistence: persistence),
-            modelContext: context
-        )
-
-        let created = await service.createPlan(goal: .reach10k, level: .intermediate, daysPerWeek: 99)
-        #expect(created)
-        let plan = try #require(context.fetch(FetchDescriptor<TrainingPlanRecord>()).first)
-        #expect(plan.weeklyTargets.allSatisfy { (1...7).contains($0.activeDaysRequired) })
-
-        service.completePlan(plan)
-        #expect(plan.planStatus == .completed)
-        let completedEnd = plan.endDate
-        service.resumePlan(plan)
-        #expect(plan.planStatus == .completed)
-        service.pausePlan(plan)
-        #expect(plan.planStatus == .completed)
-        service.completePlan(plan)
-        #expect(plan.endDate == completedEnd)
-
-        service.deletePlan(plan)
-        let deletedAt = plan.deletedAt
-        #expect(deletedAt != nil)
-        service.deletePlan(plan)
-        #expect(plan.deletedAt == deletedAt)
-        service.resumePlan(plan)
-        #expect(plan.planStatus == .completed)
-
-        let abandonedCreated = await service.createPlan(goal: .reach10k, level: .intermediate, daysPerWeek: 4)
-        #expect(abandonedCreated)
-        let plans = try context.fetch(FetchDescriptor<TrainingPlanRecord>())
-        let abandoned = try #require(plans.first { $0.id != plan.id })
-        abandoned.status = TrainingPlanRecord.PlanStatus.abandoned.rawValue
-        let abandonedEnd = abandoned.endDate
-        service.resumePlan(abandoned)
-        service.pausePlan(abandoned)
-        service.completePlan(abandoned)
-        #expect(abandoned.planStatus == .abandoned)
-        #expect(abandoned.endDate == abandonedEnd)
-    }
-
     @Test("Randomized TrainingPlanService transitions enforce terminal immutability and clamped daysPerWeek")
     func randomizedTransitionsEnforceInvariants() async throws {
         for seed: UInt64 in 1...40 {

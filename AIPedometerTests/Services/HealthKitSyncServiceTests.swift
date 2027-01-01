@@ -126,14 +126,6 @@ struct HealthKitSyncServiceTests {
         #expect(fetched.first === eligible)
     }
 
-    @Test("Production pending workout export descriptor applies the batch limit")
-    func pendingWorkoutExportBatchDescriptorIsBounded() {
-        let descriptor = HealthKitSyncService.pendingWorkoutExportBatchDescriptor()
-
-        #expect(descriptor.fetchLimit == 20)
-        #expect(descriptor.sortBy.count == 2)
-    }
-
     @Test("Automatic sync retries pending workouts even inside the foreground throttle window")
     func automaticSyncRetriesPendingWorkoutInsideThrottleWindow() async throws {
         let (service, mockHealthKit, userDefaults, modelContext) = makeTestEnvironment()
@@ -170,29 +162,6 @@ struct HealthKitSyncServiceTests {
         #expect(performedFullSync == false)
         #expect(mockHealthKit.authorizationRequested == false)
         #expect(mockHealthKit.saveWorkoutCallCount == 0)
-    }
-
-    @Test("Incremental sync retries durable pending workouts and marks success")
-    func incrementalSyncRetriesPendingWorkout() async throws {
-        let (service, mockHealthKit, userDefaults, modelContext) = makeTestEnvironment()
-        let workout = WorkoutSession(
-            type: .outdoorWalk,
-            startTime: .now.addingTimeInterval(-1_800),
-            endTime: .now,
-            steps: 2_000
-        )
-        workout.healthKitExportState = .pending
-        modelContext.insert(workout)
-        try modelContext.save()
-        userDefaults.set(Date.now.timeIntervalSince1970, forKey: SyncStateKey.lastSyncDate.rawValue)
-        mockHealthKit.workoutIDToAssign = UUID()
-
-        try await service.performIncrementalSync()
-
-        #expect(mockHealthKit.saveWorkoutCallCount == 1)
-        #expect(workout.healthKitExportState == .exported)
-        #expect(workout.healthKitWorkoutID == mockHealthKit.workoutIDToAssign)
-        #expect(workout.healthKitExportLastFailureAt == nil)
     }
 
     @Test("Deferred workout export remains pending without recording a failure")
@@ -935,35 +904,4 @@ private final class SuspendedSummaryHealthKitService: HealthKitServiceProtocol {
         saveWorkoutCallCount += 1
         return .exported(UUID())
     }
-}
-
-// MARK: - AIContextSnapshot Model Tests
-
-@Suite("AIContextSnapshot Model Tests")
-struct AIContextSnapshotModelTests {
-    
-    @Test("Snapshot can be persisted to SwiftData")
-    @MainActor
-    func snapshotCanBePersistedToSwiftData() throws {
-        let persistence = PersistenceController(inMemory: true)
-        let context = persistence.container.mainContext
-        
-        let snapshot = AIContextSnapshot(
-            last7DaysSteps: [5000, 6000, 7000, 8000, 9000, 10000, 11000],
-            last7DaysAverage: 8000,
-            currentStreak: 7
-        )
-        
-        context.insert(snapshot)
-        try context.save()
-        
-        let descriptor = FetchDescriptor<AIContextSnapshot>()
-        let fetched = try context.fetch(descriptor)
-        
-        #expect(fetched.count == 1)
-        #expect(fetched.first?.last7DaysSteps == [5000, 6000, 7000, 8000, 9000, 10000, 11000])
-        #expect(fetched.first?.last7DaysAverage == 8000)
-        #expect(fetched.first?.currentStreak == 7)
-    }
-    
 }

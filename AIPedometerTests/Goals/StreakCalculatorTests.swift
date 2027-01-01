@@ -51,21 +51,6 @@ struct StreakCalculatorTests {
         return (calculator, history)
     }
 
-    @Test("Counts consecutive met days including today")
-    func countsConsecutiveMetDaysIncludingToday() async throws {
-        let (calculator, _) = makeCalculator(
-            todaySteps: 12_000,
-            daily: [day(-1): 11_000, day(-2): 10_000, day(-3): 3_000],
-            currentGoal: 10_000
-        )
-
-        let result = try await calculator.calculateCurrentStreak()
-
-        #expect(result.count == 3) // today + day-1 + day-2, broken at day-3
-        #expect(result.todayIncluded)
-        #expect(result.isActive)
-    }
-
     @Test("Preserves prior streak when today's goal is not yet met")
     func preservesPriorStreakWhenTodayNotMet() async throws {
         let (calculator, _) = makeCalculator(
@@ -141,7 +126,9 @@ struct StreakCalculatorTests {
 
         let result = try await calculator.calculateCurrentStreak()
 
-        #expect(result.count == 3) // today + day-1 + day-2
+        #expect(result.count == 3) // today + day-1 + day-2, broken at day-3
+        #expect(result.todayIncluded)
+        #expect(result.isActive)
         let expectedStart = calendar.startOfDay(for: day(-2))
         #expect(result.streakStartDate.map { calendar.startOfDay(for: $0) } == expectedStart)
     }

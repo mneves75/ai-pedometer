@@ -94,17 +94,6 @@ struct AppLifecycleCoordinatorTests {
         #expect(recorder.counts == noRefresh)
     }
 
-    @Test("Lifecycle refreshes skip until startup is complete")
-    func lifecycleSkipsUntilStartupCompletes() async {
-        let recorder = LifecycleRecorder()
-        recorder.startupComplete = false
-        let coordinator = recorder.makeCoordinator()
-
-        await coordinator.handle(scenePhase: .active)
-
-        #expect(recorder.counts == noRefresh)
-    }
-
     @Test("Cold-launch .active is retried explicitly when startup completes")
     func coldLaunchActiveRecoversOnceStartupCompletes() async {
         // SwiftUI fires `.active` immediately on cold launch but does not emit it again merely
